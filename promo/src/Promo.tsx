@@ -1,6 +1,7 @@
 import React from "react";
 import {
   AbsoluteFill,
+  interpolate,
   Sequence,
   useCurrentFrame,
   useVideoConfig,
@@ -20,10 +21,18 @@ export const Promo: React.FC = () => {
     <AbsoluteFill
       style={{
         background: "black",
-        opacity: smooth(f / 20) * (1 - smooth((f - 1325) / 24)),
+        opacity: smooth(f / 20) * (1 - smooth((f - 1341) / 9)),
       }}
     >
-      <Atmosphere time={f / fps} />
+      {/* The backdrop dissolves from frame 1128 so the closing ink wash can
+          land on true black instead of a lifted grey. */}
+      <Atmosphere
+        time={f / fps}
+        show={interpolate(f, [1128, 1218], [1, 0], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        })}
+      />
       <Sequence
         name="孤岛"
         durationInFrames={6 * fps}
