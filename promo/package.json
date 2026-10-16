@@ -29,11 +29,11 @@
     "upgrade": "remotion upgrade",
     "lint": "eslint src && tsc",
     "check": "tsc --noEmit",
-    "render:proof": "node scripts/render.mjs proof",
-    "render:full": "node scripts/render.mjs full",
-    "frames": "node scripts/render.mjs frames",
-    "audio": "node scripts/audio.mjs",
-    "verify": "node scripts/verify.mjs"
+    "score": "node scripts/score.mjs",
+    "frames": "node scripts/make.mjs frames",
+    "render:proof": "node scripts/make.mjs proof",
+    "render:full": "node scripts/make.mjs full",
+    "verify": "node scripts/check.mjs"
   },
   "allowScripts": {
     "esbuild": false

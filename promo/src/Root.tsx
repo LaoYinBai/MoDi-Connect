@@ -1,23 +1,15 @@
 import { Composition, Folder } from "remotion";
-import { AudioJourney } from "./scenes/AudioJourney";
-import { Islands } from "./scenes/Islands";
-import { Breakthrough } from "./scenes/Breakthrough";
-import { Information } from "./scenes/Information";
-import { Connections } from "./scenes/Connections";
-import { Brand } from "./scenes/Brand";
-import { Promo } from "./Promo";
+import { Islands } from "./scenes/ActOne";
+import { Breakthrough } from "./scenes/ActTwo";
+import { AudioJourney } from "./scenes/ActThree";
+import { Information } from "./scenes/ActFour";
+import { Connections } from "./scenes/ActFive";
+import { Brand } from "./scenes/ActSix";
+import { Promo } from "./Timeline";
 
 export const RemotionRoot: React.FC = () => {
   return (
     <>
-      <Composition
-        id="MotionProof"
-        component={AudioJourney}
-        durationInFrames={300}
-        fps={30}
-        width={1920}
-        height={1080}
-      />
       <Composition
         id="MoDiPromo"
         component={Promo}
@@ -26,9 +18,18 @@ export const RemotionRoot: React.FC = () => {
         width={1920}
         height={1080}
       />
-      <Folder name="Scenes">
+      {/* Isolated proof render: act III at full resolution. */}
+      <Composition
+        id="MotionProof"
+        component={AudioJourney}
+        durationInFrames={300}
+        fps={30}
+        width={1920}
+        height={1080}
+      />
+      <Folder name="Acts">
         <Composition
-          id="Islands"
+          id="ActI-Islands"
           component={Islands}
           durationInFrames={180}
           fps={30}
@@ -36,7 +37,7 @@ export const RemotionRoot: React.FC = () => {
           height={1080}
         />
         <Composition
-          id="Breakthrough"
+          id="ActII-Breakthrough"
           component={Breakthrough}
           durationInFrames={210}
           fps={30}
@@ -44,7 +45,15 @@ export const RemotionRoot: React.FC = () => {
           height={1080}
         />
         <Composition
-          id="Information"
+          id="ActIII-Audio"
+          component={AudioJourney}
+          durationInFrames={300}
+          fps={30}
+          width={1920}
+          height={1080}
+        />
+        <Composition
+          id="ActIV-Information"
           component={Information}
           durationInFrames={240}
           fps={30}
@@ -52,7 +61,7 @@ export const RemotionRoot: React.FC = () => {
           height={1080}
         />
         <Composition
-          id="Connections"
+          id="ActV-Connections"
           component={Connections}
           durationInFrames={210}
           fps={30}
@@ -60,7 +69,7 @@ export const RemotionRoot: React.FC = () => {
           height={1080}
         />
         <Composition
-          id="Brand"
+          id="ActVI-Brand"
           component={Brand}
           durationInFrames={210}
           fps={30}

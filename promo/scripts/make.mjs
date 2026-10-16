@@ -12,10 +12,10 @@ const browser =
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 const ffmpeg = process.env.FFMPEG ?? "ffmpeg";
 
-const run = (exe, args) => {
+const run = (exe, args, quiet = false) => {
   const p = spawnSync(exe, args, {
     cwd: root,
-    stdio: "inherit",
+    stdio: quiet ? ["ignore", "ignore", "inherit"] : "inherit",
     windowsHide: true,
   });
   if (p.error) throw p.error;
@@ -25,28 +25,27 @@ const run = (exe, args) => {
 fs.mkdirSync("output", { recursive: true });
 fs.mkdirSync(".render", { recursive: true });
 
-// The score is regenerated from source on every render so the audio can never
-// drift out of sync with the picture.
-run(process.execPath, ["scripts/audio.mjs"]);
+// The score is regenerated from source on every render, so the audio can
+// never drift out of sync with the picture.
+run(process.execPath, ["scripts/score.mjs"]);
 
 /**
  * Measure the score once and apply a single static gain.
  *
- * This deliberately does NOT use dynamic loudnorm: the film depends on a
- * restrained opening that builds to a full close, and a time-varying
- * normalizer flattens exactly that arc. We compute one gain from the
- * integrated loudness and let the limiter catch the peaks.
+ * Deliberately NOT dynamic loudnorm: this film is built as a restrained
+ * opening that widens toward the close, and a time-varying normalizer
+ * flattens exactly that shape. One gain from the integrated loudness keeps
+ * the arc intact; the limiter only catches overshoot.
  */
-const measureGain = (target = -18, ceiling = -2) => {
-  // loudnorm writes its summary to stderr, not stdout.
+const measureGain = (target = -18) => {
   const p = spawnSync(
     ffmpeg,
     [
       "-hide_banner",
       "-i",
-      "public/audio/modi-original-score.wav",
+      "public/audio/modi-cold-score.wav",
       "-af",
-      `loudnorm=I=${target}:TP=${ceiling}:LRA=14:print_format=json`,
+      `loudnorm=I=${target}:TP=-2:LRA=14:print_format=json`,
       "-f",
       "null",
       "-",
@@ -55,6 +54,7 @@ const measureGain = (target = -18, ceiling = -2) => {
   );
   if (p.error) throw p.error;
   if (p.status !== 0) throw new Error(p.stderr || `ffmpeg exited ${p.status}`);
+  // loudnorm prints its summary to stderr, not stdout.
   const text = `${p.stdout}\n${p.stderr}`;
   const start = text.lastIndexOf("{");
   const end = text.lastIndexOf("}");
@@ -67,7 +67,7 @@ const measureGain = (target = -18, ceiling = -2) => {
       measuredTruePeakDb: Number(json.input_tp),
       measuredLoudnessRange: Number(json.input_lra),
       appliedGainDb: Number(gain.toFixed(2)),
-      note: "single static gain — preserves the intended quiet-to-loud arc while setting integrated loudness",
+      note: "single static gain — preserves the intended quiet-to-loud arc",
     }),
   );
   return gain.toFixed(2);
@@ -80,41 +80,37 @@ const remotion = (args) =>
     `--browser-executable=${browser}`,
   ]);
 
-const COMPOSITION = mode === "proof" ? "MotionProof" : "MoDiPromo";
-
 if (mode === "frames") {
-  // Render one still per act, plus any extra frame numbers on the command line.
-  // Used to judge the picture without paying for a full encode.
-  const frames = [90, 250, 520, 660, 830, 1000, 1120, 1290, ...process.argv.slice(3)];
   fs.mkdirSync("output/probe", { recursive: true });
+  const frames = process.argv.slice(3).map(Number);
   for (const frame of frames)
     remotion([
       "still",
       "src/index.ts",
-      COMPOSITION,
-      `output/probe/frame-${frame}.png`,
+      "MoDiPromo",
+      `output/probe/f${frame}.png`,
       `--frame=${frame}`,
     ]);
 } else {
   const silent =
-    mode === "proof" ? ".render/proof-silent.mp4" : ".render/promo-silent.mp4";
+    mode === "proof" ? ".render/proof-silent.mp4" : ".render/silent.mp4";
 
   if (mode !== "finalize")
     remotion([
       "render",
       "src/index.ts",
-      COMPOSITION,
+      "MoDiPromo",
       silent,
       "--codec=h264",
       "--pixel-format=yuv420p",
       "--crf=18",
       "--concurrency=4",
-      ...(mode === "proof" ? ["--scale=0.6666666666666666"] : []),
+      ...(mode === "proof"
+        ? ["--scale=0.6666666666666666", "--frames=390-689"]
+        : []),
     ]);
 
   const gainDb = measureGain();
-  // Mix the score with a static gain, tag the colour space so desktop and
-  // mobile players agree on how the greys look, and keep the peaks safe.
   const destination =
     mode === "proof" ? "output/motion-proof.mp4" : "output/modi-promo.mp4";
   run(ffmpeg, [
@@ -124,7 +120,7 @@ if (mode === "frames") {
     silent,
     ...(mode === "proof" ? ["-ss", "13"] : []),
     "-i",
-    "public/audio/modi-original-score.wav",
+    "public/audio/modi-cold-score.wav",
     "-map",
     "0:v:0",
     "-map",
@@ -148,8 +144,8 @@ if (mode === "frames") {
     "-color_trc",
     "bt709",
     "-af",
-    // alimiter normalizes its output by default, which would undo the static
-    // gain; level=false keeps the applied level and only catches overshoot.
+    // alimiter normalizes its output by default, which would undo the
+    // static gain; level=false keeps the level and only catches overshoot.
     `volume=${gainDb}dB,alimiter=limit=0.7943:attack=5:release=80:level=false`,
     "-c:a",
     "aac",

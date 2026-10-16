@@ -9,3 +9,7 @@ output/
 .render/
 *.log
 public/audio/
+
+# The superseded pre-rebuild implementation. Kept locally only for a diff
+# trail; it is not part of any build path and can be deleted at any time.
+.rebuild-superseded/
