@@ -46,7 +46,9 @@ tasks.named("sourcesJar") { dependsOn(generateSdkMetadata) }
 tasks.jar {
     archiveFileName.set("core-contracts.jar") // Internal task path stays stable; publication uses the SDK identity.
     manifest.attributes("Implementation-Version" to sdkApiVersion, "MoDi-Plugin-Api-Version" to sdkApiVersion, "MoDi-Plugin-Abi-Epoch" to sdkAbiEpoch)
+    from(rootProject.file("../LICENSE")) { into("META-INF") }
 }
+tasks.named<Jar>("sourcesJar") { from(rootProject.file("../LICENSE")) { into("META-INF") } }
 tasks.test {
     dependsOn(tasks.jar)
     inputs.file(sdkAuthority)
@@ -54,8 +56,17 @@ tasks.test {
 }
 publishing {
     publications {
-        create<MavenPublication>("pluginSdk") { from(components["java"]); artifactId = "modi-plugin-sdk" }
+        create<MavenPublication>("pluginSdk") {
+            from(components["java"]); artifactId = "modi-plugin-sdk"
+            pom {
+                name.set("MoDi experimental plugin SDK")
+                description.set("Local candidate contracts; no stable SDK or malicious-code sandbox guarantee.")
+                url.set("https://github.com/LaoYinBai/MoDi-Connect")
+                licenses { license { name.set("Repository LICENSE (GNU GPL v3)"); url.set("https://github.com/LaoYinBai/MoDi-Connect/blob/main/LICENSE") } }
+            }
+        }
     }
+    repositories { maven { name = "candidate"; url = layout.buildDirectory.dir("candidate-repository").get().asFile.toURI() } }
 }
 
 dependencies {

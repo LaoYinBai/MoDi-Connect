@@ -12,8 +12,13 @@
     <InformationalVersion>$(MoDiPluginApiVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Description>MoDi experimental plugin contracts; supported API is defined by the candidate baseline.</Description>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/LaoYinBai/MoDi-Connect</RepositoryUrl>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="MoDiPluginApiVersion" Value="$(MoDiPluginApiVersion)" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="" />
+    <None Include="PluginSdk.README.md" Pack="true" PackagePath="README.md" />
   </ItemGroup>
 </Project>
