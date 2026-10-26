@@ -1,0 +1,185 @@
+package com.modi.connect.pluginhosting
+
+import android.util.AtomicFile
+import android.util.JsonReader
+import android.util.JsonToken
+import com.modi.connect.core.plugins.PluginId
+import org.json.JSONObject
+import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.StringReader
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.UUID
+
+data class PluginSelection(val schemaVersion: Int, val id: String, val version: String, val publisher: String,
+    val source: String, val packageSha256: String)
+class PreparedPluginPackage internal constructor(val packageSnapshot: VerifiedPluginPackage, val source: PluginSource,
+    val inventoryDirectory: File)
+
+/** Host-only store, not exposed as arbitrary paths to plugins. Preparation never selects/executes code. */
+class PluginInventoryStore(root: File, private val platform: String) {
+    // The host chooses the root. Resolve Android's framework-owned /data/user/0 alias once;
+    // reject a linked store itself and all links subsequently found under its canonical root.
+    private val root = root.absoluteFile.let {
+        require(it.name !in listOf("", ".", "..") && !Files.isSymbolicLink(it.toPath()))
+        File(requireNotNull(it.parentFile).canonicalFile, it.name)
+    }
+    init {
+        require(root.isAbsolute && platform in listOf("android-dex", "windows-managed"))
+        checkNoLinks(this.root)
+        ensureDirectory(this.root)
+        listOf("staging", "inventories", "selected", "data").forEach { ensureDirectory(File(this.root, it)) }
+    }
+    fun prepare(packageSnapshot: VerifiedPluginPackage, source: PluginSource): PreparedPluginPackage {
+        require(packageSnapshot.declaration.platform == platform)
+        val id = packageSnapshot.declaration.manifest.id
+        return writer(id) {
+            validateBinding(readSelectionCore(id), packageSnapshot, source)
+            val destination = inventory(packageSnapshot)
+            if (destination.exists()) readInventory(destination, packageSnapshot.sha256, source)
+            else {
+                val stage = ensureDirectory(File(root, "staging/${UUID.randomUUID()}"))
+                packageSnapshot.writeTo(stage)
+                VerifiedPluginPackage.writeFile(File(stage, "source.json"), encode(receipt(packageSnapshot, source)))
+                readInventory(stage, packageSnapshot.sha256, source)
+                ensureDirectory(destination.parentFile!!); checkNoLinks(stage); checkNoLinks(destination)
+                // Same owned filesystem. An incomplete staging tree never becomes selected inventory.
+                Files.move(stage.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                readInventory(destination, packageSnapshot.sha256, source)
+            }
+        }
+    }
+    fun readSelection(id: PluginId): PluginSelection? = writer(id) { readSelectionCore(id) }
+    private fun readSelectionCore(id: PluginId): PluginSelection? {
+        validateId(id)
+        val base = File(root, "selected/${id.value}.json"); checkAtomicPaths(base)
+        val atomic = AtomicFile(base)
+        if (!base.exists() && !File(base.path + ".bak").exists()) return null
+        val bytes = atomic.openRead().use { input ->
+            val output = ByteArrayOutputStream(); val buffer = ByteArray(1024)
+            while (true) {
+                val count = input.read(buffer); if (count < 0) break
+                require(output.size() + count <= 4096); output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+        return decode(bytes).also { require(it.id == id.value) { "Selection identity mismatch" } }
+    }
+    fun readSelectedPackage(id: PluginId): PreparedPluginPackage? {
+        val selection = readSelection(id) ?: return null
+        val prepared = readInventory(File(root, "inventories/${selection.id}/${selection.version}/${selection.packageSha256}"),
+            selection.packageSha256, PluginSource.parse(selection.source))
+        require(receipt(prepared.packageSnapshot, prepared.source) == selection) { "Selection differs from inventory" }
+        return prepared
+    }
+    fun dataDirectory(id: PluginId): File { validateId(id); return ensureDirectory(File(root, "data/${id.value}")) }
+
+    /** Last-write step after actual admission/lifecycle, optimistic compare prevents a stale operation selecting code. */
+    fun commitSelection(candidate: PreparedPluginPackage, expectedPreviousHash: String?) = writer(candidate.packageSnapshot.declaration.manifest.id) {
+        val packageSnapshot = candidate.packageSnapshot
+        val id = packageSnapshot.declaration.manifest.id
+        val current = readSelectionCore(id)
+        check(current?.packageSha256 == expectedPreviousHash) { "Selection changed since operation began" }
+        validateBinding(current, packageSnapshot, candidate.source)
+        val expected = inventory(packageSnapshot)
+        require(candidate.inventoryDirectory.absoluteFile == expected) { "Candidate belongs to another store" }
+        val verified = readInventory(expected, packageSnapshot.sha256, candidate.source)
+        require(receipt(verified.packageSnapshot, verified.source) == receipt(packageSnapshot, candidate.source))
+        val base = File(root, "selected/${id.value}.json"); checkAtomicPaths(base)
+        val atomic = AtomicFile(base)
+        val output = atomic.startWrite()
+        try { output.write(encode(receipt(packageSnapshot, candidate.source))); atomic.finishWrite(output) }
+        catch (error: Throwable) { atomic.failWrite(output); throw error }
+    }
+    private fun readInventory(directory: File, hash: String, source: PluginSource): PreparedPluginPackage {
+        checkNoLinks(directory)
+        val record = File(directory, "source.json"); checkNoLinks(record); require(record.length() <= 4096)
+        val receipt = decode(record.readBytes())
+        val archive = File(directory, "package.zip"); checkNoLinks(archive); require(archive.length() in 1..67108864)
+        val packageSnapshot = VerifiedPluginPackage.read(archive.readBytes(), hash, platform)
+        require(receipt == receipt(packageSnapshot, source)) { "Stored source binding mismatch" }
+        val payload = File(directory, "payload")
+        val actual = mutableListOf<File>(); val pending = ArrayDeque<File>(); pending.add(payload); var count = 0
+        while (pending.isNotEmpty()) {
+            val next = pending.removeLast(); checkNoLinks(next)
+            val children = next.listFiles() ?: throw IllegalArgumentException("Missing payload directory")
+            for (child in children) {
+                require(++count <= 256); checkNoLinks(child)
+                if (child.isDirectory) pending.add(child) else actual.add(child)
+            }
+        }
+        require(actual.size == packageSnapshot.declaration.files.size) { "Payload file set changed" }
+        for (claim in packageSnapshot.declaration.files) {
+            val file = File(payload, claim.path); checkNoLinks(file)
+            require(file.length() == claim.size)
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(8192)
+                while (true) { val size = input.read(buffer); if (size < 0) break; digest.update(buffer, 0, size) }
+            }
+            require(digest.digest().joinToString("") { "%02x".format(it) }.equals(claim.sha256, true)) { "Stored payload changed" }
+        }
+        return PreparedPluginPackage(packageSnapshot, source, directory)
+    }
+    private fun inventory(packageSnapshot: VerifiedPluginPackage) = File(root,
+        "inventories/${packageSnapshot.declaration.manifest.id.value}/${packageSnapshot.declaration.manifest.version}/${packageSnapshot.sha256}")
+    private fun <T> writer(id: PluginId, body: () -> T): T {
+        validateId(id); val file = File(root, "selected/${id.value}.lock"); checkNoLinks(file)
+        return FileChannel.open(file.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            val lock = channel.tryLock() ?: throw IllegalStateException("Another writer owns this plugin")
+            try { body() } finally { lock.release() }
+        }
+    }
+    private fun validateBinding(prior: PluginSelection?, packageSnapshot: VerifiedPluginPackage, source: PluginSource) {
+        if (prior == null) return
+        InstalledPluginBinding(PluginId.parse(prior.id), prior.publisher, PluginSource.parse(prior.source)).validateReplacement(packageSnapshot.declaration, source)
+        require(prior.version != packageSnapshot.declaration.manifest.version || prior.packageSha256 == packageSnapshot.sha256) {
+            "Published version cannot silently change bytes"
+        }
+    }
+    private fun receipt(packageSnapshot: VerifiedPluginPackage, source: PluginSource) = PluginSelection(1,
+        packageSnapshot.declaration.manifest.id.value, packageSnapshot.declaration.manifest.version,
+        packageSnapshot.declaration.manifest.publisher, source.identity, packageSnapshot.sha256)
+    private fun encode(value: PluginSelection) = JSONObject().put("schemaVersion", value.schemaVersion).put("id", value.id)
+        .put("version", value.version).put("publisher", value.publisher).put("source", value.source).put("packageSha256", value.packageSha256)
+        .toString().toByteArray()
+    private fun decode(bytes: ByteArray): PluginSelection {
+        try {
+            require(bytes.size <= 4096)
+            val values = mutableMapOf<String, String>()
+            var schema = 0
+            JsonReader(StringReader(bytes.toString(Charsets.UTF_8))).use { reader ->
+                reader.isLenient = false; reader.beginObject()
+                val seen = mutableSetOf<String>()
+                while (reader.hasNext()) {
+                    val name = reader.nextName(); require(seen.add(name)) { "Duplicate receipt field" }
+                    if (name == "schemaVersion") { require(reader.peek() == JsonToken.NUMBER); schema = reader.nextInt() }
+                    else {
+                        require(name in listOf("id", "version", "publisher", "source", "packageSha256") && reader.peek() == JsonToken.STRING)
+                        values[name] = reader.nextString()
+                    }
+                }
+                reader.endObject(); require(reader.peek() == JsonToken.END_DOCUMENT && seen.size == 6 && schema == 1)
+            }
+            val result = PluginSelection(schema, values.getValue("id"), values.getValue("version"), values.getValue("publisher"),
+                values.getValue("source"), values.getValue("packageSha256"))
+            PluginId.parse(result.id); PluginId.parse(result.publisher); PluginSource.parse(result.source)
+            require(result.version.length in 1..128 && PluginPackageDeclaration.canonicalVersion(result.version) && Regex("[a-f0-9]{64}").matches(result.packageSha256))
+            return result
+        } catch (error: Exception) { throw IllegalArgumentException("Corrupt receipt", error) }
+    }
+    private fun validateId(id: PluginId) { require(PluginId.tryParse(id.value) != null) }
+    private fun ensureDirectory(file: File): File {
+        checkNoLinks(file); require(file.isDirectory || file.mkdirs()); checkNoLinks(file); return file
+    }
+    private fun checkNoLinks(file: File) {
+        var cursor: File? = file.absoluteFile
+        while (cursor != null) { require(!Files.isSymbolicLink(cursor.toPath())) { "Linked storage path" }; cursor = cursor.parentFile }
+    }
+    private fun checkAtomicPaths(base: File) {
+        checkNoLinks(base); checkNoLinks(File(base.path + ".bak")); checkNoLinks(File(base.path + ".new"))
+    }
+}
