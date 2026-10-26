@@ -9,6 +9,25 @@ using MoDi.Plugin.Hosting;
 // and never referenced by shipping Desktop composition.
 if (args.Length == 2 && args[0] == "--exercise-template-packages")
     return await TemplatePackageExercise.RunAsync(args[1]);
+if (args.Length == 3 && args[0] == "--compare-private-inventories")
+{
+    ManagedPluginLoad LoadInventory(string path)
+    {
+        var claims = Directory.GetFiles(path).Select(file => new PackageFileClaim(Path.GetFileName(file),
+            new FileInfo(file).Length, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))))).ToArray();
+        return ManagedPluginLoad.Create(ManagedPackageSnapshot.Capture(path, claims), "MoDi.Probe.Local", "MoDi.Probe.Local.ProbePlugin");
+    }
+    var first = LoadInventory(args[1]); var second = LoadInventory(args[2]);
+    try
+    {
+        string? Value(ManagedPluginLoad load) => load.Plugin.GetType().GetProperty("DependencyIdentity")!.GetValue(load.Plugin) as string;
+        var one = Value(first); var two = Value(second);
+        var independent = AssemblyLoadContext.GetLoadContext(first.Plugin.GetType().Assembly) != AssemblyLoadContext.GetLoadContext(second.Plugin.GetType().Assembly);
+        Console.WriteLine(JsonSerializer.Serialize(new { first = one, second = two, independent, maliciousCodeIsolation = false }));
+        return one == "private-dependency-v1" && two == "private-dependency-v2" && independent ? 0 : 1;
+    }
+    finally { await first.UnloadAsync(CancellationToken.None); await second.UnloadAsync(CancellationToken.None); }
+}
 if (args.Length == 3 && args[0] == "--resolve-source")
 {
     var capture = new PublicMetadataCapture();
