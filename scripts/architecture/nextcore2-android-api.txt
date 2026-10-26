@@ -1,0 +1,364 @@
+com.modi.connect.core.channels.IChannelLease
+  public abstract java.lang.Object com.modi.connect.core.channels.IChannelLease.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.channels.IChannelLease.send(byte[],kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.String com.modi.connect.core.channels.IChannelLease.getChannelId-jkZPJ5c()
+  public abstract java.lang.String com.modi.connect.core.channels.IChannelLease.getSessionId-4aabC8E()
+  public abstract java.util.UUID com.modi.connect.core.channels.IChannelLease.getOwnerId-IDEAqf4()
+  public abstract kotlinx.coroutines.flow.Flow<byte[]> com.modi.connect.core.channels.IChannelLease.receive()
+  public abstract long com.modi.connect.core.channels.IChannelLease.getGeneration-YaKnq-g()
+com.modi.connect.core.plugins.BusinessInstanceId
+  public boolean com.modi.connect.core.plugins.BusinessInstanceId.equals(java.lang.Object)
+  public final java.util.UUID com.modi.connect.core.plugins.BusinessInstanceId.getValue()
+  public int com.modi.connect.core.plugins.BusinessInstanceId.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.BusinessInstanceId.toString()
+  public static boolean com.modi.connect.core.plugins.BusinessInstanceId.equals-impl(java.util.UUID,java.lang.Object)
+  public static final boolean com.modi.connect.core.plugins.BusinessInstanceId.equals-impl0(java.util.UUID,java.util.UUID)
+  public static final com.modi.connect.core.plugins.BusinessInstanceId$Companion com.modi.connect.core.plugins.BusinessInstanceId.Companion
+  public static int com.modi.connect.core.plugins.BusinessInstanceId.hashCode-impl(java.util.UUID)
+  public static java.lang.String com.modi.connect.core.plugins.BusinessInstanceId.toString-impl(java.util.UUID)
+  public static java.util.UUID com.modi.connect.core.plugins.BusinessInstanceId.constructor-impl(java.util.UUID)
+com.modi.connect.core.plugins.BusinessInstanceId$Companion
+  public final java.util.UUID com.modi.connect.core.plugins.BusinessInstanceId$Companion.new-IDEAqf4()
+com.modi.connect.core.plugins.BusinessInstanceRequest
+  public boolean com.modi.connect.core.plugins.BusinessInstanceRequest.equals(java.lang.Object)
+  public final com.modi.connect.core.plugins.BusinessInstanceRequest com.modi.connect.core.plugins.BusinessInstanceRequest.copy-W-n0AXc(java.util.UUID,com.modi.connect.core.plugins.BusinessScope,long)
+  public final com.modi.connect.core.plugins.BusinessScope com.modi.connect.core.plugins.BusinessInstanceRequest.component2()
+  public final com.modi.connect.core.plugins.BusinessScope com.modi.connect.core.plugins.BusinessInstanceRequest.getScope()
+  public final java.util.UUID com.modi.connect.core.plugins.BusinessInstanceRequest.component1-IDEAqf4()
+  public final java.util.UUID com.modi.connect.core.plugins.BusinessInstanceRequest.getId-IDEAqf4()
+  public final long com.modi.connect.core.plugins.BusinessInstanceRequest.component3-YaKnq-g()
+  public final long com.modi.connect.core.plugins.BusinessInstanceRequest.getGeneration-YaKnq-g()
+  public int com.modi.connect.core.plugins.BusinessInstanceRequest.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.BusinessInstanceRequest.toString()
+  public static final int com.modi.connect.core.plugins.BusinessInstanceRequest.$stable
+com.modi.connect.core.plugins.BusinessInstanceSnapshot
+  public boolean com.modi.connect.core.plugins.BusinessInstanceSnapshot.equals(java.lang.Object)
+  public final com.modi.connect.core.plugins.BusinessInstanceSnapshot com.modi.connect.core.plugins.BusinessInstanceSnapshot.copy-3AwqVXE(java.util.UUID,com.modi.connect.core.plugins.BusinessScope,long,com.modi.connect.core.plugins.BusinessInstanceState,com.modi.connect.core.plugins.PluginFailure)
+  public final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceSnapshot.component4()
+  public final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceSnapshot.getState()
+  public final com.modi.connect.core.plugins.BusinessScope com.modi.connect.core.plugins.BusinessInstanceSnapshot.component2()
+  public final com.modi.connect.core.plugins.BusinessScope com.modi.connect.core.plugins.BusinessInstanceSnapshot.getScope()
+  public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.plugins.BusinessInstanceSnapshot.component5()
+  public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.plugins.BusinessInstanceSnapshot.getFailure()
+  public final java.util.UUID com.modi.connect.core.plugins.BusinessInstanceSnapshot.component1-IDEAqf4()
+  public final java.util.UUID com.modi.connect.core.plugins.BusinessInstanceSnapshot.getId-IDEAqf4()
+  public final long com.modi.connect.core.plugins.BusinessInstanceSnapshot.component3-YaKnq-g()
+  public final long com.modi.connect.core.plugins.BusinessInstanceSnapshot.getGeneration-YaKnq-g()
+  public int com.modi.connect.core.plugins.BusinessInstanceSnapshot.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.BusinessInstanceSnapshot.toString()
+  public static final int com.modi.connect.core.plugins.BusinessInstanceSnapshot.$stable
+com.modi.connect.core.plugins.BusinessInstanceState
+  public static com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceState.valueOf(java.lang.String)
+  public static com.modi.connect.core.plugins.BusinessInstanceState[] com.modi.connect.core.plugins.BusinessInstanceState.values()
+  public static final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceState.Created
+  public static final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceState.Released
+  public static final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceState.Running
+  public static final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceState.StartFailed
+  public static final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceState.Starting
+  public static final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceState.StopFailed
+  public static final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceState.Stopped
+  public static final com.modi.connect.core.plugins.BusinessInstanceState com.modi.connect.core.plugins.BusinessInstanceState.Stopping
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.plugins.BusinessInstanceState> com.modi.connect.core.plugins.BusinessInstanceState.getEntries()
+com.modi.connect.core.plugins.BusinessScope
+  public static final com.modi.connect.core.plugins.BusinessScope$Companion com.modi.connect.core.plugins.BusinessScope.Companion
+  public static final int com.modi.connect.core.plugins.BusinessScope.$stable
+com.modi.connect.core.plugins.BusinessScope$Companion
+  public final com.modi.connect.core.plugins.BusinessScope$PeerScope com.modi.connect.core.plugins.BusinessScope$Companion.forPeer-cxudeKM(java.lang.String)
+com.modi.connect.core.plugins.BusinessScope$Local
+  public boolean com.modi.connect.core.plugins.BusinessScope$Local.equals(java.lang.Object)
+  public int com.modi.connect.core.plugins.BusinessScope$Local.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.BusinessScope$Local.toString()
+  public static final com.modi.connect.core.plugins.BusinessScope$Local com.modi.connect.core.plugins.BusinessScope$Local.INSTANCE
+  public static final int com.modi.connect.core.plugins.BusinessScope$Local.$stable
+com.modi.connect.core.plugins.BusinessScope$PeerScope
+  public boolean com.modi.connect.core.plugins.BusinessScope$PeerScope.equals(java.lang.Object)
+  public final java.lang.String com.modi.connect.core.plugins.BusinessScope$PeerScope.getPeerId-zd3fvDs()
+  public int com.modi.connect.core.plugins.BusinessScope$PeerScope.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.BusinessScope$PeerScope.toString()
+  public static final int com.modi.connect.core.plugins.BusinessScope$PeerScope.$stable
+com.modi.connect.core.plugins.CapabilityId
+  public boolean com.modi.connect.core.plugins.CapabilityId.equals(java.lang.Object)
+  public final java.lang.String com.modi.connect.core.plugins.CapabilityId.getValue()
+  public int com.modi.connect.core.plugins.CapabilityId.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.CapabilityId.toString()
+  public static boolean com.modi.connect.core.plugins.CapabilityId.equals-impl(java.lang.String,java.lang.Object)
+  public static final boolean com.modi.connect.core.plugins.CapabilityId.equals-impl0(java.lang.String,java.lang.String)
+  public static final com.modi.connect.core.plugins.CapabilityId$Companion com.modi.connect.core.plugins.CapabilityId.Companion
+  public static int com.modi.connect.core.plugins.CapabilityId.hashCode-impl(java.lang.String)
+  public static java.lang.String com.modi.connect.core.plugins.CapabilityId.toString-impl(java.lang.String)
+com.modi.connect.core.plugins.CapabilityId$Companion
+  public final java.lang.String com.modi.connect.core.plugins.CapabilityId$Companion.parse-zbTTM88(java.lang.String)
+  public final java.lang.String com.modi.connect.core.plugins.CapabilityId$Companion.tryParse-7JtLdD0(java.lang.String)
+com.modi.connect.core.plugins.ConnectionId
+  public boolean com.modi.connect.core.plugins.ConnectionId.equals(java.lang.Object)
+  public final java.util.UUID com.modi.connect.core.plugins.ConnectionId.getValue()
+  public int com.modi.connect.core.plugins.ConnectionId.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.ConnectionId.toString()
+  public static boolean com.modi.connect.core.plugins.ConnectionId.equals-impl(java.util.UUID,java.lang.Object)
+  public static final boolean com.modi.connect.core.plugins.ConnectionId.equals-impl0(java.util.UUID,java.util.UUID)
+  public static final com.modi.connect.core.plugins.ConnectionId$Companion com.modi.connect.core.plugins.ConnectionId.Companion
+  public static int com.modi.connect.core.plugins.ConnectionId.hashCode-impl(java.util.UUID)
+  public static java.lang.String com.modi.connect.core.plugins.ConnectionId.toString-impl(java.util.UUID)
+  public static java.util.UUID com.modi.connect.core.plugins.ConnectionId.constructor-impl(java.util.UUID)
+com.modi.connect.core.plugins.ConnectionId$Companion
+  public final java.util.UUID com.modi.connect.core.plugins.ConnectionId$Companion.new-s2ajHvo()
+com.modi.connect.core.plugins.ExecutionGeneration
+  public boolean com.modi.connect.core.plugins.ExecutionGeneration.equals(java.lang.Object)
+  public final long com.modi.connect.core.plugins.ExecutionGeneration.getValue()
+  public int com.modi.connect.core.plugins.ExecutionGeneration.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.ExecutionGeneration.toString()
+  public static boolean com.modi.connect.core.plugins.ExecutionGeneration.equals-impl(long,java.lang.Object)
+  public static final boolean com.modi.connect.core.plugins.ExecutionGeneration.equals-impl0(long,long)
+  public static final com.modi.connect.core.plugins.ExecutionGeneration$Companion com.modi.connect.core.plugins.ExecutionGeneration.Companion
+  public static final long com.modi.connect.core.plugins.ExecutionGeneration.next-YaKnq-g(long)
+  public static int com.modi.connect.core.plugins.ExecutionGeneration.hashCode-impl(long)
+  public static java.lang.String com.modi.connect.core.plugins.ExecutionGeneration.toString-impl(long)
+com.modi.connect.core.plugins.ExecutionGeneration$Companion
+  public final long com.modi.connect.core.plugins.ExecutionGeneration$Companion.from-SieEGqI(long)
+com.modi.connect.core.plugins.IBusinessInstance
+  public abstract com.modi.connect.core.plugins.BusinessInstanceSnapshot com.modi.connect.core.plugins.IBusinessInstance.getSnapshot()
+  public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstance.start(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstance.stop(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+com.modi.connect.core.plugins.IBusinessPlugin
+  public abstract com.modi.connect.core.plugins.IBusinessInstance com.modi.connect.core.plugins.IBusinessPlugin.createInstance(com.modi.connect.core.plugins.BusinessInstanceRequest)
+com.modi.connect.core.plugins.IPlugin
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPlugin.initialize(com.modi.connect.core.plugins.IPluginContext,kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPlugin.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+com.modi.connect.core.plugins.IPluginContext
+  public abstract com.modi.connect.core.plugins.IServiceResolver com.modi.connect.core.plugins.IPluginContext.getServices()
+  public abstract java.lang.String com.modi.connect.core.plugins.IPluginContext.getPluginId-mdt2mBU()
+  public abstract java.util.UUID com.modi.connect.core.plugins.IPluginContext.getInstanceId-s23GVWI()
+com.modi.connect.core.plugins.IServiceLease
+  public abstract T com.modi.connect.core.plugins.IServiceLease.getService()
+  public abstract java.lang.Object com.modi.connect.core.plugins.IServiceLease.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+com.modi.connect.core.plugins.IServiceResolver
+  public abstract <T> java.lang.Object com.modi.connect.core.plugins.IServiceResolver.acquire-NCd9GkQ(java.lang.String,java.lang.Class<T>,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.IServiceLease<? extends T>>)
+com.modi.connect.core.plugins.ManifestIssue
+  public static com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.valueOf(java.lang.String)
+  public static com.modi.connect.core.plugins.ManifestIssue[] com.modi.connect.core.plugins.ManifestIssue.values()
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.DuplicateDeclaration
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.InvalidCapability
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.InvalidDeclaration
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.InvalidDeployment
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.InvalidIdentity
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.InvalidPermission
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.InvalidPublisher
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.MissingRemoteRequirement
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.MissingRole
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.MissingVersionRequirement
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.SelfDependency
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.UnexpectedRemoteInstall
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.UnknownRole
+  public static final com.modi.connect.core.plugins.ManifestIssue com.modi.connect.core.plugins.ManifestIssue.UnsupportedSchema
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.plugins.ManifestIssue> com.modi.connect.core.plugins.ManifestIssue.getEntries()
+com.modi.connect.core.plugins.PackageDependency
+  public boolean com.modi.connect.core.plugins.PackageDependency.equals(java.lang.Object)
+  public final boolean com.modi.connect.core.plugins.PackageDependency.component3()
+  public final boolean com.modi.connect.core.plugins.PackageDependency.getOptional()
+  public final com.modi.connect.core.plugins.PackageDependency com.modi.connect.core.plugins.PackageDependency.copy-WX7Mswc(java.lang.String,java.lang.String,boolean)
+  public final java.lang.String com.modi.connect.core.plugins.PackageDependency.component1-mdt2mBU()
+  public final java.lang.String com.modi.connect.core.plugins.PackageDependency.component2()
+  public final java.lang.String com.modi.connect.core.plugins.PackageDependency.getPluginId-mdt2mBU()
+  public final java.lang.String com.modi.connect.core.plugins.PackageDependency.getVersionRange()
+  public int com.modi.connect.core.plugins.PackageDependency.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.PackageDependency.toString()
+  public static final int com.modi.connect.core.plugins.PackageDependency.$stable
+com.modi.connect.core.plugins.PluginDeployment
+  public static com.modi.connect.core.plugins.PluginDeployment com.modi.connect.core.plugins.PluginDeployment.valueOf(java.lang.String)
+  public static com.modi.connect.core.plugins.PluginDeployment[] com.modi.connect.core.plugins.PluginDeployment.values()
+  public static final com.modi.connect.core.plugins.PluginDeployment com.modi.connect.core.plugins.PluginDeployment.Coordinated
+  public static final com.modi.connect.core.plugins.PluginDeployment com.modi.connect.core.plugins.PluginDeployment.SingleEnd
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.plugins.PluginDeployment> com.modi.connect.core.plugins.PluginDeployment.getEntries()
+com.modi.connect.core.plugins.PluginFailure
+  public boolean com.modi.connect.core.plugins.PluginFailure.equals(java.lang.Object)
+  public com.modi.connect.core.plugins.PluginFailure(com.modi.connect.core.plugins.PluginFailureCode,java.lang.String)
+  public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.plugins.PluginFailure.copy(com.modi.connect.core.plugins.PluginFailureCode,java.lang.String)
+  public final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailure.component1()
+  public final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailure.getCode()
+  public final java.lang.String com.modi.connect.core.plugins.PluginFailure.component2()
+  public final java.lang.String com.modi.connect.core.plugins.PluginFailure.getDiagnostic()
+  public int com.modi.connect.core.plugins.PluginFailure.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.PluginFailure.toString()
+  public static final int com.modi.connect.core.plugins.PluginFailure.$stable
+com.modi.connect.core.plugins.PluginFailureCode
+  public static com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailureCode.valueOf(java.lang.String)
+  public static com.modi.connect.core.plugins.PluginFailureCode[] com.modi.connect.core.plugins.PluginFailureCode.values()
+  public static final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailureCode.Cancelled
+  public static final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailureCode.CleanupIncomplete
+  public static final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailureCode.DependencyMissing
+  public static final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailureCode.Incompatible
+  public static final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailureCode.InternalFailure
+  public static final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailureCode.Unauthorized
+  public static final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.PluginFailureCode.Unavailable
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.plugins.PluginFailureCode> com.modi.connect.core.plugins.PluginFailureCode.getEntries()
+com.modi.connect.core.plugins.PluginId
+  public boolean com.modi.connect.core.plugins.PluginId.equals(java.lang.Object)
+  public final java.lang.String com.modi.connect.core.plugins.PluginId.getValue()
+  public int com.modi.connect.core.plugins.PluginId.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.PluginId.toString()
+  public static boolean com.modi.connect.core.plugins.PluginId.equals-impl(java.lang.String,java.lang.Object)
+  public static final boolean com.modi.connect.core.plugins.PluginId.equals-impl0(java.lang.String,java.lang.String)
+  public static final com.modi.connect.core.plugins.PluginId$Companion com.modi.connect.core.plugins.PluginId.Companion
+  public static int com.modi.connect.core.plugins.PluginId.hashCode-impl(java.lang.String)
+  public static java.lang.String com.modi.connect.core.plugins.PluginId.toString-impl(java.lang.String)
+com.modi.connect.core.plugins.PluginId$Companion
+  public final java.lang.String com.modi.connect.core.plugins.PluginId$Companion.parse-p2OVOQc(java.lang.String)
+  public final java.lang.String com.modi.connect.core.plugins.PluginId$Companion.tryParse-GBdmLi8(java.lang.String)
+com.modi.connect.core.plugins.PluginInstanceId
+  public boolean com.modi.connect.core.plugins.PluginInstanceId.equals(java.lang.Object)
+  public final java.util.UUID com.modi.connect.core.plugins.PluginInstanceId.getValue()
+  public int com.modi.connect.core.plugins.PluginInstanceId.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.PluginInstanceId.toString()
+  public static boolean com.modi.connect.core.plugins.PluginInstanceId.equals-impl(java.util.UUID,java.lang.Object)
+  public static final boolean com.modi.connect.core.plugins.PluginInstanceId.equals-impl0(java.util.UUID,java.util.UUID)
+  public static final com.modi.connect.core.plugins.PluginInstanceId$Companion com.modi.connect.core.plugins.PluginInstanceId.Companion
+  public static int com.modi.connect.core.plugins.PluginInstanceId.hashCode-impl(java.util.UUID)
+  public static java.lang.String com.modi.connect.core.plugins.PluginInstanceId.toString-impl(java.util.UUID)
+  public static java.util.UUID com.modi.connect.core.plugins.PluginInstanceId.constructor-impl(java.util.UUID)
+com.modi.connect.core.plugins.PluginInstanceId$Companion
+  public final java.util.UUID com.modi.connect.core.plugins.PluginInstanceId$Companion.new-s23GVWI()
+com.modi.connect.core.plugins.PluginManifest
+  public final com.modi.connect.core.plugins.PluginDeployment com.modi.connect.core.plugins.PluginManifest.getDeployment()
+  public final int com.modi.connect.core.plugins.PluginManifest.getSchemaVersion()
+  public final java.lang.String com.modi.connect.core.plugins.PluginManifest.getApiRange()
+  public final java.lang.String com.modi.connect.core.plugins.PluginManifest.getId-mdt2mBU()
+  public final java.lang.String com.modi.connect.core.plugins.PluginManifest.getPublisher()
+  public final java.lang.String com.modi.connect.core.plugins.PluginManifest.getVersion()
+  public final java.util.List<com.modi.connect.core.plugins.CapabilityId> com.modi.connect.core.plugins.PluginManifest.getProvidedCapabilities()
+  public final java.util.List<com.modi.connect.core.plugins.PackageDependency> com.modi.connect.core.plugins.PluginManifest.getPackageDependencies()
+  public final java.util.List<com.modi.connect.core.plugins.PluginRole> com.modi.connect.core.plugins.PluginManifest.getRoles()
+  public final java.util.List<com.modi.connect.core.plugins.RemoteCapabilityRequirement> com.modi.connect.core.plugins.PluginManifest.getRemoteRequirements()
+  public final java.util.List<com.modi.connect.core.plugins.ServiceDependency> com.modi.connect.core.plugins.PluginManifest.getServiceDependencies()
+  public final java.util.List<java.lang.String> com.modi.connect.core.plugins.PluginManifest.getRequestedPermissions()
+  public static final int com.modi.connect.core.plugins.PluginManifest.$stable
+com.modi.connect.core.plugins.PluginManifestValidator
+  public final java.util.Set<com.modi.connect.core.plugins.ManifestIssue> com.modi.connect.core.plugins.PluginManifestValidator.checkShape(com.modi.connect.core.plugins.PluginManifest)
+  public static final com.modi.connect.core.plugins.PluginManifestValidator com.modi.connect.core.plugins.PluginManifestValidator.INSTANCE
+  public static final int com.modi.connect.core.plugins.PluginManifestValidator.$stable
+com.modi.connect.core.plugins.PluginRole
+  public static com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.valueOf(java.lang.String)
+  public static com.modi.connect.core.plugins.PluginRole[] com.modi.connect.core.plugins.PluginRole.values()
+  public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.Business
+  public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.CoreService
+  public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.Transport
+  public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.Ui
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.plugins.PluginRole> com.modi.connect.core.plugins.PluginRole.getEntries()
+com.modi.connect.core.plugins.RemoteCapabilityRequirement
+  public boolean com.modi.connect.core.plugins.RemoteCapabilityRequirement.equals(java.lang.Object)
+  public final com.modi.connect.core.plugins.RemoteCapabilityRequirement com.modi.connect.core.plugins.RemoteCapabilityRequirement.copy-JTOcCPg(java.lang.String,java.lang.String,java.lang.String)
+  public final java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.component1-z5Zaox8()
+  public final java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.component2()
+  public final java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.component3-8TeAXyM()
+  public final java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.getCapabilityId-z5Zaox8()
+  public final java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.getCompanionPlugin-8TeAXyM()
+  public final java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.getContractRange()
+  public int com.modi.connect.core.plugins.RemoteCapabilityRequirement.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.toString()
+  public static final int com.modi.connect.core.plugins.RemoteCapabilityRequirement.$stable
+com.modi.connect.core.plugins.ServiceDependency
+  public boolean com.modi.connect.core.plugins.ServiceDependency.equals(java.lang.Object)
+  public final boolean com.modi.connect.core.plugins.ServiceDependency.component3()
+  public final boolean com.modi.connect.core.plugins.ServiceDependency.getOptional()
+  public final com.modi.connect.core.plugins.ServiceDependency com.modi.connect.core.plugins.ServiceDependency.copy-NCd9GkQ(java.lang.String,java.lang.String,boolean)
+  public final java.lang.String com.modi.connect.core.plugins.ServiceDependency.component1-z5Zaox8()
+  public final java.lang.String com.modi.connect.core.plugins.ServiceDependency.component2()
+  public final java.lang.String com.modi.connect.core.plugins.ServiceDependency.getCapabilityId-z5Zaox8()
+  public final java.lang.String com.modi.connect.core.plugins.ServiceDependency.getContractRange()
+  public int com.modi.connect.core.plugins.ServiceDependency.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.ServiceDependency.toString()
+  public static final int com.modi.connect.core.plugins.ServiceDependency.$stable
+com.modi.connect.core.plugins.TransportProviderId
+  public boolean com.modi.connect.core.plugins.TransportProviderId.equals(java.lang.Object)
+  public final java.lang.String com.modi.connect.core.plugins.TransportProviderId.getValue()
+  public int com.modi.connect.core.plugins.TransportProviderId.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.TransportProviderId.toString()
+  public static boolean com.modi.connect.core.plugins.TransportProviderId.equals-impl(java.lang.String,java.lang.Object)
+  public static final boolean com.modi.connect.core.plugins.TransportProviderId.equals-impl0(java.lang.String,java.lang.String)
+  public static final com.modi.connect.core.plugins.TransportProviderId$Companion com.modi.connect.core.plugins.TransportProviderId.Companion
+  public static int com.modi.connect.core.plugins.TransportProviderId.hashCode-impl(java.lang.String)
+  public static java.lang.String com.modi.connect.core.plugins.TransportProviderId.toString-impl(java.lang.String)
+com.modi.connect.core.plugins.TransportProviderId$Companion
+  public final java.lang.String com.modi.connect.core.plugins.TransportProviderId$Companion.parse-6l5eJns(java.lang.String)
+  public final java.lang.String com.modi.connect.core.plugins.TransportProviderId$Companion.tryParse-RN64mVs(java.lang.String)
+com.modi.connect.core.transports.ConnectionIntent
+  public static com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.ConnectionIntent.valueOf(java.lang.String)
+  public static com.modi.connect.core.transports.ConnectionIntent[] com.modi.connect.core.transports.ConnectionIntent.values()
+  public static final com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.ConnectionIntent.ExplicitTarget
+  public static final com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.ConnectionIntent.QrConfirmedTarget
+  public static final com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.ConnectionIntent.TrustedReconnect
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.transports.ConnectionIntent> com.modi.connect.core.transports.ConnectionIntent.getEntries()
+com.modi.connect.core.transports.ITransport
+  public abstract com.modi.connect.core.transports.TransportProviderDescriptor com.modi.connect.core.transports.ITransport.getDescriptor()
+com.modi.connect.core.transports.ITransportConnection
+  public abstract com.modi.connect.core.transports.TransportConnectionState com.modi.connect.core.transports.ITransportConnection.getState()
+  public abstract com.modi.connect.core.transports.TransportProviderDescriptor com.modi.connect.core.transports.ITransportConnection.getDescriptor()
+  public abstract java.lang.Object com.modi.connect.core.transports.ITransportConnection.close(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.transports.ITransportConnection.send(byte[],kotlin.coroutines.Continuation<? super com.modi.connect.core.transports.TransportSendReceipt>)
+  public abstract java.util.UUID com.modi.connect.core.transports.ITransportConnection.getId-s2ajHvo()
+  public abstract kotlinx.coroutines.flow.Flow<byte[]> com.modi.connect.core.transports.ITransportConnection.receive()
+com.modi.connect.core.transports.ITransportConnector
+  public abstract java.lang.Object com.modi.connect.core.transports.ITransportConnector.connect(com.modi.connect.core.transports.TransportConnectRequest,kotlin.coroutines.Continuation<? super com.modi.connect.core.transports.ITransportConnection>)
+com.modi.connect.core.transports.ITransportDiscovery
+  public abstract java.lang.Object com.modi.connect.core.transports.ITransportDiscovery.discover(kotlin.coroutines.Continuation<? super java.util.List<com.modi.connect.core.transports.TransportObservation>>)
+com.modi.connect.core.transports.ITransportListener
+  public abstract kotlinx.coroutines.flow.Flow<com.modi.connect.core.transports.ITransportConnection> com.modi.connect.core.transports.ITransportListener.accept()
+com.modi.connect.core.transports.TransportConnectRequest
+  public boolean com.modi.connect.core.transports.TransportConnectRequest.equals(java.lang.Object)
+  public final com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.TransportConnectRequest.component3()
+  public final com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.TransportConnectRequest.getIntent()
+  public final com.modi.connect.core.transports.TransportConnectRequest com.modi.connect.core.transports.TransportConnectRequest.copy-HpKOWyI(java.lang.String,java.lang.String,com.modi.connect.core.transports.ConnectionIntent,long)
+  public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.component1-zd3fvDs()
+  public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.component2-EqmiSpg()
+  public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.getEndpoint-EqmiSpg()
+  public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.getExpectedPeer-zd3fvDs()
+  public final long com.modi.connect.core.transports.TransportConnectRequest.component4-YaKnq-g()
+  public final long com.modi.connect.core.transports.TransportConnectRequest.getGeneration-YaKnq-g()
+  public int com.modi.connect.core.transports.TransportConnectRequest.hashCode()
+  public java.lang.String com.modi.connect.core.transports.TransportConnectRequest.toString()
+  public static final int com.modi.connect.core.transports.TransportConnectRequest.$stable
+com.modi.connect.core.transports.TransportConnectionState
+  public static com.modi.connect.core.transports.TransportConnectionState com.modi.connect.core.transports.TransportConnectionState.valueOf(java.lang.String)
+  public static com.modi.connect.core.transports.TransportConnectionState[] com.modi.connect.core.transports.TransportConnectionState.values()
+  public static final com.modi.connect.core.transports.TransportConnectionState com.modi.connect.core.transports.TransportConnectionState.Closed
+  public static final com.modi.connect.core.transports.TransportConnectionState com.modi.connect.core.transports.TransportConnectionState.Closing
+  public static final com.modi.connect.core.transports.TransportConnectionState com.modi.connect.core.transports.TransportConnectionState.Connected
+  public static final com.modi.connect.core.transports.TransportConnectionState com.modi.connect.core.transports.TransportConnectionState.Connecting
+  public static final com.modi.connect.core.transports.TransportConnectionState com.modi.connect.core.transports.TransportConnectionState.Failed
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.transports.TransportConnectionState> com.modi.connect.core.transports.TransportConnectionState.getEntries()
+com.modi.connect.core.transports.TransportDeliveryMode
+  public static com.modi.connect.core.transports.TransportDeliveryMode com.modi.connect.core.transports.TransportDeliveryMode.valueOf(java.lang.String)
+  public static com.modi.connect.core.transports.TransportDeliveryMode[] com.modi.connect.core.transports.TransportDeliveryMode.values()
+  public static final com.modi.connect.core.transports.TransportDeliveryMode com.modi.connect.core.transports.TransportDeliveryMode.ByteStream
+  public static final com.modi.connect.core.transports.TransportDeliveryMode com.modi.connect.core.transports.TransportDeliveryMode.Message
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.transports.TransportDeliveryMode> com.modi.connect.core.transports.TransportDeliveryMode.getEntries()
+com.modi.connect.core.transports.TransportObservation
+  public boolean com.modi.connect.core.transports.TransportObservation.equals(java.lang.Object)
+  public final com.modi.connect.core.transports.TransportObservation com.modi.connect.core.transports.TransportObservation.copy-TTLaDPQ(java.lang.String,java.lang.String)
+  public final java.lang.String com.modi.connect.core.transports.TransportObservation.component1-EqmiSpg()
+  public final java.lang.String com.modi.connect.core.transports.TransportObservation.component2()
+  public final java.lang.String com.modi.connect.core.transports.TransportObservation.getDisplayName()
+  public final java.lang.String com.modi.connect.core.transports.TransportObservation.getEndpoint-EqmiSpg()
+  public int com.modi.connect.core.transports.TransportObservation.hashCode()
+  public java.lang.String com.modi.connect.core.transports.TransportObservation.toString()
+  public static final int com.modi.connect.core.transports.TransportObservation.$stable
+com.modi.connect.core.transports.TransportProviderDescriptor
+  public boolean com.modi.connect.core.transports.TransportProviderDescriptor.equals(java.lang.Object)
+  public final com.modi.connect.core.transports.TransportDeliveryMode com.modi.connect.core.transports.TransportProviderDescriptor.component2()
+  public final com.modi.connect.core.transports.TransportDeliveryMode com.modi.connect.core.transports.TransportProviderDescriptor.getDeliveryMode()
+  public final com.modi.connect.core.transports.TransportProviderDescriptor com.modi.connect.core.transports.TransportProviderDescriptor.copy-B9Ds7l4(java.lang.String,com.modi.connect.core.transports.TransportDeliveryMode,int)
+  public final int com.modi.connect.core.transports.TransportProviderDescriptor.component3()
+  public final int com.modi.connect.core.transports.TransportProviderDescriptor.getMaximumSendBytes()
+  public final java.lang.String com.modi.connect.core.transports.TransportProviderDescriptor.component1-Uaznp8U()
+  public final java.lang.String com.modi.connect.core.transports.TransportProviderDescriptor.getId-Uaznp8U()
+  public int com.modi.connect.core.transports.TransportProviderDescriptor.hashCode()
+  public java.lang.String com.modi.connect.core.transports.TransportProviderDescriptor.toString()
+  public static final int com.modi.connect.core.transports.TransportProviderDescriptor.$stable
+com.modi.connect.core.transports.TransportSendReceipt
+  public boolean com.modi.connect.core.transports.TransportSendReceipt.equals(java.lang.Object)
+  public com.modi.connect.core.transports.TransportSendReceipt(int)
+  public final com.modi.connect.core.transports.TransportSendReceipt com.modi.connect.core.transports.TransportSendReceipt.copy(int)
+  public final int com.modi.connect.core.transports.TransportSendReceipt.component1()
+  public final int com.modi.connect.core.transports.TransportSendReceipt.getBytesTransferred()
+  public int com.modi.connect.core.transports.TransportSendReceipt.hashCode()
+  public java.lang.String com.modi.connect.core.transports.TransportSendReceipt.toString()
+  public static final int com.modi.connect.core.transports.TransportSendReceipt.$stable

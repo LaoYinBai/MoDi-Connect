@@ -1,0 +1,456 @@
+MoDi.App.Contracts.Channels.IChannelLease
+  Method MoDi.App.Contracts.Connectivity.ChannelId get_ChannelId()
+  Method MoDi.App.Contracts.Connectivity.SessionId get_SessionId()
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceId get_OwnerId()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
+  Method System.Collections.Generic.IAsyncEnumerable`1[System.ReadOnlyMemory`1[System.Byte]] ReceiveAsync(System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task ReleaseAsync(System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task SendAsync(System.ReadOnlyMemory`1[System.Byte], System.Threading.CancellationToken)
+  Property MoDi.App.Contracts.Connectivity.ChannelId ChannelId
+  Property MoDi.App.Contracts.Connectivity.SessionId SessionId
+  Property MoDi.App.Contracts.Plugins.BusinessInstanceId OwnerId
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+MoDi.App.Contracts.Plugins.BusinessInstanceId
+  Constructor Void .ctor(System.Guid)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.BusinessInstanceId)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.BusinessInstanceId, MoDi.App.Contracts.Plugins.BusinessInstanceId)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.BusinessInstanceId, MoDi.App.Contracts.Plugins.BusinessInstanceId)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceId New()
+  Method System.Guid get_Value()
+  Method System.String ToString()
+  Method Void Deconstruct(System.Guid ByRef)
+  Method Void set_Value(System.Guid)
+  Property System.Guid Value
+MoDi.App.Contracts.Plugins.BusinessInstanceRequest
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.BusinessInstanceId, MoDi.App.Contracts.Plugins.BusinessScope, MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.BusinessInstanceRequest)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.BusinessInstanceRequest, MoDi.App.Contracts.Plugins.BusinessInstanceRequest)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.BusinessInstanceRequest, MoDi.App.Contracts.Plugins.BusinessInstanceRequest)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceId get_Id()
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceRequest <Clone>$()
+  Method MoDi.App.Contracts.Plugins.BusinessScope get_Scope()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.BusinessInstanceId ByRef, MoDi.App.Contracts.Plugins.BusinessScope ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef)
+  Method Void set_Generation(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_Id(MoDi.App.Contracts.Plugins.BusinessInstanceId)
+  Method Void set_Scope(MoDi.App.Contracts.Plugins.BusinessScope)
+  Property MoDi.App.Contracts.Plugins.BusinessInstanceId Id
+  Property MoDi.App.Contracts.Plugins.BusinessScope Scope
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.BusinessInstanceId, MoDi.App.Contracts.Plugins.BusinessScope, MoDi.App.Contracts.Plugins.ExecutionGeneration, MoDi.App.Contracts.Plugins.BusinessInstanceState, MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot, MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot, MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceId get_Id()
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceState get_State()
+  Method MoDi.App.Contracts.Plugins.BusinessScope get_Scope()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
+  Method MoDi.App.Contracts.Plugins.PluginFailure get_Failure()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.BusinessInstanceId ByRef, MoDi.App.Contracts.Plugins.BusinessScope ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef, MoDi.App.Contracts.Plugins.BusinessInstanceState ByRef, MoDi.App.Contracts.Plugins.PluginFailure ByRef)
+  Method Void set_Failure(MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Void set_Generation(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_Id(MoDi.App.Contracts.Plugins.BusinessInstanceId)
+  Method Void set_Scope(MoDi.App.Contracts.Plugins.BusinessScope)
+  Method Void set_State(MoDi.App.Contracts.Plugins.BusinessInstanceState)
+  Property MoDi.App.Contracts.Plugins.BusinessInstanceId Id
+  Property MoDi.App.Contracts.Plugins.BusinessInstanceState State
+  Property MoDi.App.Contracts.Plugins.BusinessScope Scope
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+  Property MoDi.App.Contracts.Plugins.PluginFailure Failure
+MoDi.App.Contracts.Plugins.BusinessInstanceState
+  Field Int32 value__
+  Field MoDi.App.Contracts.Plugins.BusinessInstanceState Created
+  Field MoDi.App.Contracts.Plugins.BusinessInstanceState Released
+  Field MoDi.App.Contracts.Plugins.BusinessInstanceState Running
+  Field MoDi.App.Contracts.Plugins.BusinessInstanceState StartFailed
+  Field MoDi.App.Contracts.Plugins.BusinessInstanceState Starting
+  Field MoDi.App.Contracts.Plugins.BusinessInstanceState StopFailed
+  Field MoDi.App.Contracts.Plugins.BusinessInstanceState Stopped
+  Field MoDi.App.Contracts.Plugins.BusinessInstanceState Stopping
+MoDi.App.Contracts.Plugins.BusinessScope
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.BusinessScope)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.BusinessScope, MoDi.App.Contracts.Plugins.BusinessScope)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.BusinessScope, MoDi.App.Contracts.Plugins.BusinessScope)
+  Method Int32 GetHashCode()
+  Method LocalScope get_Local()
+  Method MoDi.App.Contracts.Plugins.BusinessScope <Clone>$()
+  Method PeerScope ForPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method System.String ToString()
+  Property LocalScope Local
+MoDi.App.Contracts.Plugins.BusinessScope+LocalScope
+  Method Boolean Equals(LocalScope)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.BusinessScope)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(LocalScope, LocalScope)
+  Method Boolean op_Inequality(LocalScope, LocalScope)
+  Method Int32 GetHashCode()
+  Method LocalScope <Clone>$()
+  Method System.String ToString()
+MoDi.App.Contracts.Plugins.BusinessScope+PeerScope
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.BusinessScope)
+  Method Boolean Equals(PeerScope)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(PeerScope, PeerScope)
+  Method Boolean op_Inequality(PeerScope, PeerScope)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_PeerId()
+  Method PeerScope <Clone>$()
+  Method System.String ToString()
+  Property MoDi.App.Contracts.Connectivity.PeerId PeerId
+MoDi.App.Contracts.Plugins.CapabilityId
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.CapabilityId)
+  Method Boolean Equals(System.Object)
+  Method Boolean TryParse(System.String, MoDi.App.Contracts.Plugins.CapabilityId ByRef)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Plugins.CapabilityId)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Plugins.CapabilityId)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.CapabilityId Parse(System.String)
+  Method System.String ToString()
+  Method System.String get_Value()
+  Property System.String Value
+MoDi.App.Contracts.Plugins.ConnectionId
+  Constructor Void .ctor(System.Guid)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.ConnectionId)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.ConnectionId, MoDi.App.Contracts.Plugins.ConnectionId)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.ConnectionId, MoDi.App.Contracts.Plugins.ConnectionId)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.ConnectionId New()
+  Method System.Guid get_Value()
+  Method System.String ToString()
+  Method Void Deconstruct(System.Guid ByRef)
+  Method Void set_Value(System.Guid)
+  Property System.Guid Value
+MoDi.App.Contracts.Plugins.ExecutionGeneration
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.ExecutionGeneration, MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.ExecutionGeneration, MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Int32 GetHashCode()
+  Method Int64 get_Value()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration From(Int64)
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration Next()
+  Method System.String ToString()
+  Property Int64 Value
+MoDi.App.Contracts.Plugins.IBusinessInstance
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot get_Snapshot()
+  Method System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken)
+  Property MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot Snapshot
+MoDi.App.Contracts.Plugins.IBusinessPlugin
+  Method MoDi.App.Contracts.Plugins.IBusinessInstance CreateInstance(MoDi.App.Contracts.Plugins.BusinessInstanceRequest)
+MoDi.App.Contracts.Plugins.IPlugin
+  Method System.Threading.Tasks.Task InitializeAsync(MoDi.App.Contracts.Plugins.IPluginContext, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task ReleaseAsync(System.Threading.CancellationToken)
+MoDi.App.Contracts.Plugins.IPluginContext
+  Method MoDi.App.Contracts.Plugins.IServiceResolver get_Services()
+  Method MoDi.App.Contracts.Plugins.PluginId get_PluginId()
+  Method MoDi.App.Contracts.Plugins.PluginInstanceId get_InstanceId()
+  Property MoDi.App.Contracts.Plugins.IServiceResolver Services
+  Property MoDi.App.Contracts.Plugins.PluginId PluginId
+  Property MoDi.App.Contracts.Plugins.PluginInstanceId InstanceId
+MoDi.App.Contracts.Plugins.IServiceLease`1
+  Method T get_Service()
+  Property T Service
+MoDi.App.Contracts.Plugins.IServiceResolver
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.IServiceLease`1[T]] AcquireAsync[T](MoDi.App.Contracts.Plugins.CapabilityId, System.Threading.CancellationToken)
+MoDi.App.Contracts.Plugins.ManifestIssue
+  Field Int32 value__
+  Field MoDi.App.Contracts.Plugins.ManifestIssue DuplicateDeclaration
+  Field MoDi.App.Contracts.Plugins.ManifestIssue InvalidCapability
+  Field MoDi.App.Contracts.Plugins.ManifestIssue InvalidDeclaration
+  Field MoDi.App.Contracts.Plugins.ManifestIssue InvalidDeployment
+  Field MoDi.App.Contracts.Plugins.ManifestIssue InvalidIdentity
+  Field MoDi.App.Contracts.Plugins.ManifestIssue InvalidPermission
+  Field MoDi.App.Contracts.Plugins.ManifestIssue InvalidPublisher
+  Field MoDi.App.Contracts.Plugins.ManifestIssue MissingRemoteRequirement
+  Field MoDi.App.Contracts.Plugins.ManifestIssue MissingRole
+  Field MoDi.App.Contracts.Plugins.ManifestIssue MissingVersionRequirement
+  Field MoDi.App.Contracts.Plugins.ManifestIssue SelfDependency
+  Field MoDi.App.Contracts.Plugins.ManifestIssue UnexpectedRemoteInstall
+  Field MoDi.App.Contracts.Plugins.ManifestIssue UnknownRole
+  Field MoDi.App.Contracts.Plugins.ManifestIssue UnsupportedSchema
+MoDi.App.Contracts.Plugins.PackageDependency
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.PluginId, System.String, Boolean)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.PackageDependency)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_Optional()
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.PackageDependency, MoDi.App.Contracts.Plugins.PackageDependency)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.PackageDependency, MoDi.App.Contracts.Plugins.PackageDependency)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.PackageDependency <Clone>$()
+  Method MoDi.App.Contracts.Plugins.PluginId get_PluginId()
+  Method System.String ToString()
+  Method System.String get_VersionRange()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.PluginId ByRef, System.String ByRef, Boolean ByRef)
+  Method Void set_Optional(Boolean)
+  Method Void set_PluginId(MoDi.App.Contracts.Plugins.PluginId)
+  Method Void set_VersionRange(System.String)
+  Property Boolean Optional
+  Property MoDi.App.Contracts.Plugins.PluginId PluginId
+  Property System.String VersionRange
+MoDi.App.Contracts.Plugins.PluginDeployment
+  Field Int32 value__
+  Field MoDi.App.Contracts.Plugins.PluginDeployment Coordinated
+  Field MoDi.App.Contracts.Plugins.PluginDeployment SingleEnd
+MoDi.App.Contracts.Plugins.PluginFailure
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.PluginFailureCode, System.String)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.PluginFailure, MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.PluginFailure, MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.PluginFailure <Clone>$()
+  Method MoDi.App.Contracts.Plugins.PluginFailureCode get_Code()
+  Method System.String ToString()
+  Method System.String get_Diagnostic()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.PluginFailureCode ByRef, System.String ByRef)
+  Method Void set_Code(MoDi.App.Contracts.Plugins.PluginFailureCode)
+  Method Void set_Diagnostic(System.String)
+  Property MoDi.App.Contracts.Plugins.PluginFailureCode Code
+  Property System.String Diagnostic
+MoDi.App.Contracts.Plugins.PluginFailureCode
+  Field Int32 value__
+  Field MoDi.App.Contracts.Plugins.PluginFailureCode Cancelled
+  Field MoDi.App.Contracts.Plugins.PluginFailureCode CleanupIncomplete
+  Field MoDi.App.Contracts.Plugins.PluginFailureCode DependencyMissing
+  Field MoDi.App.Contracts.Plugins.PluginFailureCode Incompatible
+  Field MoDi.App.Contracts.Plugins.PluginFailureCode InternalFailure
+  Field MoDi.App.Contracts.Plugins.PluginFailureCode Unauthorized
+  Field MoDi.App.Contracts.Plugins.PluginFailureCode Unavailable
+MoDi.App.Contracts.Plugins.PluginId
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.PluginId)
+  Method Boolean Equals(System.Object)
+  Method Boolean TryParse(System.String, MoDi.App.Contracts.Plugins.PluginId ByRef)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.PluginId, MoDi.App.Contracts.Plugins.PluginId)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.PluginId, MoDi.App.Contracts.Plugins.PluginId)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.PluginId Parse(System.String)
+  Method System.String ToString()
+  Method System.String get_Value()
+  Property System.String Value
+MoDi.App.Contracts.Plugins.PluginInstanceId
+  Constructor Void .ctor(System.Guid)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.PluginInstanceId)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.PluginInstanceId, MoDi.App.Contracts.Plugins.PluginInstanceId)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.PluginInstanceId, MoDi.App.Contracts.Plugins.PluginInstanceId)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.PluginInstanceId New()
+  Method System.Guid get_Value()
+  Method System.String ToString()
+  Method Void Deconstruct(System.Guid ByRef)
+  Method Void set_Value(System.Guid)
+  Property System.Guid Value
+MoDi.App.Contracts.Plugins.PluginManifest
+  Constructor Void .ctor()
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.PluginManifest)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.PluginManifest, MoDi.App.Contracts.Plugins.PluginManifest)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.PluginManifest, MoDi.App.Contracts.Plugins.PluginManifest)
+  Method Int32 GetHashCode()
+  Method Int32 get_SchemaVersion()
+  Method MoDi.App.Contracts.Plugins.PluginDeployment get_Deployment()
+  Method MoDi.App.Contracts.Plugins.PluginId get_Id()
+  Method MoDi.App.Contracts.Plugins.PluginManifest <Clone>$()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.CapabilityId] get_ProvidedCapabilities()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PackageDependency] get_PackageDependencies()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PluginRole] get_Roles()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement] get_RemoteRequirements()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ServiceDependency] get_ServiceDependencies()
+  Method System.Collections.Generic.IReadOnlyList`1[System.String] get_RequestedPermissions()
+  Method System.String ToString()
+  Method System.String get_ApiRange()
+  Method System.String get_Publisher()
+  Method System.String get_Version()
+  Method Void set_ApiRange(System.String)
+  Method Void set_Deployment(MoDi.App.Contracts.Plugins.PluginDeployment)
+  Method Void set_Id(MoDi.App.Contracts.Plugins.PluginId)
+  Method Void set_PackageDependencies(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PackageDependency])
+  Method Void set_ProvidedCapabilities(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.CapabilityId])
+  Method Void set_Publisher(System.String)
+  Method Void set_RemoteRequirements(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement])
+  Method Void set_RequestedPermissions(System.Collections.Generic.IReadOnlyList`1[System.String])
+  Method Void set_Roles(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PluginRole])
+  Method Void set_SchemaVersion(Int32)
+  Method Void set_ServiceDependencies(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ServiceDependency])
+  Method Void set_Version(System.String)
+  Property Int32 SchemaVersion
+  Property MoDi.App.Contracts.Plugins.PluginDeployment Deployment
+  Property MoDi.App.Contracts.Plugins.PluginId Id
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.CapabilityId] ProvidedCapabilities
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PackageDependency] PackageDependencies
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PluginRole] Roles
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement] RemoteRequirements
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ServiceDependency] ServiceDependencies
+  Property System.Collections.Generic.IReadOnlyList`1[System.String] RequestedPermissions
+  Property System.String ApiRange
+  Property System.String Publisher
+  Property System.String Version
+MoDi.App.Contracts.Plugins.PluginManifestValidator
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ManifestIssue] CheckShape(MoDi.App.Contracts.Plugins.PluginManifest)
+MoDi.App.Contracts.Plugins.PluginRole
+  Field Int32 value__
+  Field MoDi.App.Contracts.Plugins.PluginRole Business
+  Field MoDi.App.Contracts.Plugins.PluginRole CoreService
+  Field MoDi.App.Contracts.Plugins.PluginRole Transport
+  Field MoDi.App.Contracts.Plugins.PluginRole Ui
+MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.CapabilityId, System.String, System.Nullable`1[MoDi.App.Contracts.Plugins.PluginId])
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement, MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement, MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.CapabilityId get_CapabilityId()
+  Method MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement <Clone>$()
+  Method System.Nullable`1[MoDi.App.Contracts.Plugins.PluginId] get_CompanionPlugin()
+  Method System.String ToString()
+  Method System.String get_ContractRange()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.CapabilityId ByRef, System.String ByRef, System.Nullable`1[MoDi.App.Contracts.Plugins.PluginId] ByRef)
+  Method Void set_CapabilityId(MoDi.App.Contracts.Plugins.CapabilityId)
+  Method Void set_CompanionPlugin(System.Nullable`1[MoDi.App.Contracts.Plugins.PluginId])
+  Method Void set_ContractRange(System.String)
+  Property MoDi.App.Contracts.Plugins.CapabilityId CapabilityId
+  Property System.Nullable`1[MoDi.App.Contracts.Plugins.PluginId] CompanionPlugin
+  Property System.String ContractRange
+MoDi.App.Contracts.Plugins.ServiceDependency
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.CapabilityId, System.String, Boolean)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.ServiceDependency)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_Optional()
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.ServiceDependency, MoDi.App.Contracts.Plugins.ServiceDependency)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.ServiceDependency, MoDi.App.Contracts.Plugins.ServiceDependency)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.CapabilityId get_CapabilityId()
+  Method MoDi.App.Contracts.Plugins.ServiceDependency <Clone>$()
+  Method System.String ToString()
+  Method System.String get_ContractRange()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.CapabilityId ByRef, System.String ByRef, Boolean ByRef)
+  Method Void set_CapabilityId(MoDi.App.Contracts.Plugins.CapabilityId)
+  Method Void set_ContractRange(System.String)
+  Method Void set_Optional(Boolean)
+  Property Boolean Optional
+  Property MoDi.App.Contracts.Plugins.CapabilityId CapabilityId
+  Property System.String ContractRange
+MoDi.App.Contracts.Plugins.TransportProviderId
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.TransportProviderId)
+  Method Boolean Equals(System.Object)
+  Method Boolean TryParse(System.String, MoDi.App.Contracts.Plugins.TransportProviderId ByRef)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Plugins.TransportProviderId)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Plugins.TransportProviderId)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.TransportProviderId Parse(System.String)
+  Method System.String ToString()
+  Method System.String get_Value()
+  Property System.String Value
+MoDi.App.Contracts.Transports.ConnectionIntent
+  Field Int32 value__
+  Field MoDi.App.Contracts.Transports.ConnectionIntent ExplicitTarget
+  Field MoDi.App.Contracts.Transports.ConnectionIntent QrConfirmedTarget
+  Field MoDi.App.Contracts.Transports.ConnectionIntent TrustedReconnect
+MoDi.App.Contracts.Transports.ITransport
+  Method MoDi.App.Contracts.Transports.TransportProviderDescriptor get_Descriptor()
+  Property MoDi.App.Contracts.Transports.TransportProviderDescriptor Descriptor
+MoDi.App.Contracts.Transports.ITransportConnection
+  Method MoDi.App.Contracts.Plugins.ConnectionId get_Id()
+  Method MoDi.App.Contracts.Transports.TransportConnectionState get_State()
+  Method MoDi.App.Contracts.Transports.TransportProviderDescriptor get_Descriptor()
+  Method System.Collections.Generic.IAsyncEnumerable`1[System.ReadOnlyMemory`1[System.Byte]] ReceiveAsync(System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task CloseAsync(System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Transports.TransportSendReceipt] SendAsync(System.ReadOnlyMemory`1[System.Byte], System.Threading.CancellationToken)
+  Property MoDi.App.Contracts.Plugins.ConnectionId Id
+  Property MoDi.App.Contracts.Transports.TransportConnectionState State
+  Property MoDi.App.Contracts.Transports.TransportProviderDescriptor Descriptor
+MoDi.App.Contracts.Transports.ITransportConnector
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Transports.ITransportConnection] ConnectAsync(MoDi.App.Contracts.Transports.TransportConnectRequest, System.Threading.CancellationToken)
+MoDi.App.Contracts.Transports.ITransportDiscovery
+  Method System.Threading.Tasks.Task`1[System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Transports.TransportObservation]] DiscoverAsync(System.Threading.CancellationToken)
+MoDi.App.Contracts.Transports.ITransportListener
+  Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Transports.ITransportConnection] AcceptAsync(System.Threading.CancellationToken)
+MoDi.App.Contracts.Transports.TransportConnectRequest
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Connectivity.TransportEndpoint, MoDi.App.Contracts.Transports.ConnectionIntent, MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Boolean Equals(MoDi.App.Contracts.Transports.TransportConnectRequest)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Transports.TransportConnectRequest, MoDi.App.Contracts.Transports.TransportConnectRequest)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Transports.TransportConnectRequest, MoDi.App.Contracts.Transports.TransportConnectRequest)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_ExpectedPeer()
+  Method MoDi.App.Contracts.Connectivity.TransportEndpoint get_Endpoint()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
+  Method MoDi.App.Contracts.Transports.ConnectionIntent get_Intent()
+  Method MoDi.App.Contracts.Transports.TransportConnectRequest <Clone>$()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, MoDi.App.Contracts.Connectivity.TransportEndpoint ByRef, MoDi.App.Contracts.Transports.ConnectionIntent ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef)
+  Method Void set_Endpoint(MoDi.App.Contracts.Connectivity.TransportEndpoint)
+  Method Void set_ExpectedPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_Generation(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_Intent(MoDi.App.Contracts.Transports.ConnectionIntent)
+  Property MoDi.App.Contracts.Connectivity.PeerId ExpectedPeer
+  Property MoDi.App.Contracts.Connectivity.TransportEndpoint Endpoint
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+  Property MoDi.App.Contracts.Transports.ConnectionIntent Intent
+MoDi.App.Contracts.Transports.TransportConnectionState
+  Field Int32 value__
+  Field MoDi.App.Contracts.Transports.TransportConnectionState Closed
+  Field MoDi.App.Contracts.Transports.TransportConnectionState Closing
+  Field MoDi.App.Contracts.Transports.TransportConnectionState Connected
+  Field MoDi.App.Contracts.Transports.TransportConnectionState Connecting
+  Field MoDi.App.Contracts.Transports.TransportConnectionState Failed
+MoDi.App.Contracts.Transports.TransportDeliveryMode
+  Field Int32 value__
+  Field MoDi.App.Contracts.Transports.TransportDeliveryMode ByteStream
+  Field MoDi.App.Contracts.Transports.TransportDeliveryMode Message
+MoDi.App.Contracts.Transports.TransportObservation
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.TransportEndpoint, System.String)
+  Method Boolean Equals(MoDi.App.Contracts.Transports.TransportObservation)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Transports.TransportObservation, MoDi.App.Contracts.Transports.TransportObservation)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Transports.TransportObservation, MoDi.App.Contracts.Transports.TransportObservation)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.TransportEndpoint get_Endpoint()
+  Method MoDi.App.Contracts.Transports.TransportObservation <Clone>$()
+  Method System.String ToString()
+  Method System.String get_DisplayName()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.TransportEndpoint ByRef, System.String ByRef)
+  Method Void set_DisplayName(System.String)
+  Method Void set_Endpoint(MoDi.App.Contracts.Connectivity.TransportEndpoint)
+  Property MoDi.App.Contracts.Connectivity.TransportEndpoint Endpoint
+  Property System.String DisplayName
+MoDi.App.Contracts.Transports.TransportProviderDescriptor
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Transports.TransportDeliveryMode, Int32)
+  Method Boolean Equals(MoDi.App.Contracts.Transports.TransportProviderDescriptor)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Transports.TransportProviderDescriptor, MoDi.App.Contracts.Transports.TransportProviderDescriptor)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Transports.TransportProviderDescriptor, MoDi.App.Contracts.Transports.TransportProviderDescriptor)
+  Method Int32 GetHashCode()
+  Method Int32 get_MaximumSendBytes()
+  Method MoDi.App.Contracts.Plugins.TransportProviderId get_Id()
+  Method MoDi.App.Contracts.Transports.TransportDeliveryMode get_DeliveryMode()
+  Method MoDi.App.Contracts.Transports.TransportProviderDescriptor <Clone>$()
+  Method System.String ToString()
+  Property Int32 MaximumSendBytes
+  Property MoDi.App.Contracts.Plugins.TransportProviderId Id
+  Property MoDi.App.Contracts.Transports.TransportDeliveryMode DeliveryMode
+MoDi.App.Contracts.Transports.TransportSendReceipt
+  Constructor Void .ctor(Int32)
+  Method Boolean Equals(MoDi.App.Contracts.Transports.TransportSendReceipt)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Transports.TransportSendReceipt, MoDi.App.Contracts.Transports.TransportSendReceipt)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Transports.TransportSendReceipt, MoDi.App.Contracts.Transports.TransportSendReceipt)
+  Method Int32 GetHashCode()
+  Method Int32 get_BytesTransferred()
+  Method MoDi.App.Contracts.Transports.TransportSendReceipt <Clone>$()
+  Method System.String ToString()
+  Property Int32 BytesTransferred

@@ -1,0 +1,22 @@
+# schemaVersion=1; tab-separated: category, value, argument, expected. This is shared test data, never wire data.
+identity	community.echo	-	valid
+identity	third-party.wan-v2	-	valid
+identity	zigbee	-	valid
+identity	Community.Echo	-	invalid
+identity	community..echo	-	invalid
+identity	../audio	-	invalid
+identity	https://github.com/owner/repo	-	invalid
+identity	Display Name	-	invalid
+identityEscaped	community.echo\n	-	invalid
+identityEscaped	community.echo\r	-	invalid
+identityEscaped	community.echo\t	-	invalid
+generation	0	-	invalid
+generation	-1	-	invalid
+generation	1	-	valid
+generation	9223372036854775807	-	valid
+deployment	SingleEnd	None	valid
+deployment	SingleEnd	Existing	valid
+deployment	SingleEnd	Companion	UnexpectedRemoteInstall
+deployment	Coordinated	None	MissingRemoteRequirement
+deployment	Coordinated	Existing	valid
+deployment	Coordinated	Companion	valid

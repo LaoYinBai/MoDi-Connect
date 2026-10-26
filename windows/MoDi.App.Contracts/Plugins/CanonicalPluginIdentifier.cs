@@ -5,7 +5,7 @@ namespace MoDi.App.Contracts.Plugins;
 internal static class CanonicalPluginIdentifier
 {
     private static readonly Regex Pattern = new(
-        "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+        "\\A[a-z0-9]+(?:[._-][a-z0-9]+)*\\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     internal static bool IsValid(string? value) =>

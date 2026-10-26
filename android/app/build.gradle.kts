@@ -270,3 +270,13 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+// Candidate contract evidence is external test input, not production resources.
+// A changed vector/API snapshot must rerun tests rather than reuse an UP-TO-DATE result.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    inputs.files(
+        applicationRepositoryRoot.resolve("scripts/architecture/nextcore2-plugin-vectors.tsv"),
+        applicationRepositoryRoot.resolve("scripts/architecture/nextcore2-android-api.txt"),
+    )
+    inputs.property("writeCandidateApi", providers.environmentVariable("MODI_WRITE_CANDIDATE_API").orElse("0"))
+}
