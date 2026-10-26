@@ -1,0 +1,19 @@
+# result<TAB>input<TAB>kind<TAB>canonical identity; synthetic inputs only
+ok	https://github.com/example/plugin	GitHubRepository	https://github.com/example/plugin
+ok	https://github.com/Example/Plugin/	GitHubRepository	https://github.com/example/plugin
+ok	HTTPS://GITHUB.COM:443/Example/Plugin	GitHubRepository	https://github.com/example/plugin
+ok	npm:modi-plugin-sample	NpmPackage	npm:modi-plugin-sample
+ok	npm:@community/modi-plugin	NpmPackage	npm:@community/modi-plugin
+reject	https://github.com/a/../example/plugin
+reject	https://github.com/example\plugin
+reject	https://github.com/example/plugin?access_token=synthetic
+reject	https://synthetic:example@github.com/example/plugin
+reject	http://github.com/example/plugin
+reject	https://github.com:444/example/plugin
+reject	https://github.com/example/plugin/tree/main
+reject	https://github.com/example/%70lugin
+reject	https://github.com/example/plugin#readme
+reject	https://github.com/example/plugin.git
+reject	https://github.com/example/..
+reject	npm:@Community/plugin
+reject	npm:plugin@1.0.0

@@ -22,7 +22,9 @@ public sealed record PluginSource
                 throw new InvalidDataException("Invalid npm package identity");
             return new(PluginSourceKind.NpmPackage, "npm:" + name);
         }
-        if (!Uri.TryCreate(input, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+        // Validate the raw spelling before Uri can normalize dot segments or backslashes.
+        if (!Regex.IsMatch(input, @"\Ahttps://github\.com(?::443)?/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+            !Uri.TryCreate(input, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.IsDefaultPort ||
             uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 || input.Contains('%'))
             throw new InvalidDataException("Unsupported or ambiguous source identity");

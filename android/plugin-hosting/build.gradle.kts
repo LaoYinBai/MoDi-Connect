@@ -50,4 +50,8 @@ fun registerProbeDex(name: String, outputName: String, includeSdk: Boolean) = ta
 }
 val dexProbe = registerProbeDex("dexProbe", "plugin.jar", false)
 val dexDuplicateSdkProbe = registerProbeDex("dexDuplicateSdkProbe", "duplicate-sdk.jar", true)
-tasks.matching { it.name == "mergeDebugAndroidTestAssets" }.configureEach { dependsOn(dexProbe, dexDuplicateSdkProbe) }
+val packageSourceVectors = tasks.register<Copy>("packageSourceVectors") {
+    from(rootProject.file("../scripts/architecture/nextcore2-package-source-vectors.tsv"))
+    into(layout.buildDirectory.dir("generated/probe-assets/contracts"))
+}
+tasks.matching { it.name == "mergeDebugAndroidTestAssets" }.configureEach { dependsOn(dexProbe, dexDuplicateSdkProbe, packageSourceVectors) }

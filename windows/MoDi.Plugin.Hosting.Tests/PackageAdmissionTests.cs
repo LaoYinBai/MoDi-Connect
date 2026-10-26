@@ -6,6 +6,27 @@ namespace MoDi.Plugin.Hosting.Tests;
 
 public sealed class PackageAdmissionTests
 {
+    [Fact]
+    public void Shared_source_vectors_match_android_binding_rules()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "scripts/architecture/nextcore2-package-source-vectors.tsv")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        var vectors = File.ReadAllLines(Path.Combine(directory.FullName, "scripts/architecture/nextcore2-package-source-vectors.tsv"))
+            .Where(line => !line.StartsWith('#') && line.Length > 0).ToArray();
+        Assert.Equal(18, vectors.Length);
+        foreach (var line in vectors)
+        {
+            var fields = line.Split('\t');
+            if (fields[0] == "reject") Assert.Throws<InvalidDataException>(() => PluginSource.Parse(fields[1]));
+            else
+            {
+                var source = PluginSource.Parse(fields[1]);
+                Assert.Equal(fields[2], source.Kind.ToString()); Assert.Equal(fields[3], source.Identity);
+            }
+        }
+    }
     private static byte[] Manifest(string extra = "", string version = "0.1.0") => Encoding.UTF8.GetBytes($$"""
         {"schemaVersion":1,"id":"community.test","publisher":"community.publisher","version":"{{version}}",
          "apiRange":"*","platform":"windows-managed","roles":["business"],"deployment":"single-end",
@@ -27,6 +48,7 @@ public sealed class PackageAdmissionTests
     [InlineData(",\"schemaVersion\":1")]
     [InlineData(",\"install\":\"run-command\"")]
     [InlineData(",\"entry\":{\"assembly\":\"changed\",\"type\":\"Changed\"}")]
+    [InlineData(",\"\\u0069d\":\"other.id\"")]
     public void Duplicate_or_unknown_fields_cannot_change_reviewed_meaning(string extra) =>
         Assert.Throws<InvalidDataException>(() => PluginPackageDeclaration.Parse(Manifest(extra)));
 
@@ -60,8 +82,17 @@ public sealed class PackageAdmissionTests
     [InlineData("https://github.com/example/plugin?access_token=hidden")]
     [InlineData("http://github.com/example/plugin")]
     [InlineData("https://github.com/example/plugin/tree/main")]
+    [InlineData("https://github.com/a/../example/plugin")]
+    [InlineData("https://github.com/example\\plugin")]
     public void Source_binding_rejects_credentials_queries_and_ambiguous_paths(string source) =>
         Assert.Throws<InvalidDataException>(() => PluginSource.Parse(source));
+
+    [Fact]
+    public void Malformed_utf8_or_multiple_roots_cannot_change_reviewed_meaning()
+    {
+        Assert.Throws<InvalidDataException>(() => PluginPackageDeclaration.Parse(Manifest().Concat(Manifest()).ToArray()));
+        Assert.Throws<InvalidDataException>(() => PluginPackageDeclaration.Parse(new byte[] { 0xc3, 0x28 }));
+    }
 
     [Fact]
     public void Known_rules_pass_is_hash_bound_and_never_cancels_isolation()
