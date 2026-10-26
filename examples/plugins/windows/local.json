@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "sample.local",
+  "publisher": "sample.publisher",
+  "version": "0.1.0",
+  "apiRange": "^0.1.0",
+  "platform": "windows-managed",
+  "entry": { "assembly": "MoDi.Sample.Plugins", "type": "MoDi.Samples.LocalPlugin" },
+  "roles": ["business"],
+  "deployment": "single-end",
+  "files": [{"path": "MoDi.Sample.Plugins.dll"}]
+}

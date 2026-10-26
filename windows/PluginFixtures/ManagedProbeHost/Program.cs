@@ -7,6 +7,8 @@ using MoDi.Plugin.Hosting;
 
 // Development-only entry for self-authored fixtures. Not an installer/admission bypass
 // and never referenced by shipping Desktop composition.
+if (args.Length == 2 && args[0] == "--exercise-template-packages")
+    return await TemplatePackageExercise.RunAsync(args[1]);
 if (args.Length == 3 && args[0] == "--resolve-source")
 {
     var capture = new PublicMetadataCapture();

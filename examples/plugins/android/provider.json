@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "sample.provider",
+  "publisher": "sample.publisher",
+  "version": "0.1.0",
+  "apiRange": "^0.1.0",
+  "platform": "android-dex",
+  "entry": { "assembly": "sample-plugins", "type": "community.sample.ProviderPlugin" },
+  "roles": ["core-service"],
+  "deployment": "single-end",
+  "providedServices": [{"capabilityId": "sample.events", "contractVersion": "0.1.0"}],
+  "files": [{"path": "plugin.jar"}]
+}

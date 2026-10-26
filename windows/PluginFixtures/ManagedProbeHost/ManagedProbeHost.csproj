@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../MoDi.Plugin.Hosting/MoDi.Plugin.Hosting.csproj" />
+    <ProjectReference Include="../../MoDi.Runtime/MoDi.Runtime.csproj" />
   </ItemGroup>
 </Project>

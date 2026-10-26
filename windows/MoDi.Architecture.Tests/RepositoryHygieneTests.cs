@@ -13,6 +13,7 @@ public sealed class RepositoryHygieneTests
             "LICENSE",
             "license-map.v1.json",
             "NuGet.config",
+            "plugin-api.props", // Sole SDK/API metadata authority, independent of App version.json.
             "README.md",
             "README_EN.md",
             "version.json",

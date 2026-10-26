@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "sample.peer",
+  "publisher": "sample.publisher",
+  "version": "0.1.0",
+  "apiRange": "^0.1.0",
+  "platform": "windows-managed",
+  "entry": { "assembly": "MoDi.Sample.Plugins", "type": "MoDi.Samples.PeerPlugin" },
+  "roles": ["business"],
+  "deployment": "coordinated",
+  "remoteRequirements": [{"capabilityId": "sample.peer", "contractRange": "^0.1.0", "companionPlugin": "sample.peer"}],
+  "files": [{"path": "MoDi.Sample.Plugins.dll"}]
+}

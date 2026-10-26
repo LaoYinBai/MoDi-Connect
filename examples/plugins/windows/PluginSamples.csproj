@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>MoDi.Sample.Plugins</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <Target Name="RequireExplicitSdk" BeforeTargets="CollectPackageReferences">
+    <Error Condition="'$(MoDiSdkVersion)' == ''" Text="Pass -p:MoDiSdkVersion with the candidate SDK package version." />
+  </Target>
+  <ItemGroup>
+    <PackageReference Include="MoDi.Plugin.Sdk" Version="$(MoDiSdkVersion)" PrivateAssets="all" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>
