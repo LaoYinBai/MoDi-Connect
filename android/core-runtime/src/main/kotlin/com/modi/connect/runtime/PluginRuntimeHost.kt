@@ -1,0 +1,260 @@
+package com.modi.connect.runtime
+
+import com.modi.connect.core.plugins.*
+import com.modi.connect.core.transports.ITransport
+import kotlinx.coroutines.*
+
+enum class PluginRuntimeState { Registered, PendingRestart, Initializing, Initialized, Releasing, Released, InitializeFailed, ReleaseFailed }
+data class PluginRuntimeSnapshot(val id: PluginId, val instanceId: PluginInstanceId, val protectedCore: Boolean,
+    val state: PluginRuntimeState, val failure: PluginFailure? = null)
+data class HostPluginDefinition(val manifest: PluginManifest, val create: () -> IPlugin,
+    val releaseImplementation: (suspend () -> Unit)? = null, val releaseCode: (suspend () -> Unit)? = null)
+
+/** Controlled, admitted composition only. Core authority comes from the host, never role claims.
+ * Bootstrap success is not application/peer/protocol Ready. Production adoption is a later slice. */
+class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
+    private val gate = Any()
+    private val entries = linkedMapOf<PluginId, Entry>()
+    private val activationOrder = mutableListOf<Entry>()
+    private val services: ScopedServiceRegistry
+    private var initialization: Deferred<Unit>? = null
+    private var shutdown: Deferred<Unit>? = null
+    private var shuttingDown = false
+    private var coreSucceeded = false
+
+    init {
+        require(trustedCore.size <= 128) { "Core composition budget exceeded" }
+        trustedCore.forEach {
+            validate(it)
+            require(!entries.containsKey(it.manifest.id)) { "Duplicate core identity" }
+            entries[it.manifest.id] = Entry(it, true)
+        }
+        val reserved = mutableMapOf<CapabilityId, PluginId>()
+        trustedCore.forEach { definition -> definition.manifest.providedServices.filterNotNull().forEach { service ->
+            require(reserved.put(service.capabilityId, definition.manifest.id) == null) { "Ambiguous protected service" }
+        } }
+        services = ScopedServiceRegistry(reserved)
+    }
+
+    val coreBootstrapSucceeded: Boolean get() = synchronized(gate) {
+        coreSucceeded && !shuttingDown && entries.values.filter { it.snapshot.protectedCore }
+            .all { it.snapshot.state == PluginRuntimeState.Initialized }
+    }
+    val snapshots: List<PluginRuntimeSnapshot> get() = synchronized(gate) {
+        entries.values.sortedBy { it.definition.manifest.id.value }.map { it.snapshot }
+    }
+
+    fun registerExternal(definition: HostPluginDefinition) {
+        validate(definition)
+        synchronized(gate) {
+            check(!shuttingDown && entries.size < 128 && !entries.containsKey(definition.manifest.id)) {
+                "Duplicate/protected identity or host no longer accepts registration"
+            }
+            val reserved = entries.values.filter { it.snapshot.protectedCore }
+                .flatMap { it.definition.manifest.providedServices.filterNotNull().map { it.capabilityId } }.toSet()
+            if (definition.manifest.providedServices.filterNotNull().any { it.capabilityId in reserved })
+                throw ServiceAccessException(PluginFailureCode.Unauthorized)
+            val entry = Entry(definition, false)
+            if (initialization != null && PluginRole.Transport in definition.manifest.roles)
+                entry.snapshot = entry.snapshot.copy(state = PluginRuntimeState.PendingRestart)
+            entries[definition.manifest.id] = entry
+        }
+    }
+
+    suspend fun initialize() {
+        val operation = synchronized(gate) {
+            check(!shuttingDown) { "Host is shutting down" }
+            initialization ?: run {
+                val core = entries.values.filter { it.snapshot.protectedCore }
+                val transports = entries.values.filter { !it.snapshot.protectedCore && PluginRole.Transport in it.definition.manifest.roles }
+                operation {
+                    val order = PluginDependencyGraph.order(core.map { it.definition.manifest })
+                    for (id in order) activateEntry(core.single { it.definition.manifest.id == id }).awaitStarted()
+                    synchronized(gate) { coreSucceeded = true }
+                    for (entry in transports) {
+                        try { activateEntry(entry).awaitStarted() }
+                        catch (_: Exception) { /* Failure is retained on the optional entry, not healthy core. */ }
+                    }
+                }.also { initialization = it }
+            }
+        }
+        operation.awaitStarted()
+    }
+
+    suspend fun activateExternal(id: PluginId) {
+        val operation = synchronized(gate) {
+            check(coreSucceeded && !shuttingDown) { "Core bootstrap unavailable" }
+            val entry = checkNotNull(entries[id])
+            check(!entry.snapshot.protectedCore && PluginRole.Transport !in entry.definition.manifest.roles) { "Core/transport changes require restart" }
+            activateEntry(entry)
+        }
+        operation.awaitStarted()
+    }
+
+    fun createBusiness(id: PluginId, scope: BusinessScope): BusinessInstanceController = synchronized(gate) {
+        check(coreSucceeded && !shuttingDown) { "Core bootstrap unavailable" }
+        val entry = checkNotNull(entries[id])
+        check(entry.snapshot.state == PluginRuntimeState.Initialized)
+        val plugin = entry.implementation as? IBusinessPlugin ?: error("No initialized business implementation")
+        val factory = entry.businessFactory ?: SerializedBusinessFactory(plugin).also { entry.businessFactory = it }
+        BusinessInstanceController(factory, BusinessInstanceId.new(), scope) { request, resources ->
+            services.bindConsumer(entry.definition.manifest, entry.snapshot.instanceId,
+                resources as? OwnedResourceScope ?: error("Host-owned scope required"), request)
+        }.also { entry.businesses.add(it) }
+    }
+
+    suspend fun deactivateExternal(id: PluginId) {
+        val operation = synchronized(gate) {
+            val entry = checkNotNull(entries[id])
+            check(!entry.snapshot.protectedCore && PluginRole.Transport !in entry.definition.manifest.roles) { "Protected/transport implementation cannot be hot removed" }
+            check(entries.values.none { candidate -> candidate !== entry && candidate.snapshot.state == PluginRuntimeState.Initialized &&
+                (candidate.definition.manifest.packageDependencies.filterNotNull().any { it.pluginId == id } ||
+                    candidate.definition.manifest.serviceDependencies.filterNotNull().any { dependency ->
+                        entry.definition.manifest.providedServices.filterNotNull().any { it.capabilityId == dependency.capabilityId }
+                    }) }) { "Active dependents still use this provider" }
+            check(!services.hasHealthyConsumers(entry.snapshot.instanceId)) { "Healthy consumers still use this provider" }
+            releaseEntry(entry)
+        }
+        operation.awaitStarted()
+    }
+
+    /** Cancelling a caller's wait does not abandon this retained cleanup. */
+    suspend fun shutdown() {
+        val operation = synchronized(gate) {
+            shuttingDown = true
+            shutdown ?: operation {
+                val all = synchronized(gate) { entries.values.toList() }
+                val errors = mutableListOf<Throwable>()
+                for (entry in all) entry.initialization?.cancel()
+                // Join actual completion even when initialization ignores cancellation.
+                initialization?.let { it.start(); it.join() }
+                val order = synchronized(gate) { (activationOrder.asReversed() + all.asReversed()).distinct() }
+                for (entry in order) try { releaseEntry(entry).awaitStarted() } catch (error: Exception) { errors.add(error) }
+                if (errors.isNotEmpty()) throw OwnedCleanupException(errors)
+            }.also { shutdown = it }
+        }
+        operation.awaitStarted()
+    }
+
+    private fun activateEntry(entry: Entry): Deferred<Unit> = synchronized(gate) {
+        if (entry.snapshot.state == PluginRuntimeState.Initialized || entry.snapshot.state == PluginRuntimeState.Initializing)
+            return@synchronized checkNotNull(entry.initialization)
+        check(!shuttingDown && entry.snapshot.state in listOf(PluginRuntimeState.Registered, PluginRuntimeState.Released)) {
+            "Prior lifecycle has not released successfully"
+        }
+        for (dependency in entry.definition.manifest.packageDependencies.filterNotNull().filter { !it.optional })
+            if (entries[dependency.pluginId]?.snapshot?.state != PluginRuntimeState.Initialized)
+                throw ServiceAccessException(PluginFailureCode.DependencyMissing)
+        val resources = OwnedResourceScope()
+        entry.resources = resources
+        entry.implementation = null; entry.businessFactory = null; entry.businesses.clear()
+        entry.implementationRelease = null; entry.release = null
+        entry.snapshot = entry.snapshot.copy(instanceId = PluginInstanceId.new(), state = PluginRuntimeState.Initializing, failure = null)
+        val instanceId = entry.snapshot.instanceId
+        resources.workFaulted = { error -> ownedWorkFailed(entry, resources, instanceId, error) }
+        operation {
+            try {
+                currentCoroutineContext().ensureActive()
+                val plugin = entry.definition.create()
+                synchronized(gate) { entry.implementation = plugin }
+                check(PluginRole.Transport !in entry.definition.manifest.roles || plugin is ITransport) { "Transport role lacks ITransport" }
+                val context = PluginContext(entry.definition.manifest.id, instanceId,
+                    services.bindConsumer(entry.definition.manifest, instanceId, resources), resources)
+                plugin.initialize(context)
+                currentCoroutineContext().ensureActive()
+                if (plugin is IServicePlugin) plugin.registerServices(services.bindPublisher(entry.definition.manifest, instanceId, resources))
+                check(entry.definition.manifest.providedServices.filterNotNull().all { services.hasPublished(instanceId, it.capabilityId) }) {
+                    "Declared service export was not published"
+                }
+                synchronized(gate) {
+                    if (shuttingDown || entry.snapshot.state != PluginRuntimeState.Initializing) throw CancellationException("Initialization invalidated")
+                    entry.snapshot = entry.snapshot.copy(state = PluginRuntimeState.Initialized)
+                    activationOrder.add(entry)
+                }
+            } catch (error: Exception) {
+                withContext(NonCancellable) {
+                    val failures = cleanup(entry)
+                    synchronized(gate) { entry.snapshot = entry.snapshot.copy(
+                        state = if (failures.isEmpty()) PluginRuntimeState.InitializeFailed else PluginRuntimeState.ReleaseFailed,
+                        failure = PluginFailure(if (failures.isEmpty()) PluginFailureCode.InternalFailure else PluginFailureCode.CleanupIncomplete, error.javaClass.simpleName)) }
+                    if (failures.isNotEmpty()) throw OwnedCleanupException(listOf(error) + failures)
+                }
+                throw error
+            }
+        }.also { entry.initialization = it }
+    }
+
+    private fun releaseEntry(entry: Entry): Deferred<Unit> = synchronized(gate) {
+        entry.release ?: operation {
+            if (entry.resources == null) {
+                synchronized(gate) { entry.snapshot = entry.snapshot.copy(state = PluginRuntimeState.Released) }
+                return@operation
+            }
+            entry.initialization?.cancel()
+            entry.resources?.requestStop()
+            entry.initialization?.join()
+            val errors = cleanup(entry).toMutableList()
+            if (errors.isEmpty()) try { entry.definition.releaseCode?.invoke() } catch (error: Exception) { errors.add(error) }
+            synchronized(gate) { entry.snapshot = entry.snapshot.copy(
+                state = if (errors.isEmpty()) PluginRuntimeState.Released else PluginRuntimeState.ReleaseFailed,
+                failure = if (errors.isEmpty()) entry.snapshot.failure else PluginFailure(PluginFailureCode.CleanupIncomplete, "Owned plugin cleanup failed")) }
+            if (errors.isNotEmpty()) throw OwnedCleanupException(errors)
+        }.also { entry.release = it; entry.snapshot = entry.snapshot.copy(state = PluginRuntimeState.Releasing) }
+    }
+
+    private suspend fun cleanup(entry: Entry): List<Throwable> {
+        val errors = mutableListOf<Throwable>()
+        val resources = checkNotNull(entry.resources)
+        resources.requestStop()
+        val businesses = synchronized(gate) { entry.businesses.toList() }
+        for (business in businesses) try { business.stop() } catch (error: Exception) { errors.add(error) }
+        if (errors.isNotEmpty()) return errors // No implementation/code release with unconfirmed business cleanup.
+        val release = synchronized(gate) {
+            entry.implementationRelease ?: operation {
+                entry.implementation?.let { plugin -> entry.definition.releaseImplementation?.invoke() ?: plugin.release() }
+            }.also { entry.implementationRelease = it }
+        }
+        try { release.awaitStarted() } catch (error: Exception) { errors.add(error) }
+        try { resources.stop() } catch (error: Exception) { errors.add(error) }
+        return errors
+    }
+
+    private fun ownedWorkFailed(entry: Entry, resources: OwnedResourceScope, instance: PluginInstanceId, error: Throwable) {
+        val operation = synchronized(gate) {
+            if (entry.resources !== resources || entry.snapshot.instanceId != instance ||
+                entry.snapshot.state !in listOf(PluginRuntimeState.Initializing, PluginRuntimeState.Initialized)) return
+            entry.snapshot = entry.snapshot.copy(failure = PluginFailure(PluginFailureCode.InternalFailure, error.javaClass.simpleName))
+            if (entry.snapshot.protectedCore) coreSucceeded = false
+            services.revokeProvider(instance)
+            releaseEntry(entry)
+        }
+        // Deferred retains the failure; shutdown/deactivation observes it. No fire-and-forget throwing launch.
+        operation.start()
+    }
+
+    private fun validate(definition: HostPluginDefinition) {
+        require(PluginManifestValidator.checkShape(definition.manifest).isEmpty()) { "Invalid static plugin declaration" }
+    }
+    private fun operation(body: suspend () -> Unit): Deferred<Unit> {
+        val root = SupervisorJob()
+        return CoroutineScope(root + Dispatchers.Default).async(start = CoroutineStart.LAZY) { body() }
+            .also { it.invokeOnCompletion { root.complete() } }
+    }
+    private suspend fun Deferred<Unit>.awaitStarted() { start(); await() }
+    private class Entry(val definition: HostPluginDefinition, protectedCore: Boolean) {
+        var snapshot = PluginRuntimeSnapshot(definition.manifest.id, PluginInstanceId.new(), protectedCore, PluginRuntimeState.Registered)
+        var resources: OwnedResourceScope? = null
+        var implementation: IPlugin? = null
+        var businessFactory: IBusinessPlugin? = null
+        var initialization: Deferred<Unit>? = null
+        var implementationRelease: Deferred<Unit>? = null
+        var release: Deferred<Unit>? = null
+        val businesses = mutableListOf<BusinessInstanceController>()
+    }
+    private data class PluginContext(override val pluginId: PluginId, override val instanceId: PluginInstanceId,
+        override val services: IServiceResolver, override val resources: IResourceScope) : IPluginContext
+    private class SerializedBusinessFactory(val implementation: IBusinessPlugin) : IBusinessPlugin {
+        private val gate = Any()
+        override fun createInstance(context: IBusinessContext): IBusinessInstance = synchronized(gate) { implementation.createInstance(context) }
+    }
+}
