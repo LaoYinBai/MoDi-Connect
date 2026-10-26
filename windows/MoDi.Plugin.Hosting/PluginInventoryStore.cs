@@ -64,6 +64,20 @@ public sealed class PluginInventoryStore
         if (receipt.Id != id.Value) throw new InvalidDataException("Selection identity mismatch");
         return receipt;
     }
+    public IReadOnlyList<PluginId> SelectionIds()
+    {
+        var directory = Path.Combine(_root, "selected"); CheckUnlinked(directory);
+        var paths = Directory.EnumerateFiles(directory, "*.json").Where(path => !path.EndsWith(".operation.json", StringComparison.Ordinal)).Take(129).ToArray();
+        if (paths.Length > 128) throw new InvalidDataException("Selection budget exceeded");
+        var ids = new List<PluginId>();
+        foreach (var path in paths)
+        {
+            CheckUnlinked(path);
+            if (!PluginId.TryParse(Path.GetFileNameWithoutExtension(path), out var id)) throw new InvalidDataException("Invalid selection filename");
+            ids.Add(id);
+        }
+        return Array.AsReadOnly(ids.OrderBy(id => id.Value, StringComparer.Ordinal).ToArray());
+    }
 
     public PreparedPluginPackage? ReadSelectedPackage(PluginId id)
     {

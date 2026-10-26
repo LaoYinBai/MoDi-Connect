@@ -1,0 +1,107 @@
+using MoDi.App.Contracts;
+using MoDi.App.Contracts.Plugins;
+using MoDi.Plugin.Hosting;
+
+namespace MoDi.Runtime;
+
+/// <summary>Picker/source choice and review are owned by the trusted platform host, never package claims.</summary>
+public sealed record PluginImportRequest(VerifiedPluginPackage Package, PluginSource Source, PackageRiskReview Review);
+
+/// <summary>Backend adapter for the existing catalog contract. Not wired into production before P13/P14.
+/// Immutable snapshots are sampled on demand; reactive Runtime subscriptions are finalized with the SDK/UI phases.</summary>
+public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginInventoryStore store, PluginInstallationManager manager,
+    Func<CancellationToken, Task<PluginImportRequest?>> choosePackage) : IPluginCatalogService
+{
+    public event Action<PluginCatalogSnapshot>? SnapshotChanged;
+    public PluginFailure? LastDiagnostic { get; private set; }
+    public PluginCatalogSnapshot Snapshot
+    {
+        get
+        {
+            var states = host.Snapshots.ToDictionary(item => item.Id);
+            var declarations = host.Declarations.ToDictionary(item => item.Id);
+            var ids = store.SelectionIds().Concat(states.Keys).Distinct().OrderBy(id => id.Value, StringComparer.Ordinal);
+            var entries = new List<PluginEntrySnapshot>();
+            foreach (var id in ids)
+            {
+                states.TryGetValue(id, out var state); declarations.TryGetValue(id, out var manifest);
+                try
+                {
+                    var selection = store.ReadSelection(id);
+                    var enabled = state?.State == PluginRuntimeState.Initialized;
+                    var isCore = state?.Protected == true;
+                    var health = state?.State switch
+                    {
+                        PluginRuntimeState.InitializeFailed or PluginRuntimeState.ReleaseFailed => PluginHealth.Crashed,
+                        PluginRuntimeState.Initializing or PluginRuntimeState.Releasing => PluginHealth.Loading,
+                        PluginRuntimeState.Initialized => isCore ? PluginHealth.BuiltIn : PluginHealth.Healthy,
+                        _ => PluginHealth.Disabled,
+                    };
+                    var operation = store.ReadOperation(id);
+                    var detail = operation?.Stage is PluginInstallStage.PendingRestart or PluginInstallStage.RemovalPendingRestart
+                        ? "更改将在重启后生效" : state?.Failure?.Diagnostic ?? (enabled ? "已启用" : "未运行");
+                    entries.Add(new(id.Value, id.Value, isCore, enabled, !isCore, health, detail,
+                        new(selection?.Version ?? manifest?.Version ?? "unknown", selection?.Publisher ?? manifest?.Publisher ?? "unknown",
+                            manifest?.ProvidedCapabilities.Select(capability => capability.Value).ToArray() ?? [])));
+                }
+                catch (IOException)
+                {
+                    entries.Add(new(id.Value, id.Value, state?.Protected == true, false, false, PluginHealth.Incompatible,
+                        "插件记录需要检查；其他插件不受此记录影响", new("unknown", "unknown", [])));
+                }
+            }
+            return new(Array.AsReadOnly(entries.ToArray()), true, "风险检查仅覆盖所列项目，不代表安全沙箱");
+        }
+    }
+    public async Task<OperationResult> ImportAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var request = await choosePackage(cancellationToken).ConfigureAwait(false);
+            if (request == null) return OperationResult.Success("已取消");
+            var result = await manager.InstallAsync(request.Package, request.Source, request.Review, cancellationToken).ConfigureAwait(false);
+            Publish(); return OperationResult.Success(result.PendingRestart ? "重启后生效" : "已安装");
+        }
+        catch (Exception error)
+        { return Failed("PLUGIN_IMPORT_FAILED", "插件尚未安装完成，请查看检查结果与恢复状态", error); }
+    }
+    public async Task<OperationResult> SetEnabledAsync(string id, bool enabled, CancellationToken cancellationToken)
+    {
+        if (!PluginId.TryParse(id, out var parsed) || host.Snapshots.Any(state => state.Id == parsed && state.Protected))
+            return OperationResult.Failure("PLUGIN_PROTECTED", "核心插件不能禁用或替换");
+        try
+        {
+            if (enabled) await host.ActivateExternalAsync(parsed).WaitAsync(cancellationToken).ConfigureAwait(false);
+            else await host.DeactivateExternalAsync(parsed, cancellationToken).ConfigureAwait(false);
+            Publish(); return OperationResult.Success();
+        }
+        catch (Exception error)
+        { return Failed("PLUGIN_LIFECYCLE_REJECTED", "操作未完成；请检查依赖、重启要求或资源恢复状态", error); }
+    }
+    public async Task<OperationResult> UninstallAsync(string id, CancellationToken cancellationToken)
+    {
+        if (!PluginId.TryParse(id, out var parsed)) return OperationResult.Failure("PLUGIN_ID_INVALID", "插件标识无效");
+        try { await manager.UninstallAsync(parsed, cancellationToken).ConfigureAwait(false); Publish(); return OperationResult.Success("移除请求已完成，数据仍保留；传输插件需重启生效"); }
+        catch (Exception error)
+        { return Failed("PLUGIN_UNINSTALL_FAILED", "未能移除；核心保护、依赖或资源状态需要检查", error); }
+    }
+    private OperationResult Failed(string code, string message, Exception error)
+    {
+        LastDiagnostic = new(PluginFailureCode.InternalFailure, code + ":" + error.GetType().Name);
+        return OperationResult.Failure(code, message);
+    }
+    private void Publish()
+    {
+        try
+        {
+            var snapshot = Snapshot;
+            foreach (var subscriber in SnapshotChanged?.GetInvocationList() ?? [])
+            {
+                try { ((Action<PluginCatalogSnapshot>)subscriber)(snapshot); }
+                catch (Exception error) { LastDiagnostic = new(PluginFailureCode.InternalFailure, "catalog-observer:" + error.GetType().Name); }
+            }
+        }
+        catch (Exception error) { LastDiagnostic = new(PluginFailureCode.InternalFailure, "catalog-snapshot:" + error.GetType().Name); }
+        // Notification/diagnostic failures cannot roll back or misreport a completed lifecycle transaction.
+    }
+}

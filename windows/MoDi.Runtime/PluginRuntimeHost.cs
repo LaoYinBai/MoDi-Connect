@@ -44,6 +44,8 @@ public sealed class PluginRuntimeHost
         get { lock (_gate) return Array.AsReadOnly(_entries.Values.OrderBy(entry => entry.Definition.Manifest.Id.Value, StringComparer.Ordinal)
             .Select(entry => entry.Snapshot).ToArray()); }
     }
+    public IReadOnlyList<PluginManifest> Declarations
+    { get { lock (_gate) return Array.AsReadOnly(_entries.Values.Select(entry => entry.Definition.Manifest).ToArray()); } }
 
     public void RegisterExternal(HostPluginDefinition definition)
     {
