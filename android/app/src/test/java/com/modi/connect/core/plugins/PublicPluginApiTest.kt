@@ -2,6 +2,7 @@ package com.modi.connect.core.plugins
 
 import java.io.File
 import java.lang.reflect.Modifier
+import java.util.jar.JarFile
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -9,16 +10,14 @@ class PublicPluginApiTest {
     @Test fun `candidate JVM API matches explicit metadata baseline`() {
         val root = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
             .first { File(it, "version.json").isFile }
-        val base = File(root, "android/core-contracts/src/main/kotlin/com/modi/connect/core")
-        val declaration = Regex("(?m)^(?:@JvmInline\\s+)?(?:(?:data|sealed|value|enum|abstract)\\s+)*(?:class|interface|object)\\s+(\\w+)")
-        val topLevel = listOf("plugins", "transports", "channels").flatMap { folder ->
-            File(base, folder).walkTopDown().filter { it.extension == "kt" }.flatMap { file ->
-                declaration.findAll(file.readText()).map { Class.forName("com.modi.connect.core.$folder.${it.groupValues[1]}") }
-            }.toList()
-        }
-        fun publicClasses(type: Class<*>): List<Class<*>> = listOf(type) +
-            type.declaredClasses.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic }.flatMap(::publicClasses)
-        val classes = topLevel.flatMap(::publicClasses).distinctBy { it.name }.sortedBy { it.name }
+        val sdkJar = File(root, "android/core-contracts/build/libs/core-contracts.jar")
+        val prefixes = listOf("plugins", "transports", "channels").map { "com/modi/connect/core/$it/" }
+        // Inspect the built SDK, including generated API. Source regexes miss generated public classes.
+        val classes = JarFile(sdkJar).use { jar -> jar.entries().asSequence()
+            .filter { it.name.endsWith(".class") && prefixes.any(it.name::startsWith) }
+            .map { Class.forName(it.name.removeSuffix(".class").replace('/', '.'), false, IPlugin::class.java.classLoader) }
+            .filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic }.toList() }.distinctBy { it.name }.sortedBy { it.name }
+        assertTrue(classes.any { it == PluginApiMetadata::class.java })
         assertTrue(classes.size >= 25)
         val text = classes.flatMap { type ->
             if (type.isInterface) assertTrue(type.simpleName.startsWith("I"))

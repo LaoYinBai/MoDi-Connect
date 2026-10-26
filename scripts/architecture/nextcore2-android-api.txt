@@ -71,6 +71,9 @@ com.modi.connect.core.plugins.BusinessScope$PeerScope
   public final java.lang.String com.modi.connect.core.plugins.BusinessScope$PeerScope.getPeerId-zd3fvDs()
   public int com.modi.connect.core.plugins.BusinessScope$PeerScope.hashCode()
   public java.lang.String com.modi.connect.core.plugins.BusinessScope$PeerScope.toString()
+com.modi.connect.core.plugins.CanonicalPluginIdentifier
+  public final boolean com.modi.connect.core.plugins.CanonicalPluginIdentifier.isValid(java.lang.String)
+  public static final com.modi.connect.core.plugins.CanonicalPluginIdentifier com.modi.connect.core.plugins.CanonicalPluginIdentifier.INSTANCE
 com.modi.connect.core.plugins.CapabilityId
   public boolean com.modi.connect.core.plugins.CapabilityId.equals(java.lang.Object)
   public final java.lang.String com.modi.connect.core.plugins.CapabilityId.getValue()
@@ -178,6 +181,10 @@ com.modi.connect.core.plugins.PackageDependency
   public final java.lang.String com.modi.connect.core.plugins.PackageDependency.getVersionRange()
   public int com.modi.connect.core.plugins.PackageDependency.hashCode()
   public java.lang.String com.modi.connect.core.plugins.PackageDependency.toString()
+com.modi.connect.core.plugins.PluginApiMetadata
+  public static final com.modi.connect.core.plugins.PluginApiMetadata com.modi.connect.core.plugins.PluginApiMetadata.INSTANCE
+  public static final int com.modi.connect.core.plugins.PluginApiMetadata.abiEpoch
+  public static final java.lang.String com.modi.connect.core.plugins.PluginApiMetadata.version
 com.modi.connect.core.plugins.PluginDeployment
   public static com.modi.connect.core.plugins.PluginDeployment com.modi.connect.core.plugins.PluginDeployment.valueOf(java.lang.String)
   public static com.modi.connect.core.plugins.PluginDeployment[] com.modi.connect.core.plugins.PluginDeployment.values()

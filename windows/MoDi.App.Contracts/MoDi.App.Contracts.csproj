@@ -1,7 +1,19 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="Version;PackageVersion;AssemblyVersion;FileVersion;InformationalVersion">
+  <Import Project="../../plugin-api.props" />
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <Version>$(MoDiPluginApiVersion)</Version>
+    <PackageVersion>$(MoDiPluginApiVersion)</PackageVersion>
+    <PackageId>MoDi.Plugin.Sdk</PackageId>
+    <AssemblyVersion>$(MoDiPluginAbiEpoch).0.0.0</AssemblyVersion>
+    <FileVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(MoDiPluginApiVersion)', '[-+].*', '')).0</FileVersion>
+    <InformationalVersion>$(MoDiPluginApiVersion)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Description>MoDi experimental plugin contracts; supported API is defined by the candidate baseline.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="MoDiPluginApiVersion" Value="$(MoDiPluginApiVersion)" />
+  </ItemGroup>
 </Project>

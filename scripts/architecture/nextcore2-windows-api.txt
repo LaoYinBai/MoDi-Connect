@@ -229,6 +229,11 @@ MoDi.App.Contracts.Plugins.PackageDependency
   Property Boolean Optional
   Property MoDi.App.Contracts.Plugins.PluginId PluginId
   Property System.String VersionRange
+MoDi.App.Contracts.Plugins.PluginApiMetadata
+  Method Int32 get_AbiEpoch()
+  Method System.String get_Version()
+  Property Int32 AbiEpoch
+  Property System.String Version
 MoDi.App.Contracts.Plugins.PluginDeployment
   Field Int32 value__
   Field MoDi.App.Contracts.Plugins.PluginDeployment Coordinated
