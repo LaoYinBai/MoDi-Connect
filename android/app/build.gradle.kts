@@ -225,6 +225,7 @@ android.sourceSets.getByName("main").assets.srcDir(provenanceDir)
 tasks.named("preBuild").configure { dependsOn(generateBuildIdentity) }
 
 dependencies {
+    implementation(project(":core-contracts"))
     // Package B: verified binary from the repository-local exclusive Maven source.
     implementation("com.silvite.modi:modi-protocol-jvm:0.1.1")
 

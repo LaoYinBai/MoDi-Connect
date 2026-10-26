@@ -9,7 +9,7 @@ class PublicPluginApiTest {
     @Test fun `candidate JVM API matches explicit metadata baseline`() {
         val root = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
             .first { File(it, "version.json").isFile }
-        val base = File(root, "android/app/src/main/java/com/modi/connect/core")
+        val base = File(root, "android/core-contracts/src/main/kotlin/com/modi/connect/core")
         val declaration = Regex("(?m)^(?:@JvmInline\\s+)?(?:(?:data|sealed|value|enum|abstract)\\s+)*(?:class|interface|object)\\s+(\\w+)")
         val topLevel = listOf("plugins", "transports", "channels").flatMap { folder ->
             File(base, folder).walkTopDown().filter { it.extension == "kt" }.flatMap { file ->

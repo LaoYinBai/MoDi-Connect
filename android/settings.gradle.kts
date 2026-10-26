@@ -37,3 +37,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "MoDi"
 include(":app")
+include(":core-contracts")

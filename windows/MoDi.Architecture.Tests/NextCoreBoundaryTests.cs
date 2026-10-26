@@ -28,8 +28,8 @@ public sealed class NextCoreBoundaryTests
     public void Current_candidate_contract_trees_have_no_illegal_dependencies()
     {
         string[] roots = ["windows/MoDi.App.Contracts/Plugins", "windows/MoDi.App.Contracts/Transports",
-            "windows/MoDi.App.Contracts/Channels", "android/app/src/main/java/com/modi/connect/core/plugins",
-            "android/app/src/main/java/com/modi/connect/core/transports", "android/app/src/main/java/com/modi/connect/core/channels"];
+            "windows/MoDi.App.Contracts/Channels", "android/core-contracts/src/main/kotlin/com/modi/connect/core/plugins",
+            "android/core-contracts/src/main/kotlin/com/modi/connect/core/transports", "android/core-contracts/src/main/kotlin/com/modi/connect/core/channels"];
         foreach (var root in roots)
         foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve(root), "*", SearchOption.AllDirectories)
                      .Where(path => path.EndsWith(".cs") || path.EndsWith(".kt")))
