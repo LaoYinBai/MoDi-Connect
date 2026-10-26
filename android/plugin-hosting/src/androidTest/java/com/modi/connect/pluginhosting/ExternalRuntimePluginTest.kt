@@ -10,6 +10,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.json.JSONObject
+import org.json.JSONArray
 
 @RunWith(AndroidJUnit4::class)
 class ExternalRuntimePluginTest {
@@ -21,8 +28,20 @@ class ExternalRuntimePluginTest {
         val external = PluginManifest(PluginId.parse("test.runtime-local"), "test.publisher", "0.0.1", "*",
             roles = listOf(PluginRole.Business), serviceDependencies = listOf(ServiceDependency(CapabilityId.parse("test.events"), "*")))
         val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        val loaded = DexPluginLoader.load(instrumentation.targetContext, external.id, external.version, bytes, sha, entry)
-        val plugin = loaded.plugin
+        var loaded: LoadedDexPlugin? = null
+        val profile = File(instrumentation.targetContext.filesDir, "installed-runtime-${UUID.randomUUID()}")
+        val declaration = JSONObject().put("schemaVersion", 1).put("id", external.id.value).put("publisher", external.publisher)
+            .put("version", external.version).put("apiRange", "*").put("platform", "android-dex").put("deployment", "single-end")
+            .put("roles", JSONArray().put("business")).put("entry", JSONObject().put("assembly", "local-probe").put("type", entry))
+            .put("serviceDependencies", JSONArray().put(JSONObject().put("capabilityId", "test.events").put("contractRange", "*")))
+            .put("files", JSONArray().put(JSONObject().put("path", "plugin.jar").put("size", bytes.size).put("sha256", sha)))
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("plugin.json")); zip.write(declaration.toString().toByteArray()); zip.closeEntry()
+            zip.putNextEntry(ZipEntry("plugin.jar")); zip.write(bytes); zip.closeEntry()
+        }
+        val archive = output.toByteArray()
+        val packageSnapshot = VerifiedPluginPackage.read(archive, VerifiedPluginPackage.digest(archive), "android-dex")
         val count = AtomicInteger()
         val capability = CapabilityId.parse("test.events")
         val core = PluginManifest(PluginId.parse("core.events"), "test.publisher", "0.0.1", "*",
@@ -35,8 +54,18 @@ class ExternalRuntimePluginTest {
             }
         } })))
         try {
-            host.registerExternal(HostPluginDefinition(external, { loaded.plugin }, loaded::releaseImplementation, loaded::release))
-            host.initialize(); host.activateExternal(external.id)
+            host.initialize()
+            val store = PluginInventoryStore(profile, "android-dex")
+            val manager = PluginInstallationManager(host, store, { }, { prepared ->
+                val code = File(prepared.inventoryDirectory, "payload/plugin.jar").readBytes()
+                HostPluginDefinition(prepared.packageSnapshot.declaration.manifest, {
+                    DexPluginLoader.load(instrumentation.targetContext, external.id, external.version, code, sha, entry)
+                        .also { loaded = it }.plugin
+                }, { loaded!!.releaseImplementation() }, { loaded!!.release() })
+            })
+            manager.install(packageSnapshot, PluginSource.parse("https://github.com/community/runtime-probe"),
+                PackageRiskReview(packageSnapshot.sha256, "test.1", "self-authored-fixture", PackageRiskStatus.NoKnownRisk, emptyList()))
+            val plugin = loaded!!.plugin
             assertEquals(1, count.get())
             assertNotSame(IPlugin::class.java.classLoader, plugin.javaClass.classLoader)
             assertEquals("private-probe-v1", plugin.javaClass.getMethod("getDependencyIdentity").invoke(plugin))
@@ -45,11 +74,16 @@ class ExternalRuntimePluginTest {
             first.start(); second.start(); first.stop()
             assertEquals(BusinessInstanceState.Running, second.snapshot.state)
             assertEquals(1, plugin.javaClass.getMethod("getCleanupCount").invoke(plugin))
-            host.deactivateExternal(external.id)
+            manager.uninstall(external.id)
             assertEquals(BusinessInstanceState.Stopped, second.snapshot.state)
             assertEquals(2, plugin.javaClass.getMethod("getCleanupCount").invoke(plugin))
-            assertThrows(IllegalStateException::class.java) { loaded.plugin }
+            assertThrows(IllegalStateException::class.java) { loaded!!.plugin }
+            assertNull(store.readSelection(external.id))
             assertTrue(runCatching { first.start() }.isFailure)
-        } finally { host.shutdown() }
+        } finally {
+            host.shutdown()
+            check(profile.parentFile!!.canonicalFile == instrumentation.targetContext.filesDir.canonicalFile)
+            profile.deleteRecursively()
+        }
     }
 }

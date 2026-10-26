@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.IO.Compression;
+using System.Text.Json;
 using MoDi.App.Contracts.Plugins;
 using MoDi.Plugin.Hosting;
 using Xunit;
@@ -7,6 +9,61 @@ namespace MoDi.Runtime.Tests;
 
 public sealed class ExternalRuntimePluginTests
 {
+    [Fact]
+    public async Task Real_external_binary_installs_through_inventory_and_lifecycle_manager()
+    {
+        var root = FindRoot(); var config = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        var output = Path.Combine(root, "windows/PluginFixtures/LocalProbe/bin", config, "net10.0");
+        var files = new[] { "MoDi.Probe.Local.dll", "MoDi.Probe.Private.dll" }
+            .ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(output, name)));
+        var declaration = JsonSerializer.SerializeToUtf8Bytes(new {
+            schemaVersion = 1, id = "test.installed", publisher = "test.publisher", version = "0.1.0", apiRange = "*",
+            platform = "windows-managed", roles = new[] { "business" }, deployment = "single-end",
+            entry = new { assembly = "MoDi.Probe.Local", type = "MoDi.Probe.Local.ProbePlugin" },
+            serviceDependencies = new[] { new { capabilityId = "test.events", contractRange = "*" } },
+            files = files.Select(pair => new { path = pair.Key, size = pair.Value.Length, sha256 = Convert.ToHexString(SHA256.HashData(pair.Value)) }),
+        });
+        using var memory = new MemoryStream();
+        using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, true))
+        {
+            using (var entry = archive.CreateEntry("plugin.json").Open()) entry.Write(declaration);
+            foreach (var pair in files) { using var entry = archive.CreateEntry(pair.Key).Open(); entry.Write(pair.Value); }
+        }
+        var bytes = memory.ToArray();
+        var package = VerifiedPluginPackage.Read(bytes, Convert.ToHexString(SHA256.HashData(bytes)), "windows-managed");
+        var profile = Path.Combine(Path.GetTempPath(), "modi-nc2-installed-" + Guid.NewGuid().ToString("N"));
+        var events = new EventCore();
+        var manifest = PluginDependencyGraphTests.Manifest("core.events") with { ProvidedServices = [new(CapabilityId.Parse("test.events"), "0.1.0")] };
+        var host = new PluginRuntimeHost([new(manifest, () => events)]);
+        try
+        {
+            await host.InitializeAsync();
+            var store = new PluginInventoryStore(profile, "windows-managed");
+            ManagedPluginLoad? loaded = null;
+            var manager = new PluginInstallationManager(host, store, (_, _) => Task.CompletedTask, prepared =>
+            {
+                var snapshot = ManagedPackageSnapshot.Capture(Path.Combine(prepared.InventoryDirectory, "payload"), prepared.Package.Declaration.Files);
+                return new(prepared.Package.Declaration.Manifest,
+                    () => { loaded = ManagedPluginLoad.Create(snapshot, prepared.Package.Declaration.EntryAssembly, prepared.Package.Declaration.EntryType); return loaded.Plugin; },
+                    token => loaded!.ReleasePluginAsync(token), token => loaded!.UnloadAsync(token));
+            });
+            await manager.InstallAsync(package, PluginSource.Parse("https://github.com/community/test"),
+                new(package.Sha256, "test.1", "self-authored-fixture", PackageRiskStatus.NoKnownRisk, []), CancellationToken.None);
+            var business = host.CreateBusiness(package.Declaration.Manifest.Id, BusinessScope.Local);
+            await business.StartAsync(); Assert.Equal(1, events.Count);
+            await manager.UninstallAsync(package.Declaration.Manifest.Id, CancellationToken.None);
+            Assert.Equal(BusinessInstanceState.Stopped, business.Snapshot.State);
+            Assert.Throws<ObjectDisposedException>(() => loaded!.Plugin);
+            Assert.Null(store.ReadSelection(package.Declaration.Manifest.Id));
+        }
+        finally
+        {
+            await host.ShutdownAsync(CancellationToken.None);
+            if (Path.GetDirectoryName(Path.GetFullPath(profile)) != Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar))
+                throw new InvalidOperationException("Unsafe installed fixture cleanup");
+            Directory.Delete(profile, true);
+        }
+    }
     [Fact]
     public async Task External_implementation_runs_inside_actual_host_and_code_unload_follows_owned_cleanup()
     {
