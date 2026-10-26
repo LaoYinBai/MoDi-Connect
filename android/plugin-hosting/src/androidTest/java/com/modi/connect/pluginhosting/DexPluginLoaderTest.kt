@@ -72,6 +72,7 @@ class DexPluginLoaderTest {
         override val pluginId = PluginId.parse("test.local")
         override val instanceId = PluginInstanceId.new()
         override val services: IServiceResolver = this
+        override val resources: IResourceScope get() = throw UnsupportedOperationException("P02 loader fixture explicitly owns its test task")
         override suspend fun <T : Any> acquire(capability: CapabilityId, contract: Class<T>): IServiceLease<T> =
             throw UnsupportedOperationException("No services required")
     }

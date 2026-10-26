@@ -10,6 +10,7 @@ interface IPluginContext {
     val pluginId: PluginId
     val instanceId: PluginInstanceId
     val services: IServiceResolver
+    val resources: IResourceScope
 }
 
 /** Host-bound resolution, not mutable registry or unscoped platform access. */

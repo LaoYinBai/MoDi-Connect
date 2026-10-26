@@ -127,15 +127,26 @@ com.modi.connect.core.plugins.IPlugin
   public abstract java.lang.Object com.modi.connect.core.plugins.IPlugin.initialize(com.modi.connect.core.plugins.IPluginContext,kotlin.coroutines.Continuation<? super kotlin.Unit>)
   public abstract java.lang.Object com.modi.connect.core.plugins.IPlugin.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
 com.modi.connect.core.plugins.IPluginContext
+  public abstract com.modi.connect.core.plugins.IResourceScope com.modi.connect.core.plugins.IPluginContext.getResources()
   public abstract com.modi.connect.core.plugins.IServiceResolver com.modi.connect.core.plugins.IPluginContext.getServices()
   public abstract java.lang.String com.modi.connect.core.plugins.IPluginContext.getPluginId-mdt2mBU()
   public abstract java.util.UUID com.modi.connect.core.plugins.IPluginContext.getInstanceId-s23GVWI()
 com.modi.connect.core.plugins.IResourceScope
   public abstract com.modi.connect.core.plugins.IOwnedWork com.modi.connect.core.plugins.IResourceScope.launch(kotlin.jvm.functions.Function1<? super kotlin.coroutines.Continuation<? super kotlin.Unit>, ?>)
   public abstract void com.modi.connect.core.plugins.IResourceScope.defer(kotlin.jvm.functions.Function1<? super kotlin.coroutines.Continuation<? super kotlin.Unit>, ?>)
+com.modi.connect.core.plugins.IServiceConsumerContext
+  public abstract com.modi.connect.core.plugins.BusinessInstanceRequest com.modi.connect.core.plugins.IServiceConsumerContext.getBusiness()
+  public abstract java.lang.String com.modi.connect.core.plugins.IServiceConsumerContext.getPluginId-mdt2mBU()
+  public abstract java.util.UUID com.modi.connect.core.plugins.IServiceConsumerContext.getInstanceId-s23GVWI()
 com.modi.connect.core.plugins.IServiceLease
   public abstract T com.modi.connect.core.plugins.IServiceLease.getService()
   public abstract java.lang.Object com.modi.connect.core.plugins.IServiceLease.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+com.modi.connect.core.plugins.IServicePlugin
+  public abstract void com.modi.connect.core.plugins.IServicePlugin.registerServices(com.modi.connect.core.plugins.IServicePublisher)
+com.modi.connect.core.plugins.IServicePublisher
+  public abstract <T> com.modi.connect.core.plugins.IServiceRegistration com.modi.connect.core.plugins.IServicePublisher.publish-NCd9GkQ(java.lang.String,java.lang.Class<T>,kotlin.jvm.functions.Function1<? super com.modi.connect.core.plugins.IServiceConsumerContext, ? extends T>)
+com.modi.connect.core.plugins.IServiceRegistration
+  public abstract java.lang.Object com.modi.connect.core.plugins.IServiceRegistration.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
 com.modi.connect.core.plugins.IServiceResolver
   public abstract <T> java.lang.Object com.modi.connect.core.plugins.IServiceResolver.acquire-NCd9GkQ(java.lang.String,java.lang.Class<T>,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.IServiceLease<? extends T>>)
 com.modi.connect.core.plugins.ManifestIssue
@@ -230,6 +241,7 @@ com.modi.connect.core.plugins.PluginManifest
   public final java.util.List<com.modi.connect.core.plugins.CapabilityId> com.modi.connect.core.plugins.PluginManifest.getProvidedCapabilities()
   public final java.util.List<com.modi.connect.core.plugins.PackageDependency> com.modi.connect.core.plugins.PluginManifest.getPackageDependencies()
   public final java.util.List<com.modi.connect.core.plugins.PluginRole> com.modi.connect.core.plugins.PluginManifest.getRoles()
+  public final java.util.List<com.modi.connect.core.plugins.ProvidedService> com.modi.connect.core.plugins.PluginManifest.getProvidedServices()
   public final java.util.List<com.modi.connect.core.plugins.RemoteCapabilityRequirement> com.modi.connect.core.plugins.PluginManifest.getRemoteRequirements()
   public final java.util.List<com.modi.connect.core.plugins.ServiceDependency> com.modi.connect.core.plugins.PluginManifest.getServiceDependencies()
   public final java.util.List<java.lang.String> com.modi.connect.core.plugins.PluginManifest.getRequestedPermissions()
@@ -244,6 +256,15 @@ com.modi.connect.core.plugins.PluginRole
   public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.Transport
   public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.Ui
   public static kotlin.enums.EnumEntries<com.modi.connect.core.plugins.PluginRole> com.modi.connect.core.plugins.PluginRole.getEntries()
+com.modi.connect.core.plugins.ProvidedService
+  public boolean com.modi.connect.core.plugins.ProvidedService.equals(java.lang.Object)
+  public final com.modi.connect.core.plugins.ProvidedService com.modi.connect.core.plugins.ProvidedService.copy-uW1Uqlg(java.lang.String,java.lang.String)
+  public final java.lang.String com.modi.connect.core.plugins.ProvidedService.component1-z5Zaox8()
+  public final java.lang.String com.modi.connect.core.plugins.ProvidedService.component2()
+  public final java.lang.String com.modi.connect.core.plugins.ProvidedService.getCapabilityId-z5Zaox8()
+  public final java.lang.String com.modi.connect.core.plugins.ProvidedService.getContractVersion()
+  public int com.modi.connect.core.plugins.ProvidedService.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.ProvidedService.toString()
 com.modi.connect.core.plugins.RemoteCapabilityRequirement
   public boolean com.modi.connect.core.plugins.RemoteCapabilityRequirement.equals(java.lang.Object)
   public final com.modi.connect.core.plugins.RemoteCapabilityRequirement com.modi.connect.core.plugins.RemoteCapabilityRequirement.copy-JTOcCPg(java.lang.String,java.lang.String,java.lang.String)
@@ -255,6 +276,9 @@ com.modi.connect.core.plugins.RemoteCapabilityRequirement
   public final java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.getContractRange()
   public int com.modi.connect.core.plugins.RemoteCapabilityRequirement.hashCode()
   public java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.toString()
+com.modi.connect.core.plugins.ServiceAccessException
+  public com.modi.connect.core.plugins.ServiceAccessException(com.modi.connect.core.plugins.PluginFailureCode)
+  public final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.ServiceAccessException.getCode()
 com.modi.connect.core.plugins.ServiceDependency
   public boolean com.modi.connect.core.plugins.ServiceDependency.equals(java.lang.Object)
   public final boolean com.modi.connect.core.plugins.ServiceDependency.component3()

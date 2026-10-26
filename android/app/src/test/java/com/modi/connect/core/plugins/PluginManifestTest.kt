@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PluginManifestTest {
+    @Test fun `service export version is static and separate from business capabilities`() {
+        val id = CapabilityId.parse("community.echo")
+        fun declaration(version: String) = PluginManifest(PluginId.parse("community.echo"), "community.author", "0.1.0", "*",
+            roles = listOf(PluginRole.Business), providedCapabilities = listOf(id),
+            providedServices = listOf(ProvidedService(id, version)))
+        assertTrue(PluginManifestValidator.checkShape(declaration("0.1.0")).isEmpty())
+        assertTrue(PluginManifestValidator.checkShape(declaration("")).contains(ManifestIssue.MissingVersionRequirement))
+    }
     private fun manifest(
         deployment: PluginDeployment = PluginDeployment.SingleEnd,
         roles: List<PluginRole> = listOf(PluginRole.Business),

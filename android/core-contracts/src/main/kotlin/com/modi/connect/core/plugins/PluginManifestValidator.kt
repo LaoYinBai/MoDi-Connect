@@ -16,7 +16,7 @@ object PluginManifestValidator {
         if (!declared(manifest.version, 128) || !declared(manifest.apiRange))
             issues.add(ManifestIssue.MissingVersionRequirement)
         if (manifest.roles.isEmpty()) issues.add(ManifestIssue.MissingRole)
-        if (manifest.packageDependencies.any { it == null } || manifest.serviceDependencies.any { it == null } ||
+        if (manifest.providedServices.any { it == null } || manifest.packageDependencies.any { it == null } || manifest.serviceDependencies.any { it == null } ||
             manifest.remoteRequirements.any { it == null }) {
             issues.add(ManifestIssue.InvalidDeclaration)
             return java.util.Collections.unmodifiableSet(issues)
@@ -24,8 +24,10 @@ object PluginManifestValidator {
         val packages = manifest.packageDependencies.filterNotNull()
         val services = manifest.serviceDependencies.filterNotNull()
         val remote = manifest.remoteRequirements.filterNotNull()
+        val exports = manifest.providedServices.filterNotNull()
         if (manifest.roles.distinct().size != manifest.roles.size ||
             manifest.providedCapabilities.distinct().size != manifest.providedCapabilities.size ||
+            exports.distinctBy { it.capabilityId }.size != exports.size ||
             packages.distinctBy { it.pluginId }.size != packages.size ||
             services.distinctBy { it.capabilityId }.size != services.size ||
             remote.distinctBy { it.capabilityId }.size != remote.size ||
@@ -33,6 +35,10 @@ object PluginManifestValidator {
             issues.add(ManifestIssue.DuplicateDeclaration)
         manifest.providedCapabilities.forEach {
             if (CapabilityId.tryParse(it.value) == null) issues.add(ManifestIssue.InvalidCapability)
+        }
+        exports.forEach {
+            if (CapabilityId.tryParse(it.capabilityId.value) == null) issues.add(ManifestIssue.InvalidCapability)
+            if (!declared(it.contractVersion, 128)) issues.add(ManifestIssue.MissingVersionRequirement)
         }
         manifest.requestedPermissions.forEach {
             if (!CanonicalPluginIdentifier.isValid(it)) issues.add(ManifestIssue.InvalidPermission)

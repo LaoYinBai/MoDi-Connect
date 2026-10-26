@@ -54,6 +54,7 @@ class PluginLifecycleContractTest {
         override val pluginId = PluginId.parse("community.local")
         override val instanceId = PluginInstanceId.new()
         override val services: IServiceResolver = this
+        override val resources: IResourceScope get() = throw UnsupportedOperationException("No load work in this contract fixture")
         override suspend fun <T : Any> acquire(capability: CapabilityId, contract: Class<T>): IServiceLease<T> =
             throw UnsupportedOperationException("This local consumer requires no services.")
     }
