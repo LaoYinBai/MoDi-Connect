@@ -10,6 +10,40 @@ namespace MoDi.Runtime.Tests;
 public sealed class PluginInstallationTests
 {
     [Fact]
+    public async Task Dependent_precondition_rejection_does_not_quarantine_an_untouched_provider()
+    {
+        using var fixture = new InstallationFixture();
+        var manager = fixture.Manager(_ => new Probe());
+        await manager.InstallAsync(fixture.Package("0.1.0"), fixture.Source, fixture.Review("0.1.0"), CancellationToken.None);
+        var dependent = PluginDependencyGraphTests.Manifest("community.dependent") with { PackageDependencies = [new(fixture.Id, "*")] };
+        fixture.Host.RegisterExternal(new(dependent, () => new Probe()));
+        await fixture.Host.ActivateExternalAsync(dependent.Id);
+        await Assert.ThrowsAnyAsync<Exception>(() => manager.UninstallAsync(fixture.Id, CancellationToken.None));
+        Assert.Equal(PluginInstallStage.Prepared, fixture.Store.ReadOperation(fixture.Id)!.Stage);
+        await fixture.Host.DeactivateExternalAsync(dependent.Id, CancellationToken.None);
+        await manager.UninstallAsync(fixture.Id, CancellationToken.None);
+        Assert.Null(fixture.Store.ReadSelection(fixture.Id));
+        await fixture.Host.ShutdownAsync(CancellationToken.None);
+    }
+    [Fact]
+    public async Task Transport_removal_only_changes_next_start_selection_and_does_not_hot_stop()
+    {
+        using var fixture = new InstallationFixture();
+        var package = fixture.Package("0.1.0", "transport");
+        var prepared = fixture.Store.Prepare(package, fixture.Source); fixture.Store.CommitSelection(prepared, null);
+        var host = new PluginRuntimeHost([]); var transport = new TransportProbe();
+        host.RegisterExternal(new(package.Declaration.Manifest, () => transport)); await host.InitializeAsync();
+        var manager = new PluginInstallationManager(host, fixture.Store, (_, _) => Task.CompletedTask,
+            candidate => new(candidate.Package.Declaration.Manifest, () => transport));
+        await manager.UninstallAsync(fixture.Id, CancellationToken.None);
+        Assert.Equal(0, transport.Releases);
+        Assert.Equal(PluginRuntimeState.Initialized, host.Snapshots.Single().State);
+        Assert.Null(fixture.Store.ReadSelection(fixture.Id));
+        Assert.Equal(PluginInstallStage.RemovalPendingRestart, fixture.Store.ReadOperation(fixture.Id)!.Stage);
+        await host.ShutdownAsync(CancellationToken.None); Assert.Equal(1, transport.Releases);
+        await fixture.Host.ShutdownAsync(CancellationToken.None);
+    }
+    [Fact]
     public async Task Stop_failure_does_not_start_candidate_or_advance_selection()
     {
         using var fixture = new InstallationFixture();
@@ -82,7 +116,7 @@ public sealed class PluginInstallationTests
         await fixture.Host.ShutdownAsync(CancellationToken.None);
     }
 
-    private sealed class Probe : IPlugin
+    private class Probe : IPlugin
     {
         public bool FailRelease, FailInitialize;
         public int Starts, Releases;
@@ -90,6 +124,11 @@ public sealed class PluginInstallationTests
         { Starts++; if (FailInitialize) throw new IOException("injected activation failure"); return Task.CompletedTask; }
         public Task ReleaseAsync(CancellationToken cancellationToken)
         { Releases++; if (FailRelease) throw new IOException("injected cleanup failure"); return Task.CompletedTask; }
+    }
+    private sealed class TransportProbe : Probe, MoDi.App.Contracts.Transports.ITransport
+    {
+        public MoDi.App.Contracts.Transports.TransportProviderDescriptor Descriptor { get; } =
+            new(TransportProviderId.Parse("community.test"), MoDi.App.Contracts.Transports.TransportDeliveryMode.Message, 1024);
     }
     private sealed class InstallationFixture : IDisposable
     {
@@ -103,13 +142,14 @@ public sealed class PluginInstallationTests
         public PluginInstallationManager Manager(Func<PreparedPluginPackage, IPlugin> create) => new(Host, Store,
             (package, _) => Task.CompletedTask, package => new(package.Package.Declaration.Manifest, () => create(package)));
         public PackageRiskReview Review(string version) => new(Package(version).Sha256, "test.1", "self-authored-synthetic-fixture", PackageRiskStatus.NoKnownRisk, []);
-        public VerifiedPluginPackage Package(string version)
+        public VerifiedPluginPackage Package(string version, string role = "business")
         {
-            if (_packages.TryGetValue(version, out var cached)) return cached;
+            var key = version + "/" + role;
+            if (_packages.TryGetValue(key, out var cached)) return cached;
             var payload = "{}"u8.ToArray();
             var manifest = JsonSerializer.SerializeToUtf8Bytes(new {
                 schemaVersion = 1, id = Id.Value, publisher = "community.publisher", version, apiRange = "*", platform = "windows-managed",
-                roles = new[] { "business" }, deployment = "single-end", entry = new { assembly = "Test.Local", type = "Test.Local.Plugin" },
+                roles = new[] { role }, deployment = "single-end", entry = new { assembly = "Test.Local", type = "Test.Local.Plugin" },
                 files = new[] { new { path = "value.json", size = payload.Length, sha256 = Convert.ToHexString(SHA256.HashData(payload)) } },
             });
             using var memory = new MemoryStream();
@@ -119,7 +159,7 @@ public sealed class PluginInstallationTests
                 using (var entry = archive.CreateEntry("value.json").Open()) entry.Write(payload);
             }
             var bytes = memory.ToArray();
-            return _packages[version] = VerifiedPluginPackage.Read(bytes, Convert.ToHexString(SHA256.HashData(bytes)), "windows-managed");
+            return _packages[key] = VerifiedPluginPackage.Read(bytes, Convert.ToHexString(SHA256.HashData(bytes)), "windows-managed");
         }
         public void Dispose()
         {

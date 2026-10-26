@@ -16,7 +16,7 @@ import java.util.UUID
 
 data class PluginSelection(val schemaVersion: Int, val id: String, val version: String, val publisher: String,
     val source: String, val packageSha256: String)
-enum class PluginInstallStage { Prepared, Stopping, Activating, Committed, PendingRestart, StopFailed, ActivationFailed, CleanupFailed, Uninstalled, OldStopped, ReadyToCommit, ReadyToRemove }
+enum class PluginInstallStage { Prepared, Stopping, Activating, Committed, PendingRestart, StopFailed, ActivationFailed, CleanupFailed, Uninstalled, OldStopped, ReadyToCommit, ReadyToRemove, RemovalPendingRestart }
 data class PluginInstallOperation(val schemaVersion: Int, val id: String, val previousHash: String?, val candidateHash: String, val stage: PluginInstallStage)
 class PreparedPluginPackage internal constructor(val packageSnapshot: VerifiedPluginPackage, val source: PluginSource,
     val inventoryDirectory: File)
@@ -33,13 +33,14 @@ class PluginInventoryStore(root: File, private val platform: String) {
         require(root.isAbsolute && platform in listOf("android-dex", "windows-managed"))
         checkNoLinks(this.root)
         ensureDirectory(this.root)
-        listOf("staging", "inventories", "selected", "data").forEach { ensureDirectory(File(this.root, it)) }
+        listOf("staging", "inventories", "selected", "data", "ownership").forEach { ensureDirectory(File(this.root, it)) }
     }
     fun prepare(packageSnapshot: VerifiedPluginPackage, source: PluginSource): PreparedPluginPackage {
         require(packageSnapshot.declaration.platform == platform)
         val id = packageSnapshot.declaration.manifest.id
         return writer(id) {
             validateBinding(readSelectionCore(id), packageSnapshot, source)
+            validateBinding(readOwnership(id), packageSnapshot, source)
             val destination = inventory(packageSnapshot)
             if (destination.exists()) readInventory(destination, packageSnapshot.sha256, source)
             else {
@@ -78,6 +79,21 @@ class PluginInventoryStore(root: File, private val platform: String) {
         return prepared
     }
     fun dataDirectory(id: PluginId): File { validateId(id); return ensureDirectory(File(root, "data/${id.value}")) }
+    fun reserveOwnership(candidate: PreparedPluginPackage) = writer(candidate.packageSnapshot.declaration.manifest.id) {
+        require(candidate.inventoryDirectory.absoluteFile == inventory(candidate.packageSnapshot)) { "Foreign inventory cannot reserve a data owner" }
+        reserveOwnershipCore(candidate)
+    }
+    private fun readOwnership(id: PluginId): PluginSelection? {
+        val file = File(root, "ownership/${id.value}.json"); checkNoLinks(file)
+        if (!file.exists()) return null
+        require(file.length() <= 4096)
+        return decode(file.readBytes()).also { require(it.id == id.value) }
+    }
+    private fun reserveOwnershipCore(candidate: PreparedPluginPackage) {
+        val id = candidate.packageSnapshot.declaration.manifest.id
+        val existing = readOwnership(id); validateBinding(existing, candidate.packageSnapshot, candidate.source)
+        if (existing == null) VerifiedPluginPackage.writeFile(File(root, "ownership/${id.value}.json"), encode(receipt(candidate.packageSnapshot, candidate.source)))
+    }
 
     fun beginOperation(id: PluginId): AutoCloseable {
         validateId(id); val path = File(root, "selected/${id.value}.operation.lock"); checkNoLinks(path)
@@ -152,6 +168,7 @@ class PluginInventoryStore(root: File, private val platform: String) {
         require(candidate.inventoryDirectory.absoluteFile == expected) { "Candidate belongs to another store" }
         val verified = readInventory(expected, packageSnapshot.sha256, candidate.source)
         require(receipt(verified.packageSnapshot, verified.source) == receipt(packageSnapshot, candidate.source))
+        reserveOwnershipCore(candidate)
         val base = File(root, "selected/${id.value}.json"); checkAtomicPaths(base)
         val atomic = AtomicFile(base)
         val output = atomic.startWrite()

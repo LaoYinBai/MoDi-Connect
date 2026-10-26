@@ -26,6 +26,7 @@ class PluginInstallationManager(private val host: PluginRuntimeHost, private val
                 require(review.status == PackageRiskStatus.NoKnownRisk) { "Risk review is unavailable/incomplete or requires a separate decision" }
                 val candidate = store.prepare(packageSnapshot, source)
                 admission(candidate); currentCoroutineContext().ensureActive()
+                store.reserveOwnership(candidate); store.dataDirectory(id)
                 val prior = store.readSelectedPackage(id)
                 val previousHash = prior?.packageSnapshot?.sha256
                 val record = PluginInstallOperation(1, id.value, previousHash, packageSnapshot.sha256, PluginInstallStage.Prepared)
@@ -40,8 +41,9 @@ class PluginInstallationManager(private val host: PluginRuntimeHost, private val
                 require(definition.manifest === candidate.packageSnapshot.declaration.manifest) { "Definition must use the reviewed immutable declaration" }
                 if (host.snapshots.any { it.id == id }) {
                     store.writeOperation(record.copy(stage = PluginInstallStage.Stopping))
+                    val before = host.snapshots.single { it.id == id }
                     try { withContext(NonCancellable) { host.deactivateExternal(id) } }
-                    catch (error: Exception) { store.writeOperation(record.copy(stage = PluginInstallStage.StopFailed)); throw error }
+                    catch (error: Exception) { store.writeOperation(record.copy(stage = stopFailureStage(id, before.instanceId))); throw error }
                     store.writeOperation(record.copy(stage = PluginInstallStage.OldStopped))
                 }
                 currentCoroutineContext().ensureActive()
@@ -70,8 +72,13 @@ class PluginInstallationManager(private val host: PluginRuntimeHost, private val
             store.beginOperation(id).use {
                 rejectProtected(id); requireRecoveryResolved(id)
                 val selected = store.readSelectedPackage(id) ?: return@withContext
-                check(PluginRole.Transport !in selected.packageSnapshot.declaration.manifest.roles) { "Transport removal requires restart" }
+                if (PluginRole.Transport in selected.packageSnapshot.declaration.manifest.roles) {
+                    store.writeOperation(PluginInstallOperation(1, id.value, selected.packageSnapshot.sha256, selected.packageSnapshot.sha256, PluginInstallStage.RemovalPendingRestart))
+                    store.removeSelection(id, selected.packageSnapshot.sha256)
+                    return@withContext // Existing transport is left running until shutdown/restart.
+                }
                 val record = PluginInstallOperation(1, id.value, selected.packageSnapshot.sha256, selected.packageSnapshot.sha256, PluginInstallStage.Stopping)
+                val before = host.snapshots.singleOrNull { it.id == id }
                 store.writeOperation(record)
                 try {
                     withContext(NonCancellable) {
@@ -80,12 +87,16 @@ class PluginInstallationManager(private val host: PluginRuntimeHost, private val
                         store.writeOperation(record.copy(stage = PluginInstallStage.ReadyToRemove))
                         store.removeSelection(id, selected.packageSnapshot.sha256)
                     }
-                } catch (error: Exception) { store.writeOperation(record.copy(stage = PluginInstallStage.StopFailed)); throw error }
+                } catch (error: Exception) { store.writeOperation(record.copy(stage = if (before == null) PluginInstallStage.Prepared else stopFailureStage(id, before.instanceId))); throw error }
             }
         }
     }
     private fun rejectProtected(id: PluginId) {
         require(host.snapshots.none { it.id == id && it.protectedCore }) { "Protected core cannot be replaced/removed" }
+    }
+    private fun stopFailureStage(id: PluginId, original: PluginInstanceId): PluginInstallStage {
+        val current = host.snapshots.singleOrNull { it.id == id }
+        return if (current?.instanceId == original && current.state == PluginRuntimeState.Initialized) PluginInstallStage.Prepared else PluginInstallStage.StopFailed
     }
     private fun requireRecoveryResolved(id: PluginId) {
         if (store.readOperation(id)?.stage in listOf(PluginInstallStage.Stopping, PluginInstallStage.Activating,

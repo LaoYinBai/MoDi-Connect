@@ -19,6 +19,38 @@ import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class PluginInstallationTest {
+    @Test fun dependentPreconditionFailureDoesNotQuarantineUntouchedProvider() = runBlocking {
+        fixture { store, host, make ->
+            val manager = manager(host, store) { Probe() }; val first = make("0.1.0")
+            manager.install(first, source, review(first))
+            val dependent = PluginManifest(PluginId.parse("community.dependent"), "test.publisher", "0.1.0", "*",
+                roles = listOf(PluginRole.Business), packageDependencies = listOf(PackageDependency(id, "*")))
+            host.registerExternal(HostPluginDefinition(dependent, { Probe() })); host.activateExternal(dependent.id)
+            assertTrue(runCatching { manager.uninstall(id) }.isFailure)
+            assertEquals(PluginInstallStage.Prepared, store.readOperation(id)!!.stage)
+            host.deactivateExternal(dependent.id); manager.uninstall(id)
+            assertNull(store.readSelection(id)); host.shutdown()
+        }
+    }
+    @Test fun transportRemovalIsQueuedWithoutHotStop() = runBlocking {
+        fixture { store, unusedHost, _ ->
+            val packageSnapshot = packageSnapshot("0.1.0", "transport")
+            store.commitSelection(store.prepare(packageSnapshot, source), null)
+            var releases = 0
+            val transport = object : IPlugin, com.modi.connect.core.transports.ITransport {
+                override val descriptor = com.modi.connect.core.transports.TransportProviderDescriptor(TransportProviderId.parse("community.test"),
+                    com.modi.connect.core.transports.TransportDeliveryMode.Message, 1024)
+                override suspend fun initialize(context: IPluginContext) { }
+                override suspend fun release() { releases++ }
+            }
+            val host = PluginRuntimeHost(emptyList())
+            host.registerExternal(HostPluginDefinition(packageSnapshot.declaration.manifest, { transport })); host.initialize()
+            manager(host, store) { transport }.uninstall(id)
+            assertEquals(0, releases); assertEquals(PluginRuntimeState.Initialized, host.snapshots.single().state)
+            assertNull(store.readSelection(id)); assertEquals(PluginInstallStage.RemovalPendingRestart, store.readOperation(id)!!.stage)
+            host.shutdown(); assertEquals(1, releases); unusedHost.shutdown()
+        }
+    }
     @Test fun stopFailureDoesNotStartCandidateOrAdvanceSelection() = runBlocking {
         fixture { store, host, make ->
             val old = Probe(failRelease = true); val next = Probe()
@@ -81,10 +113,10 @@ class PluginInstallationTest {
         try { body(PluginInventoryStore(root, "android-dex"), host) { version -> packageSnapshot(version) } }
         finally { check(root.parentFile!!.canonicalFile == parent.canonicalFile); root.deleteRecursively() }
     }
-    private fun packageSnapshot(version: String): VerifiedPluginPackage {
+    private fun packageSnapshot(version: String, role: String = "business"): VerifiedPluginPackage {
         val payload = "{}".toByteArray()
         val manifest = JSONObject().put("schemaVersion", 1).put("id", id.value).put("publisher", "community.publisher")
-            .put("version", version).put("apiRange", "*").put("platform", "android-dex").put("roles", JSONArray().put("business"))
+            .put("version", version).put("apiRange", "*").put("platform", "android-dex").put("roles", JSONArray().put(role))
             .put("deployment", "single-end").put("entry", JSONObject().put("assembly", "test-local").put("type", "test.local.Plugin"))
             .put("files", JSONArray().put(JSONObject().put("path", "value.json").put("size", payload.size).put("sha256", VerifiedPluginPackage.digest(payload))))
         val output = ByteArrayOutputStream()

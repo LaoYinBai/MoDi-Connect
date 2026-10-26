@@ -34,6 +34,8 @@ public sealed class PluginInstallationManager(PluginRuntimeHost host, PluginInve
             var candidate = store.Prepare(package, source);
             await admission(candidate, cancellationToken).ConfigureAwait(false); // Compatibility/permissions/tools are not inferred from hash.
             cancellationToken.ThrowIfCancellationRequested();
+            store.ReserveOwnership(candidate);
+            store.DataDirectory(id);
             var prior = store.ReadSelectedPackage(id);
             var previousHash = prior?.Package.Sha256;
             var record = new PluginInstallOperation(1, id.Value, previousHash, package.Sha256, PluginInstallStage.Prepared);
@@ -51,8 +53,9 @@ public sealed class PluginInstallationManager(PluginRuntimeHost host, PluginInve
             if (host.Snapshots.Any(snapshot => snapshot.Id == id))
             {
                 store.WriteOperation(record with { Stage = PluginInstallStage.Stopping });
+                var beforeStop = host.Snapshots.Single(snapshot => snapshot.Id == id);
                 try { await host.DeactivateExternalAsync(id, CancellationToken.None).ConfigureAwait(false); }
-                catch { store.WriteOperation(record with { Stage = PluginInstallStage.StopFailed }); throw; }
+                catch { store.WriteOperation(record with { Stage = StopFailureStage(id, beforeStop.InstanceId) }); throw; }
                 store.WriteOperation(record with { Stage = PluginInstallStage.OldStopped });
             }
             cancellationToken.ThrowIfCancellationRequested(); // Never start candidate after a cancelled request to stop old.
@@ -92,8 +95,13 @@ public sealed class PluginInstallationManager(PluginRuntimeHost host, PluginInve
             var selected = store.ReadSelectedPackage(id);
             if (selected == null) return;
             if (selected.Package.Declaration.Manifest.Roles.Contains(PluginRole.Transport))
-                throw new InvalidOperationException("Transport removal requires restart; no hot stop was performed");
+            {
+                store.WriteOperation(new(1, id.Value, selected.Package.Sha256, selected.Package.Sha256, PluginInstallStage.RemovalPendingRestart));
+                store.RemoveSelection(id, selected.Package.Sha256);
+                return; // Running transport is untouched; next bootstrap no longer selects it.
+            }
             var record = new PluginInstallOperation(1, id.Value, selected.Package.Sha256, selected.Package.Sha256, PluginInstallStage.Stopping);
+            var beforeStop = host.Snapshots.SingleOrDefault(snapshot => snapshot.Id == id);
             store.WriteOperation(record);
             try
             {
@@ -102,7 +110,7 @@ public sealed class PluginInstallationManager(PluginRuntimeHost host, PluginInve
                 store.WriteOperation(record with { Stage = PluginInstallStage.ReadyToRemove });
                 store.RemoveSelection(id, selected.Package.Sha256);
             }
-            catch { store.WriteOperation(record with { Stage = PluginInstallStage.StopFailed }); throw; }
+            catch { store.WriteOperation(record with { Stage = beforeStop == null ? PluginInstallStage.Prepared : StopFailureStage(id, beforeStop.InstanceId) }); throw; }
         }
         finally { gate.Release(); }
     }
@@ -110,6 +118,12 @@ public sealed class PluginInstallationManager(PluginRuntimeHost host, PluginInve
     {
         if (host.Snapshots.Any(snapshot => snapshot.Id == id && snapshot.Protected))
             throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+    }
+    private PluginInstallStage StopFailureStage(PluginId id, PluginInstanceId originalInstance)
+    {
+        var current = host.Snapshots.SingleOrDefault(snapshot => snapshot.Id == id);
+        return current?.InstanceId == originalInstance && current.State == PluginRuntimeState.Initialized
+            ? PluginInstallStage.Prepared : PluginInstallStage.StopFailed;
     }
     private void RequireRecoveryResolved(PluginId id)
     {

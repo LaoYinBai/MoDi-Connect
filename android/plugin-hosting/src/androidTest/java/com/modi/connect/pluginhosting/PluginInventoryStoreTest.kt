@@ -17,6 +17,13 @@ import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class PluginInventoryStoreTest {
+    @Test fun uninstallPreservesOwnerBindingSoOtherPublisherCannotTakeRetainedData() = fixture { store, _ ->
+        val old = store.prepare(packageBytes(), source); store.commitSelection(old, null)
+        val data = store.dataDirectory(id); File(data, "private.json").writeText("retained")
+        store.removeSelection(id, old.packageSnapshot.sha256)
+        assertThrows(IllegalArgumentException::class.java) { store.prepare(packageBytes("0.2.0", "other.publisher"), source) }
+        assertEquals("retained", File(data, "private.json").readText())
+    }
     private val source = PluginSource.parse("https://github.com/community/plugin")
     private val id = PluginId.parse("community.test")
     private fun fixture(body: (PluginInventoryStore, File) -> Unit) {

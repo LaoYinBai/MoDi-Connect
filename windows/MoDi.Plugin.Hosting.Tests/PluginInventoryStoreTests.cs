@@ -9,6 +9,18 @@ namespace MoDi.Plugin.Hosting.Tests;
 
 public sealed class PluginInventoryStoreTests
 {
+    [Fact]
+    public void Uninstall_keeps_data_owner_binding_and_does_not_allow_a_new_publisher_to_take_it()
+    {
+        using var fixture = new PackageFixture();
+        var store = new PluginInventoryStore(fixture.Root, "windows-managed");
+        var first = store.Prepare(Package(), Source); store.CommitSelection(first, null);
+        var data = store.DataDirectory(first.Package.Declaration.Manifest.Id);
+        File.WriteAllText(Path.Combine(data, "private.json"), "retained");
+        store.RemoveSelection(first.Package.Declaration.Manifest.Id, first.Package.Sha256);
+        Assert.Throws<InvalidDataException>(() => store.Prepare(Package("0.2.0", "other.publisher"), Source));
+        Assert.Equal("retained", File.ReadAllText(Path.Combine(data, "private.json")));
+    }
     private static PluginSource Source => PluginSource.Parse("https://github.com/community/plugin");
 
     [Fact]

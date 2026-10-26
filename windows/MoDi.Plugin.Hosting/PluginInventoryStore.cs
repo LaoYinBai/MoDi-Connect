@@ -6,7 +6,7 @@ using MoDi.App.Contracts.Plugins;
 namespace MoDi.Plugin.Hosting;
 
 public sealed record PluginSelection(int SchemaVersion, string Id, string Version, string Publisher, string Source, string PackageSha256);
-public enum PluginInstallStage { Prepared, Stopping, Activating, Committed, PendingRestart, StopFailed, ActivationFailed, CleanupFailed, Uninstalled, OldStopped, ReadyToCommit, ReadyToRemove }
+public enum PluginInstallStage { Prepared, Stopping, Activating, Committed, PendingRestart, StopFailed, ActivationFailed, CleanupFailed, Uninstalled, OldStopped, ReadyToCommit, ReadyToRemove, RemovalPendingRestart }
 public sealed record PluginInstallOperation(int SchemaVersion, string Id, string? PreviousHash, string CandidateHash, PluginInstallStage Stage);
 public sealed class PreparedPluginPackage
 {
@@ -30,7 +30,7 @@ public sealed class PluginInventoryStore
         _root = Path.GetFullPath(root); _platform = platform;
         CheckUnlinked(_root);
         Directory.CreateDirectory(_root); CheckUnlinked(_root);
-        foreach (var part in new[] { "staging", "inventories", "selected", "data" }) EnsureDirectory(Path.Combine(_root, part));
+        foreach (var part in new[] { "staging", "inventories", "selected", "data", "ownership" }) EnsureDirectory(Path.Combine(_root, part));
     }
 
     public PreparedPluginPackage Prepare(VerifiedPluginPackage package, PluginSource source)
@@ -39,6 +39,7 @@ public sealed class PluginInventoryStore
         var id = package.Declaration.Manifest.Id;
         using var writer = Writer(id);
         ValidateBinding(ReadSelection(id), package, source);
+        ValidateBinding(ReadOwnership(id), package, source);
         var destination = Inventory(package);
         if (Directory.Exists(destination)) return ReadInventory(destination, package.Sha256, source);
         var stage = Path.Combine(_root, "staging", Guid.NewGuid().ToString("N"));
@@ -78,6 +79,24 @@ public sealed class PluginInventoryStore
     {
         ValidateId(id);
         return EnsureDirectory(Path.Combine(_root, "data", id.Value));
+    }
+    public void ReserveOwnership(PreparedPluginPackage candidate)
+    {
+        using var writer = Writer(candidate.Package.Declaration.Manifest.Id);
+        if (!Path.GetFullPath(candidate.InventoryDirectory).Equals(Inventory(candidate.Package), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Foreign inventory cannot reserve a data owner");
+        ReserveOwnershipCore(candidate);
+    }
+    private PluginSelection? ReadOwnership(PluginId id)
+    {
+        var path = Path.Combine(_root, "ownership", id.Value + ".json"); CheckUnlinked(path);
+        return File.Exists(path) ? ReadReceipt(path) : null;
+    }
+    private void ReserveOwnershipCore(PreparedPluginPackage candidate)
+    {
+        var id = candidate.Package.Declaration.Manifest.Id;
+        var owner = ReadOwnership(id); ValidateBinding(owner, candidate.Package, candidate.Source);
+        if (owner == null) WriteReceipt(Path.Combine(_root, "ownership", id.Value + ".json"), Receipt(candidate.Package, candidate.Source), replace: false);
     }
 
     /// <summary>Per-plugin operation lock; never the global host/service lock. OS releases it if this process exits.</summary>
@@ -146,6 +165,7 @@ public sealed class PluginInventoryStore
             throw new InvalidDataException("Candidate does not belong to this store");
         var verified = ReadInventory(expectedDirectory, package.Sha256, candidate.Source);
         if (Receipt(verified.Package, verified.Source) != Receipt(package, candidate.Source)) throw new InvalidDataException("Candidate changed");
+        ReserveOwnershipCore(candidate);
         WriteReceipt(Path.Combine(_root, "selected", id.Value + ".json"), Receipt(package, candidate.Source), replace: true);
     }
 
