@@ -21,6 +21,7 @@ android {
 
 dependencies {
     implementation(project(":core-contracts"))
+    androidTestImplementation(project(":core-runtime"))
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

@@ -100,14 +100,24 @@ class LoadedDexPlugin internal constructor(plugin: IPlugin, loader: ClassLoader,
     private var codeLoader: ClassLoader? = loader
     private val releaseGate = Mutex()
     private var releaseFailure: Throwable? = null
+    private var implementationReleased = false
     val plugin: IPlugin get() = checkNotNull(instance) { "Plugin has been logically unloaded" }
+
+    /** Host first releases implementation, then joins owned resources, then permits logical code release. */
+    suspend fun releaseImplementation() = releaseGate.withLock { releaseImplementationCore() }
 
     suspend fun release() = releaseGate.withLock {
         if (instance == null) return@withLock
+        releaseImplementationCore()
+        instance = null
+        codeLoader = null
+    }
+
+    private suspend fun releaseImplementationCore() {
+        if (implementationReleased || instance == null) return
         releaseFailure?.let { throw it }
         try { plugin.release() }
         catch (error: Throwable) { releaseFailure = error; throw error }
-        instance = null
-        codeLoader = null
+        implementationReleased = true
     }
 }
