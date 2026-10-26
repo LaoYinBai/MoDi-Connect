@@ -8,14 +8,16 @@ public sealed class ProbePlugin : IPlugin, IBusinessPlugin
 {
     private readonly List<ProbeInstance> _instances = [];
     private bool _initialized;
+    private IServiceLease<IProgress<string>>? _events;
     public string DependencyIdentity => ProbeMessage.Identity;
     public bool FailRelease { get; set; }
 
-    public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
+    public async Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        _events = await context.Services.AcquireAsync<IProgress<string>>(CapabilityId.Parse("test.events"), cancellationToken);
+        _events.Service.Report("initialized");
         _initialized = true;
-        return Task.CompletedTask;
     }
 
     public IBusinessInstance CreateInstance(BusinessInstanceRequest request)
@@ -31,6 +33,7 @@ public sealed class ProbePlugin : IPlugin, IBusinessPlugin
         if (FailRelease) throw new InvalidOperationException("Injected fixture cleanup failure");
         foreach (var instance in _instances) await instance.StopAsync(cancellationToken);
         _instances.Clear();
+        if (_events != null) { await _events.DisposeAsync(); _events = null; }
         _initialized = false;
     }
 

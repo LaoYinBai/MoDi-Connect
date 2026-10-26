@@ -12,7 +12,8 @@ public sealed class ManagedPluginLoadTests
         using var package = CaptureProbe(out var snapshot);
         var loaded = ManagedPluginLoad.Create(snapshot, "MoDi.Probe.Local", "MoDi.Probe.Local.ProbePlugin");
         var plugin = loaded.Plugin;
-        await plugin.InitializeAsync(new TestContext(), CancellationToken.None);
+        var owner = new TestContext();
+        await plugin.InitializeAsync(owner, CancellationToken.None);
         var instance = ((IBusinessPlugin)plugin).CreateInstance(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1)));
         await instance.StartAsync(CancellationToken.None);
         var failureFlag = plugin.GetType().GetProperty("FailRelease")!;
@@ -57,11 +58,14 @@ public sealed class ManagedPluginLoadTests
         Assert.NotSame(AssemblyLoadContext.Default, AssemblyLoadContext.GetLoadContext(plugin.GetType().Assembly));
         Assert.DoesNotContain(AssemblyLoadContext.Default.Assemblies, assembly => assembly.GetName().Name == "MoDi.Probe.Local");
         Assert.Equal("private-dependency-v1", plugin.GetType().GetProperty("DependencyIdentity")!.GetValue(plugin));
-        await plugin.InitializeAsync(new TestContext(), CancellationToken.None);
+        var owner = new TestContext();
+        await plugin.InitializeAsync(owner, CancellationToken.None);
+        Assert.Equal(1, owner.ActiveLeases);
         var instance = ((IBusinessPlugin)plugin).CreateInstance(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1)));
         await instance.StartAsync(CancellationToken.None);
         Assert.Equal(BusinessInstanceState.Running, instance.Snapshot.State);
         await loaded.UnloadAsync(CancellationToken.None);
+        Assert.Equal(0, owner.ActiveLeases);
         Assert.Equal(BusinessInstanceState.Stopped, instance.Snapshot.State);
         Assert.Throws<ObjectDisposedException>(() => { _ = loaded.Plugin; });
         await loaded.UnloadAsync(CancellationToken.None);
@@ -106,12 +110,29 @@ public sealed class ManagedPluginLoadTests
         throw new DirectoryNotFoundException();
     }
 
-    private sealed class TestContext : IPluginContext, IServiceResolver
+    private sealed class TestContext : IPluginContext, IServiceResolver, IProgress<string>
     {
         public PluginId PluginId => PluginId.Parse("test.local");
         public PluginInstanceId InstanceId { get; } = PluginInstanceId.New();
         public IServiceResolver Services => this;
-        public Task<IServiceLease<T>> AcquireAsync<T>(CapabilityId capability, CancellationToken cancellationToken) where T : class =>
-            throw new NotSupportedException("No services required");
+        public int ActiveLeases { get; private set; }
+        public void Report(string value) { }
+        public Task<IServiceLease<T>> AcquireAsync<T>(CapabilityId capability, CancellationToken cancellationToken) where T : class
+        {
+            if (typeof(T) != typeof(IProgress<string>) || capability != CapabilityId.Parse("test.events"))
+                throw new NotSupportedException("Unknown fixture service");
+            ActiveLeases++;
+            return Task.FromResult((IServiceLease<T>)(object)new EventLease(this));
+        }
+        private sealed class EventLease(TestContext context) : IServiceLease<IProgress<string>>
+        {
+            private bool _released;
+            public IProgress<string> Service => context;
+            public ValueTask DisposeAsync()
+            {
+                if (!_released) { _released = true; context.ActiveLeases--; }
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }
