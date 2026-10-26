@@ -91,6 +91,25 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         operation.awaitStarted()
     }
 
+    /** Host package-manager control; never replace a live, protected, transport or unconfirmed implementation. */
+    fun replaceReleasedExternal(definition: HostPluginDefinition) = synchronized(gate) {
+        validate(definition)
+        val old = entries[definition.manifest.id]
+        if (old == null) { registerExternal(definition); return@synchronized }
+        check(!shuttingDown && !old.snapshot.protectedCore && old.snapshot.state == PluginRuntimeState.Released &&
+            PluginRole.Transport !in old.definition.manifest.roles && PluginRole.Transport !in definition.manifest.roles)
+        entries.remove(definition.manifest.id)
+        try { registerExternal(definition) } catch (error: Exception) { entries[definition.manifest.id] = old; throw error }
+        activationOrder.removeAll { it === old }
+        Unit
+    }
+    fun removeReleasedExternal(id: PluginId) = synchronized(gate) {
+        val entry = entries[id] ?: return@synchronized
+        check(!entry.snapshot.protectedCore && PluginRole.Transport !in entry.definition.manifest.roles && entry.snapshot.state == PluginRuntimeState.Released)
+        entries.remove(id); activationOrder.removeAll { it === entry }
+        Unit
+    }
+
     fun createBusiness(id: PluginId, scope: BusinessScope): BusinessInstanceController = synchronized(gate) {
         check(coreSucceeded && !shuttingDown) { "Core bootstrap unavailable" }
         val entry = checkNotNull(entries[id])

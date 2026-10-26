@@ -1,0 +1,103 @@
+package com.modi.connect.pluginhosting
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.modi.connect.core.plugins.*
+import com.modi.connect.runtime.*
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.json.JSONArray
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+@RunWith(AndroidJUnit4::class)
+class PluginInstallationTest {
+    @Test fun stopFailureDoesNotStartCandidateOrAdvanceSelection() = runBlocking {
+        fixture { store, host, make ->
+            val old = Probe(failRelease = true); val next = Probe()
+            val manager = manager(host, store) { if (it.packageSnapshot.declaration.manifest.version == "0.1.0") old else next }
+            val first = make("0.1.0"); manager.install(first, source, review(first))
+            val second = make("0.2.0")
+            assertTrue(runCatching { manager.install(second, source, review(second)) }.isFailure)
+            assertEquals(0, next.starts); assertEquals("0.1.0", store.readSelection(id)!!.version)
+            assertEquals(PluginInstallStage.StopFailed, store.readOperation(id)!!.stage)
+            assertTrue(runCatching { host.shutdown() }.isFailure)
+        }
+    }
+    @Test fun activationFailureCleansNewWithoutRestartingOld() = runBlocking {
+        fixture { store, host, make ->
+            val old = Probe(); val next = Probe(failInitialize = true)
+            val manager = manager(host, store) { if (it.packageSnapshot.declaration.manifest.version == "0.1.0") old else next }
+            val first = make("0.1.0"); manager.install(first, source, review(first))
+            val second = make("0.2.0")
+            assertTrue(runCatching { manager.install(second, source, review(second)) }.isFailure)
+            assertEquals(1, old.starts); assertEquals(1, old.releases); assertEquals(1, next.releases)
+            assertEquals("0.1.0", store.readSelection(id)!!.version)
+            assertEquals(PluginInstallStage.ActivationFailed, store.readOperation(id)!!.stage)
+            host.shutdown()
+        }
+    }
+    @Test fun successfulReplacementCommitsLastAndUninstallPreservesData() = runBlocking {
+        fixture { store, host, make ->
+            val manager = manager(host, store) { Probe() }
+            val first = make("0.1.0"); manager.install(first, source, review(first))
+            val next = make("0.2.0"); manager.install(next, source, review(next))
+            assertEquals("0.2.0", store.readSelection(id)!!.version)
+            assertEquals(PluginInstallStage.Committed, store.readOperation(id)!!.stage)
+            val data = store.dataDirectory(id); File(data, "keep.txt").writeText("keep")
+            manager.uninstall(id)
+            assertNull(store.readSelection(id)); assertEquals("keep", File(data, "keep.txt").readText())
+            assertEquals(PluginInstallStage.Uninstalled, store.readOperation(id)!!.stage)
+            host.shutdown()
+        }
+    }
+    @Test fun unfinishedJournalNeverResumesCandidateAutomatically() = runBlocking {
+        fixture { store, host, make ->
+            val old = make("0.1.0"); store.commitSelection(store.prepare(old, source), null)
+            val next = make("0.2.0")
+            store.writeOperation(PluginInstallOperation(1, id.value, old.sha256, next.sha256, PluginInstallStage.Activating))
+            var calls = 0; val manager = manager(host, store) { calls++; Probe() }
+            assertTrue(runCatching { manager.install(next, source, review(next)) }.exceptionOrNull() is PluginRecoveryRequiredException)
+            assertEquals(0, calls); assertEquals("0.1.0", store.readSelection(id)!!.version)
+            host.shutdown()
+        }
+    }
+    private val id = PluginId.parse("community.test")
+    private val source = PluginSource.parse("https://github.com/community/plugin")
+    private fun review(packageSnapshot: VerifiedPluginPackage) = PackageRiskReview(packageSnapshot.sha256, "test.1", "self-authored-fixture", PackageRiskStatus.NoKnownRisk, emptyList())
+    private fun manager(host: PluginRuntimeHost, store: PluginInventoryStore, create: (PreparedPluginPackage) -> IPlugin) =
+        PluginInstallationManager(host, store, { }, { HostPluginDefinition(it.packageSnapshot.declaration.manifest, { create(it) }) })
+    private suspend fun fixture(body: suspend (PluginInventoryStore, PluginRuntimeHost, (String) -> VerifiedPluginPackage) -> Unit) {
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.filesDir
+        val root = File(parent, "installation-test-${UUID.randomUUID()}")
+        val host = PluginRuntimeHost(emptyList()); host.initialize()
+        try { body(PluginInventoryStore(root, "android-dex"), host) { version -> packageSnapshot(version) } }
+        finally { check(root.parentFile!!.canonicalFile == parent.canonicalFile); root.deleteRecursively() }
+    }
+    private fun packageSnapshot(version: String): VerifiedPluginPackage {
+        val payload = "{}".toByteArray()
+        val manifest = JSONObject().put("schemaVersion", 1).put("id", id.value).put("publisher", "community.publisher")
+            .put("version", version).put("apiRange", "*").put("platform", "android-dex").put("roles", JSONArray().put("business"))
+            .put("deployment", "single-end").put("entry", JSONObject().put("assembly", "test-local").put("type", "test.local.Plugin"))
+            .put("files", JSONArray().put(JSONObject().put("path", "value.json").put("size", payload.size).put("sha256", VerifiedPluginPackage.digest(payload))))
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("plugin.json")); zip.write(manifest.toString().toByteArray()); zip.closeEntry()
+            zip.putNextEntry(ZipEntry("value.json")); zip.write(payload); zip.closeEntry()
+        }
+        val bytes = output.toByteArray()
+        return VerifiedPluginPackage.read(bytes, VerifiedPluginPackage.digest(bytes), "android-dex")
+    }
+    private class Probe(val failRelease: Boolean = false, val failInitialize: Boolean = false) : IPlugin {
+        var starts = 0; var releases = 0
+        override suspend fun initialize(context: IPluginContext) { starts++; if (failInitialize) throw IOException("fixture activation failure") }
+        override suspend fun release() { releases++; if (failRelease) throw IOException("fixture cleanup failure") }
+    }
+}

@@ -16,6 +16,8 @@ import java.util.UUID
 
 data class PluginSelection(val schemaVersion: Int, val id: String, val version: String, val publisher: String,
     val source: String, val packageSha256: String)
+enum class PluginInstallStage { Prepared, Stopping, Activating, Committed, PendingRestart, StopFailed, ActivationFailed, CleanupFailed, Uninstalled, OldStopped, ReadyToCommit, ReadyToRemove }
+data class PluginInstallOperation(val schemaVersion: Int, val id: String, val previousHash: String?, val candidateHash: String, val stage: PluginInstallStage)
 class PreparedPluginPackage internal constructor(val packageSnapshot: VerifiedPluginPackage, val source: PluginSource,
     val inventoryDirectory: File)
 
@@ -76,6 +78,68 @@ class PluginInventoryStore(root: File, private val platform: String) {
         return prepared
     }
     fun dataDirectory(id: PluginId): File { validateId(id); return ensureDirectory(File(root, "data/${id.value}")) }
+
+    fun beginOperation(id: PluginId): AutoCloseable {
+        validateId(id); val path = File(root, "selected/${id.value}.operation.lock"); checkNoLinks(path)
+        val channel = FileChannel.open(path.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        try {
+            val lock = channel.tryLock() ?: error("Another operation owns this plugin")
+            return AutoCloseable { try { lock.release() } finally { channel.close() } }
+        } catch (error: Throwable) { channel.close(); throw error }
+    }
+    fun readOperation(id: PluginId): PluginInstallOperation? = writer(id) {
+        val base = File(root, "selected/${id.value}.operation.json"); checkAtomicPaths(base)
+        if (!base.exists() && !File(base.path + ".bak").exists()) null
+        else {
+            val bytes = AtomicFile(base).openRead().use { input ->
+                val output = ByteArrayOutputStream(); val buffer = ByteArray(1024)
+                while (true) { val count = input.read(buffer); if (count < 0) break; require(output.size() + count <= 4096); output.write(buffer, 0, count) }
+                output.toByteArray()
+            }
+            val values = mutableMapOf<String, String?>()
+            JsonReader(StringReader(bytes.toString(Charsets.UTF_8))).use { reader ->
+                reader.isLenient = false; reader.beginObject()
+                while (reader.hasNext()) {
+                    val name = reader.nextName()
+                    require(name in listOf("schemaVersion", "id", "previousHash", "candidateHash", "stage") && !values.containsKey(name))
+                    values[name] = when {
+                        name == "schemaVersion" -> { require(reader.peek() == JsonToken.NUMBER); reader.nextInt().toString() }
+                        name == "previousHash" && reader.peek() == JsonToken.NULL -> { reader.nextNull(); null }
+                        else -> { require(reader.peek() == JsonToken.STRING); reader.nextString() }
+                    }
+                }
+                reader.endObject(); require(reader.peek() == JsonToken.END_DOCUMENT && values.size == 5)
+            }
+            val operation = PluginInstallOperation(values.getValue("schemaVersion")!!.toInt(), values.getValue("id")!!,
+                values.getValue("previousHash"), values.getValue("candidateHash")!!, PluginInstallStage.valueOf(values.getValue("stage")!!))
+            validateOperation(operation); require(operation.id == id.value)
+            val selected = readSelectionCore(id)
+            when {
+                operation.stage == PluginInstallStage.ReadyToCommit && selected?.packageSha256 == operation.candidateHash -> operation.copy(stage = PluginInstallStage.Committed)
+                operation.stage == PluginInstallStage.ReadyToRemove && selected == null -> operation.copy(stage = PluginInstallStage.Uninstalled)
+                operation.stage == PluginInstallStage.PendingRestart && selected?.packageSha256 != operation.candidateHash -> operation.copy(stage = PluginInstallStage.Prepared)
+                else -> operation
+            }
+        }
+    }
+    fun writeOperation(operation: PluginInstallOperation) = writer(PluginId.parse(operation.id)) {
+        validateOperation(operation)
+        val base = File(root, "selected/${operation.id}.operation.json"); checkAtomicPaths(base)
+        val bytes = JSONObject().put("schemaVersion", operation.schemaVersion).put("id", operation.id)
+            .put("previousHash", operation.previousHash ?: JSONObject.NULL).put("candidateHash", operation.candidateHash)
+            .put("stage", operation.stage.name).toString().toByteArray()
+        val atomic = AtomicFile(base); val output = atomic.startWrite()
+        try { output.write(bytes); atomic.finishWrite(output) } catch (error: Throwable) { atomic.failWrite(output); throw error }
+    }
+    fun removeSelection(id: PluginId, expectedHash: String) = writer(id) {
+        check(readSelectionCore(id)?.packageSha256 == expectedHash)
+        val base = File(root, "selected/${id.value}.json"); checkAtomicPaths(base)
+        AtomicFile(base).delete() // Only this verified pointer/its system backup, never payload or user data.
+    }
+    private fun validateOperation(operation: PluginInstallOperation) {
+        require(operation.schemaVersion == 1 && PluginId.tryParse(operation.id) != null && Regex("[a-f0-9]{64}").matches(operation.candidateHash) &&
+            (operation.previousHash == null || Regex("[a-f0-9]{64}").matches(operation.previousHash)))
+    }
 
     /** Last-write step after actual admission/lifecycle, optimistic compare prevents a stale operation selecting code. */
     fun commitSelection(candidate: PreparedPluginPackage, expectedPreviousHash: String?) = writer(candidate.packageSnapshot.declaration.manifest.id) {
