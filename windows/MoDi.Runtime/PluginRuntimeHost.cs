@@ -181,7 +181,7 @@ public sealed class PluginRuntimeHost
             entry.Resources = new OwnedResourceScope();
             entry.InitializationCancellation.Dispose();
             entry.InitializationCancellation = new CancellationTokenSource();
-            entry.Implementation = null; entry.BusinessFactory = null; entry.Businesses.Clear();
+            entry.Implementation = null; entry.BusinessFactory = null; entry.Businesses.Clear(); entry.ConstructionAttempted = false;
             entry.ReleaseImplementation = null; entry.Release = null;
             entry.Snapshot = entry.Snapshot with { InstanceId = PluginInstanceId.New(), State = PluginRuntimeState.Initializing, Failure = null };
             var resources = entry.Resources;
@@ -192,6 +192,7 @@ public sealed class PluginRuntimeHost
                 try
                 {
                     entry.InitializationCancellation.Token.ThrowIfCancellationRequested();
+                    lock (_gate) entry.ConstructionAttempted = true;
                     var plugin = entry.Definition.Create() ?? throw new InvalidDataException("No plugin implementation");
                     lock (_gate) entry.Implementation = plugin;
                     if (entry.Definition.Manifest.Roles.Contains(PluginRole.Transport) && plugin is not ITransport)
@@ -267,6 +268,8 @@ public sealed class PluginRuntimeHost
             Task.Run(() => entry.Definition.ReleaseImplementation?.Invoke(CancellationToken.None) ?? entry.Implementation.ReleaseAsync(CancellationToken.None));
         try { await release.ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
         try { await entry.Resources!.StopAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
+        if (entry.ConstructionAttempted && entry.Implementation == null)
+            errors.Add(new InvalidOperationException("Constructor failed before an owned implementation could be tracked; cleanup is unconfirmed"));
         return errors;
     }
 
@@ -298,6 +301,7 @@ public sealed class PluginRuntimeHost
         internal PluginRuntimeSnapshot Snapshot = new(definition.Manifest.Id, default, protectedCore, PluginRuntimeState.Registered, null);
         internal OwnedResourceScope? Resources;
         internal IPlugin? Implementation;
+        internal bool ConstructionAttempted;
         internal IBusinessPlugin? BusinessFactory;
         internal CancellationTokenSource InitializationCancellation = new();
         internal Task? Initialization, ReleaseImplementation, Release, FaultObservation;

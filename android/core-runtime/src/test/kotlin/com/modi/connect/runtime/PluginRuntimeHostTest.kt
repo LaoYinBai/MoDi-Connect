@@ -8,6 +8,19 @@ import org.junit.Test
 import java.io.IOException
 
 class PluginRuntimeHostTest {
+    @Test fun `throwing constructor cannot authorize release or retry`() = runBlocking {
+        val plugin = manifest("community.constructor")
+        var calls = 0
+        val host = PluginRuntimeHost(emptyList())
+        host.registerExternal(HostPluginDefinition(plugin, { calls++; throw IOException("effects unknown") }))
+        host.initialize()
+        assertTrue(runCatching { host.activateExternal(plugin.id) }.isFailure)
+        assertEquals(PluginRuntimeState.ReleaseFailed, host.snapshots.single().state)
+        assertTrue(runCatching { host.deactivateExternal(plugin.id) }.isFailure)
+        assertTrue(runCatching { host.activateExternal(plugin.id) }.isFailure)
+        assertEquals(1, calls)
+        assertTrue(runCatching { host.shutdown() }.isFailure)
+    }
     interface ICounter { fun read(): Int }
     private val counter = CapabilityId.parse("test.counter")
     private fun manifest(id: String, roles: List<PluginRole> = listOf(PluginRole.CoreService),

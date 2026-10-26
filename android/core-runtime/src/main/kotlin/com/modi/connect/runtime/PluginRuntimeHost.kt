@@ -153,7 +153,7 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
                 throw ServiceAccessException(PluginFailureCode.DependencyMissing)
         val resources = OwnedResourceScope()
         entry.resources = resources
-        entry.implementation = null; entry.businessFactory = null; entry.businesses.clear()
+        entry.implementation = null; entry.businessFactory = null; entry.businesses.clear(); entry.constructionAttempted = false
         entry.implementationRelease = null; entry.release = null
         entry.snapshot = entry.snapshot.copy(instanceId = PluginInstanceId.new(), state = PluginRuntimeState.Initializing, failure = null)
         val instanceId = entry.snapshot.instanceId
@@ -161,6 +161,7 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         operation {
             try {
                 currentCoroutineContext().ensureActive()
+                synchronized(gate) { entry.constructionAttempted = true }
                 val plugin = entry.definition.create()
                 synchronized(gate) { entry.implementation = plugin }
                 check(PluginRole.Transport !in entry.definition.manifest.roles || plugin is ITransport) { "Transport role lacks ITransport" }
@@ -222,6 +223,8 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         }
         try { release.awaitStarted() } catch (error: Exception) { errors.add(error) }
         try { resources.stop() } catch (error: Exception) { errors.add(error) }
+        if (entry.constructionAttempted && entry.implementation == null)
+            errors.add(IllegalStateException("Constructor failed before an owned implementation could be tracked; cleanup is unconfirmed"))
         return errors
     }
 
@@ -251,6 +254,7 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         var snapshot = PluginRuntimeSnapshot(definition.manifest.id, PluginInstanceId.new(), protectedCore, PluginRuntimeState.Registered)
         var resources: OwnedResourceScope? = null
         var implementation: IPlugin? = null
+        var constructionAttempted = false
         var businessFactory: IBusinessPlugin? = null
         var initialization: Deferred<Unit>? = null
         var implementationRelease: Deferred<Unit>? = null

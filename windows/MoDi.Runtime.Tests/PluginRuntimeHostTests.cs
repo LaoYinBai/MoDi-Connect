@@ -6,6 +6,21 @@ namespace MoDi.Runtime.Tests;
 public sealed class PluginRuntimeHostTests
 {
     [Fact]
+    public async Task Throwing_constructor_cannot_be_reported_as_cleanly_released_or_retried()
+    {
+        var manifest = PluginDependencyGraphTests.Manifest("community.constructor");
+        var calls = 0;
+        var host = new PluginRuntimeHost([]);
+        host.RegisterExternal(new(manifest, () => { calls++; throw new IOException("effects unknown"); }));
+        await host.InitializeAsync();
+        await Assert.ThrowsAnyAsync<Exception>(() => host.ActivateExternalAsync(manifest.Id));
+        Assert.Equal(PluginRuntimeState.ReleaseFailed, host.Snapshots.Single().State);
+        await Assert.ThrowsAnyAsync<Exception>(() => host.DeactivateExternalAsync(manifest.Id, CancellationToken.None));
+        await Assert.ThrowsAnyAsync<Exception>(() => host.ActivateExternalAsync(manifest.Id));
+        Assert.Equal(1, calls);
+        await Assert.ThrowsAnyAsync<Exception>(() => host.ShutdownAsync(CancellationToken.None));
+    }
+    [Fact]
     public async Task Retained_business_controller_cannot_restart_after_plugin_code_release()
     {
         var manifest = PluginDependencyGraphTests.Manifest("community.local");
