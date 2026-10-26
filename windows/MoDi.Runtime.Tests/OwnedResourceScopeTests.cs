@@ -52,6 +52,7 @@ public sealed class OwnedResourceScopeTests
         await Assert.ThrowsAsync<AggregateException>(() => scope.StopAsync(CancellationToken.None));
         Assert.True(cleaned);
         Assert.Equal(ResourceScopeState.Failed, scope.State);
+        Assert.Equal(1, scope.PendingCleanupCount);
     }
 
     [Fact]

@@ -19,6 +19,7 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
     private val cleanups = mutableListOf<suspend () -> Unit>()
     private val recordedWorkFailures = mutableListOf<Throwable>()
     val workFailures: List<Throwable> get() = synchronized(gate) { recordedWorkFailures.toList() }
+    val pendingCleanupCount: Int get() = synchronized(gate) { cleanups.size }
     internal var workFaulted: ((Throwable) -> Unit)? = null
     private var stopped: Deferred<Unit>? = null
     @Volatile var state = ResourceScopeState.Active
@@ -72,6 +73,7 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
 
     private suspend fun stopCore(owned: List<OwnedWork>, effects: List<suspend () -> Unit>) {
         val errors = mutableListOf<Throwable>()
+        val failedCleanups = mutableListOf<suspend () -> Unit>()
         for (item in owned) {
             try { item.awaitCompletion() }
             catch (_: CancellationException) { }
@@ -79,11 +81,12 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
         }
         workRoot.join()
         for (cleanup in effects) {
-            try { cleanup() } catch (error: Exception) { errors.add(error) }
+            try { cleanup() } catch (error: Exception) { errors.add(error); failedCleanups.add(cleanup) }
         }
         synchronized(gate) {
             work.clear()
             cleanups.clear()
+            cleanups.addAll(failedCleanups.asReversed())
             state = if (errors.isEmpty()) ResourceScopeState.Stopped else ResourceScopeState.Failed
         }
         if (errors.isNotEmpty()) throw OwnedCleanupException(errors.toList())

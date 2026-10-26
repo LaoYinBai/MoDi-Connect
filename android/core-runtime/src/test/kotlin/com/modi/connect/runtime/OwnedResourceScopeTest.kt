@@ -41,6 +41,7 @@ class OwnedResourceScopeTest {
         assertTrue(runCatching { scope.stop() }.exceptionOrNull() is OwnedCleanupException)
         assertTrue(cleaned)
         assertEquals(ResourceScopeState.Failed, scope.state)
+        assertEquals(1, scope.pendingCleanupCount)
     }
 
     @Test fun `cancelled waiter cannot abandon cleanup`() = runBlocking {

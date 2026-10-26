@@ -24,6 +24,7 @@ public sealed class OwnedResourceScope : IResourceScope
     }
     public ResourceScopeState State { get { lock (_gate) return _state; } }
     public IReadOnlyList<Exception> WorkFailures { get { lock (_gate) return Array.AsReadOnly(_workFailures.ToArray()); } }
+    public int PendingCleanupCount { get { lock (_gate) return _cleanups.Count; } }
     internal event Action<Exception>? WorkFaulted;
 
     public IOwnedWork Run(Func<CancellationToken, Task> backgroundWork)
@@ -97,6 +98,7 @@ public sealed class OwnedResourceScope : IResourceScope
     private async Task StopCoreAsync(Task invalidation, OwnedWork[] work, Func<ValueTask>[] cleanups)
     {
         var errors = new List<Exception>();
+        var failedCleanups = new List<Func<ValueTask>>();
         try { await invalidation.ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
         foreach (var item in work)
         {
@@ -110,13 +112,14 @@ public sealed class OwnedResourceScope : IResourceScope
         foreach (var cleanup in cleanups)
         {
             try { await cleanup().ConfigureAwait(false); }
-            catch (Exception error) { errors.Add(error); }
+            catch (Exception error) { errors.Add(error); failedCleanups.Add(cleanup); }
         }
         _stopping.Dispose();
         lock (_gate)
         {
             _work.Clear();
             _cleanups.Clear();
+            _cleanups.AddRange(failedCleanups.AsEnumerable().Reverse());
             _state = errors.Count == 0 ? ResourceScopeState.Stopped : ResourceScopeState.Failed;
         }
         if (errors.Count > 0) throw new AggregateException("Owned cleanup did not complete successfully", errors);
