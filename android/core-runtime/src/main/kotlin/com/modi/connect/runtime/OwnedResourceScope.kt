@@ -1,0 +1,90 @@
+package com.modi.connect.runtime
+
+import com.modi.connect.core.plugins.IOwnedWork
+import com.modi.connect.core.plugins.IResourceScope
+import kotlinx.coroutines.*
+
+enum class ResourceScopeState { Active, Stopping, Stopped, Failed }
+class OwnedCleanupException(val failures: List<Throwable>) : Exception("Owned cleanup failed", failures.firstOrNull()) {
+    init { failures.drop(1).forEach(::addSuppressed) }
+}
+
+/** Per-owner lifecycle. No global lock across suspension, no hidden restart or forced termination. */
+class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope {
+    init { require(maximumEntries > 0) }
+    private val gate = Any()
+    private val workRoot = SupervisorJob()
+    private val workScope = CoroutineScope(workRoot + Dispatchers.Default)
+    private val work = mutableListOf<OwnedWork>()
+    private val cleanups = mutableListOf<suspend () -> Unit>()
+    private var stopped: Deferred<Unit>? = null
+    @Volatile var state = ResourceScopeState.Active
+        private set
+
+    override fun launch(backgroundWork: suspend () -> Unit): IOwnedWork {
+        val owned = synchronized(gate) {
+            ensureActive()
+            OwnedWork(workScope.async(start = CoroutineStart.LAZY) { backgroundWork() }).also(work::add)
+        }
+        owned.completion.start()
+        return owned
+    }
+
+    override fun defer(cleanup: suspend () -> Unit) = synchronized(gate) {
+        ensureActive()
+        cleanups.add(cleanup)
+        Unit
+    }
+
+    fun requestStop() {
+        synchronized(gate) { if (state == ResourceScopeState.Active) state = ResourceScopeState.Stopping }
+        // Never run cancellation callbacks under the registration lock.
+        workRoot.cancel()
+    }
+
+    /** Caller cancellation only leaves this wait; the retained independent cleanup continues. */
+    suspend fun stop() {
+        requestStop()
+        val stop = synchronized(gate) {
+            stopped ?: run {
+                val owned = work.toList()
+                val effects = cleanups.asReversed().toList()
+                val cleanupRoot = SupervisorJob()
+                CoroutineScope(cleanupRoot + Dispatchers.Default).async(start = CoroutineStart.LAZY) {
+                    try { stopCore(owned, effects) } finally { cleanupRoot.complete() }
+                }.also { stopped = it }
+            }
+        }
+        stop.start()
+        stop.await()
+    }
+
+    private suspend fun stopCore(owned: List<OwnedWork>, effects: List<suspend () -> Unit>) {
+        val errors = mutableListOf<Throwable>()
+        for (item in owned) {
+            try { item.awaitCompletion() }
+            catch (_: CancellationException) { }
+            catch (error: Exception) { errors.add(error) }
+        }
+        workRoot.join()
+        for (cleanup in effects) {
+            try { cleanup() } catch (error: Exception) { errors.add(error) }
+        }
+        synchronized(gate) {
+            work.clear()
+            cleanups.clear()
+            state = if (errors.isEmpty()) ResourceScopeState.Stopped else ResourceScopeState.Failed
+        }
+        if (errors.isNotEmpty()) throw OwnedCleanupException(errors.toList())
+    }
+
+    private fun ensureActive() {
+        check(state == ResourceScopeState.Active) { "Owner no longer accepts work" }
+        check(work.size + cleanups.size < maximumEntries) { "Owner resource budget exceeded" }
+    }
+
+    private class OwnedWork(val completion: Deferred<Unit>) : IOwnedWork {
+        override suspend fun awaitCompletion() { completion.await() }
+        override fun requestCancel() { completion.cancel() }
+    }
+}

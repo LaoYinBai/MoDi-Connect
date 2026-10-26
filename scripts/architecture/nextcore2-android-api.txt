@@ -116,6 +116,9 @@ com.modi.connect.core.plugins.IBusinessInstance
   public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstance.stop(kotlin.coroutines.Continuation<? super kotlin.Unit>)
 com.modi.connect.core.plugins.IBusinessPlugin
   public abstract com.modi.connect.core.plugins.IBusinessInstance com.modi.connect.core.plugins.IBusinessPlugin.createInstance(com.modi.connect.core.plugins.BusinessInstanceRequest)
+com.modi.connect.core.plugins.IOwnedWork
+  public abstract java.lang.Object com.modi.connect.core.plugins.IOwnedWork.awaitCompletion(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract void com.modi.connect.core.plugins.IOwnedWork.requestCancel()
 com.modi.connect.core.plugins.IPlugin
   public abstract java.lang.Object com.modi.connect.core.plugins.IPlugin.initialize(com.modi.connect.core.plugins.IPluginContext,kotlin.coroutines.Continuation<? super kotlin.Unit>)
   public abstract java.lang.Object com.modi.connect.core.plugins.IPlugin.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
@@ -123,6 +126,9 @@ com.modi.connect.core.plugins.IPluginContext
   public abstract com.modi.connect.core.plugins.IServiceResolver com.modi.connect.core.plugins.IPluginContext.getServices()
   public abstract java.lang.String com.modi.connect.core.plugins.IPluginContext.getPluginId-mdt2mBU()
   public abstract java.util.UUID com.modi.connect.core.plugins.IPluginContext.getInstanceId-s23GVWI()
+com.modi.connect.core.plugins.IResourceScope
+  public abstract com.modi.connect.core.plugins.IOwnedWork com.modi.connect.core.plugins.IResourceScope.launch(kotlin.jvm.functions.Function1<? super kotlin.coroutines.Continuation<? super kotlin.Unit>, ?>)
+  public abstract void com.modi.connect.core.plugins.IResourceScope.defer(kotlin.jvm.functions.Function1<? super kotlin.coroutines.Continuation<? super kotlin.Unit>, ?>)
 com.modi.connect.core.plugins.IServiceLease
   public abstract T com.modi.connect.core.plugins.IServiceLease.getService()
   public abstract java.lang.Object com.modi.connect.core.plugins.IServiceLease.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
