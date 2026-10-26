@@ -17,6 +17,7 @@ public sealed class BusinessInstanceController
     private IBusinessInstance? _instance;
     private CancellationTokenSource? _startCancellation;
     private Task? _startTask, _stopTask, _instanceStopTask, _cancelStartTask;
+    private Task? _faultCleanupObservation;
 
     public BusinessInstanceController(IBusinessPlugin plugin, BusinessInstanceId id, BusinessScope scope,
         Func<BusinessInstanceRequest, IResourceScope, IServiceResolver> services)
@@ -47,6 +48,7 @@ public sealed class BusinessInstanceController
             var request = new BusinessInstanceRequest(_snapshot.Id, _snapshot.Scope, generation);
             var resources = _resources;
             var cancellation = _startCancellation;
+            resources.WorkFaulted += error => OwnedWorkFailed(request, resources, error);
             return _startTask = Task.Run(() => StartCoreAsync(request, resources, cancellation.Token));
         }
     }
@@ -126,7 +128,7 @@ public sealed class BusinessInstanceController
             _snapshot = _snapshot with
             {
                 State = errors.Count == 0 ? BusinessInstanceState.Stopped : BusinessInstanceState.StopFailed,
-                Failure = errors.Count == 0 ? null : new(PluginFailureCode.CleanupIncomplete, "Owned cleanup failed"),
+                Failure = errors.Count == 0 ? _snapshot.Failure : new(PluginFailureCode.CleanupIncomplete, "Owned cleanup failed"),
             };
         if (errors.Count > 0) throw new AggregateException(errors);
     }
@@ -134,6 +136,20 @@ public sealed class BusinessInstanceController
     private Task CancelStartAsync()
     {
         lock (_gate) return _cancelStartTask ??= Task.Run(_startCancellation!.Cancel);
+    }
+
+    private void OwnedWorkFailed(BusinessInstanceRequest request, OwnedResourceScope resources, Exception error)
+    {
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_resources, resources) || _snapshot.Generation != request.Generation ||
+                _snapshot.State is not BusinessInstanceState.Starting and not BusinessInstanceState.Running) return;
+            _snapshot = _snapshot with { Failure = new(PluginFailureCode.InternalFailure, error.GetType().Name) };
+        }
+        // StopAsync retains and observes this generation's cleanup; it never starts a replacement.
+        var cleanup = StopAsync(CancellationToken.None);
+        _faultCleanupObservation = cleanup.ContinueWith(task => { _ = task.Exception; }, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private async Task<List<Exception>> CleanupAsync(OwnedResourceScope resources)

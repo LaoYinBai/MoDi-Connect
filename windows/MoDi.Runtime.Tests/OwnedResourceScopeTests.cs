@@ -94,7 +94,8 @@ public sealed class OwnedResourceScopeTests
         var scope = new OwnedResourceScope();
         var work = scope.Run(_ => Task.FromException(new IOException("injected task failure")));
         await Assert.ThrowsAsync<IOException>(() => work.Completion);
-        await Assert.ThrowsAsync<AggregateException>(() => scope.StopAsync(CancellationToken.None));
-        Assert.Equal(ResourceScopeState.Failed, scope.State);
+        await scope.StopAsync(CancellationToken.None);
+        Assert.Equal(ResourceScopeState.Stopped, scope.State);
+        Assert.Single(scope.WorkFailures);
     }
 }

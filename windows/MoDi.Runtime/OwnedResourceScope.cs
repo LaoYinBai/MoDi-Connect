@@ -11,6 +11,7 @@ public sealed class OwnedResourceScope : IResourceScope
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<OwnedWork> _work = [];
     private readonly List<Func<ValueTask>> _cleanups = [];
+    private readonly List<Exception> _workFailures = [];
     private readonly int _maximumEntries;
     private ResourceScopeState _state;
     private Task? _stopTask;
@@ -22,20 +23,40 @@ public sealed class OwnedResourceScope : IResourceScope
         _maximumEntries = maximumEntries;
     }
     public ResourceScopeState State { get { lock (_gate) return _state; } }
+    public IReadOnlyList<Exception> WorkFailures { get { lock (_gate) return Array.AsReadOnly(_workFailures.ToArray()); } }
+    internal event Action<Exception>? WorkFaulted;
 
     public IOwnedWork Run(Func<CancellationToken, Task> backgroundWork)
     {
         ArgumentNullException.ThrowIfNull(backgroundWork);
+        OwnedWork work;
         lock (_gate)
         {
             EnsureActive();
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
             // Queue, never invoke plugin code synchronously under the registration lock.
             var task = Task.Run(() => backgroundWork(cancellation.Token), cancellation.Token);
-            var work = new OwnedWork(task, cancellation);
+            work = new OwnedWork(task, cancellation);
             _work.Add(work);
-            return work;
         }
+        work.ObserverRunner = ObserveWorkAsync(work);
+        return work;
+    }
+
+    private async Task ObserveWorkAsync(OwnedWork work)
+    {
+        try
+        {
+            try { await work.Completion.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (work.Cancellation.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                lock (_gate) _workFailures.Add(error);
+                WorkFaulted?.Invoke(error);
+            }
+            work.Observed.TrySetResult();
+        }
+        catch (Exception error) { work.Observed.TrySetException(error); }
     }
 
     public void Defer(Func<ValueTask> cleanup)
@@ -81,6 +102,8 @@ public sealed class OwnedResourceScope : IResourceScope
         {
             try { await item.Completion.ConfigureAwait(false); }
             catch (OperationCanceledException) when (item.Cancellation.IsCancellationRequested) { }
+            catch (Exception) { /* Work failure is reported separately; task termination is still observed. */ }
+            try { await item.Observed.Task.ConfigureAwait(false); }
             catch (Exception error) { errors.Add(error); }
             finally { item.Cancellation.Dispose(); }
         }
@@ -108,6 +131,8 @@ public sealed class OwnedResourceScope : IResourceScope
     private sealed class OwnedWork(Task completion, CancellationTokenSource cancellation) : IOwnedWork
     {
         public Task Completion => completion;
+        internal TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Task? ObserverRunner { get; set; }
         internal CancellationTokenSource Cancellation => cancellation;
         public void RequestCancel()
         {

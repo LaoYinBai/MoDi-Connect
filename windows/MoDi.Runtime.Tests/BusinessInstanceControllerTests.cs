@@ -6,6 +6,25 @@ namespace MoDi.Runtime.Tests;
 public sealed class BusinessInstanceControllerTests
 {
     [Fact]
+    public async Task Owned_work_failure_stops_only_its_owner_and_cleaned_owner_can_be_explicitly_restarted()
+    {
+        var plugin = new TestPlugin { RegisterWork = true, FailWork = true,
+            WorkFailureGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var controller = Controller(plugin);
+        await controller.StartAsync();
+        plugin.WorkFailureGate.SetResult();
+        var until = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+        while (controller.Snapshot.State == BusinessInstanceState.Running && DateTime.UtcNow < until) await Task.Delay(1);
+        Assert.NotEqual(BusinessInstanceState.Running, controller.Snapshot.State);
+        await controller.StopAsync(CancellationToken.None);
+        Assert.Equal(BusinessInstanceState.Stopped, controller.Snapshot.State);
+        Assert.NotNull(controller.Snapshot.Failure);
+        plugin.FailWork = false;
+        await controller.StartAsync();
+        Assert.Equal(BusinessInstanceState.Running, controller.Snapshot.State);
+        await controller.StopAsync(CancellationToken.None);
+    }
+    [Fact]
     public async Task Independent_instances_own_distinct_resources_and_stop_independently()
     {
         var plugin = new TestPlugin();
@@ -117,6 +136,8 @@ public sealed class BusinessInstanceControllerTests
         public bool FailStop { get; init; }
         public bool RegisterWork { get; init; }
         public bool WrongOwner { get; init; }
+        public bool FailWork { get; set; }
+        public TaskCompletionSource? WorkFailureGate { get; init; }
         public TaskCompletionSource? StartGate { get; init; }
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<TestInstance> Created { get; } = [];
@@ -143,7 +164,12 @@ public sealed class BusinessInstanceControllerTests
             else cancellationToken.ThrowIfCancellationRequested();
             if (plugin.RegisterWork)
             {
-                OwnedWork = context.Resources.Run(token => Task.Delay(Timeout.Infinite, token));
+                OwnedWork = context.Resources.Run(async token =>
+                {
+                    if (plugin.WorkFailureGate != null) await plugin.WorkFailureGate.Task;
+                    if (plugin.FailWork) throw new IOException("injected worker failure");
+                    await Task.Delay(Timeout.Infinite, token);
+                });
                 context.Resources.Defer(() => { CleanupCount++; return ValueTask.CompletedTask; });
             }
             Snapshot = Snapshot with { State = BusinessInstanceState.Running };
