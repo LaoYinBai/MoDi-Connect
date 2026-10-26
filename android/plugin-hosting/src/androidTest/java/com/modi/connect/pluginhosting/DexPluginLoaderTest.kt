@@ -33,6 +33,11 @@ class DexPluginLoaderTest {
         assertEquals(BusinessInstanceState.Stopped, instance.snapshot.state)
         assertThrows(IllegalStateException::class.java) { loaded.plugin }
         loaded.release()
+        val reloaded = DexPluginLoader.load(instrumentation.targetContext, PluginId.parse("test.local"), "0.0.1",
+            bytes, sha(bytes), "com.modi.probe.local.LocalProbePlugin")
+        assertNotSame(plugin.javaClass.classLoader, reloaded.plugin.javaClass.classLoader)
+        reloaded.plugin.initialize(TestContext())
+        reloaded.release()
     }
 
     @Test fun hashMismatchAndDuplicateSdkAreRejectedBeforePluginConstruction() {
