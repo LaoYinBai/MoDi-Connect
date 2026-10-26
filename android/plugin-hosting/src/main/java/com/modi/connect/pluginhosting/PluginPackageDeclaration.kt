@@ -16,17 +16,21 @@ class PluginPackageDeclaration private constructor(val manifest: PluginManifest,
     val entryAssembly: String, val entryType: String, files: List<PackageFileClaim>) {
     val files: List<PackageFileClaim> = Collections.unmodifiableList(ArrayList(files))
     companion object {
+        internal fun parseStrictObject(utf8: ByteArray, maximumBytes: Int): Map<String, Any?> {
+            require(utf8.size in 1..maximumBytes)
+            val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(utf8)).toString()
+            return JsonReader(StringReader(text)).use { reader ->
+                reader.isLenient = false
+                val value = read(reader, 0).objectValue()
+                require(reader.peek() == JsonToken.END_DOCUMENT) { "Multiple JSON roots" }
+                value
+            }
+        }
         fun parse(utf8: ByteArray): PluginPackageDeclaration {
             require(utf8.size in 1..262144) { "Manifest budget exceeded" }
             try {
-                val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(utf8)).toString()
-                val root = JsonReader(StringReader(text)).use { reader ->
-                    reader.isLenient = false
-                    val value = read(reader, 0).objectValue()
-                    require(reader.peek() == JsonToken.END_DOCUMENT) { "Multiple JSON roots" }
-                    value
-                }
+                val root = parseStrictObject(utf8, 262144)
                 root.fields("schemaVersion", "id", "publisher", "version", "apiRange", "platform", "entry", "roles", "deployment",
                     "providedCapabilities", "providedServices", "packageDependencies", "serviceDependencies", "remoteRequirements", "requestedPermissions", "files")
                 val version = root.text("version", 128)

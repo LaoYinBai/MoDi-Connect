@@ -7,6 +7,24 @@ using MoDi.Plugin.Hosting;
 
 // Development-only entry for self-authored fixtures. Not an installer/admission bypass
 // and never referenced by shipping Desktop composition.
+if (args.Length == 3 && args[0] == "--resolve-source")
+{
+    var capture = new PublicMetadataCapture();
+    using var metadata = new PluginSourceMetadataClient(capture);
+    try
+    {
+        var result = await metadata.ResolveAsync(PluginSource.Parse(args[1]), args[2], CancellationToken.None);
+        Console.WriteLine(JsonSerializer.Serialize(new { httpStatus = capture.Status, capture.Calls, capture.HadAuthorization,
+            resolution = "artifact", result.Version, result.Platform, result.Sha256, payloadRequested = false }));
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new { httpStatus = capture.Status, capture.Calls, capture.HadAuthorization,
+            resolution = "unavailable-or-not-a-plugin", failure = error.GetType().Name, payloadRequested = false }));
+        return capture.Status == 200 && capture.Calls == 1 && !capture.HadAuthorization ? 0 : 1;
+    }
+}
 if (args.Length != 1) { Console.Error.WriteLine("Expected self-authored fixture inventory directory"); return 2; }
 try
 {
@@ -63,6 +81,19 @@ sealed class ProbeContext : IPluginContext, IServiceResolver, IProgress<string>
             if (!_released) { owner.ActiveLeases--; _released = true; }
             return ValueTask.CompletedTask;
         }
+    }
+}
+
+sealed class PublicMetadataCapture : DelegatingHandler
+{
+    public int Status, Calls;
+    public bool HadAuthorization;
+    public PublicMetadataCapture() : base(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false }) { }
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Calls++; HadAuthorization |= request.Headers.Authorization != null;
+        var response = await base.SendAsync(request, cancellationToken);
+        Status = (int)response.StatusCode; return response;
     }
 }
 
