@@ -7,6 +7,47 @@ namespace MoDi.Plugin.Hosting.Tests;
 public sealed class ManagedPluginLoadTests
 {
     [Fact]
+    public async Task Stop_failure_retains_context_and_does_not_report_logical_unload()
+    {
+        using var package = CaptureProbe(out var snapshot);
+        var loaded = ManagedPluginLoad.Create(snapshot, "MoDi.Probe.Local", "MoDi.Probe.Local.ProbePlugin");
+        var plugin = loaded.Plugin;
+        await plugin.InitializeAsync(new TestContext(), CancellationToken.None);
+        var instance = ((IBusinessPlugin)plugin).CreateInstance(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1)));
+        await instance.StartAsync(CancellationToken.None);
+        var failureFlag = plugin.GetType().GetProperty("FailRelease")!;
+        failureFlag.SetValue(plugin, true);
+        try
+        {
+            var release = loaded.UnloadAsync(CancellationToken.None);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => release);
+            Assert.Same(release, loaded.UnloadAsync(CancellationToken.None));
+            Assert.Same(plugin, loaded.Plugin);
+            Assert.True(loaded.CodeContext.IsAlive);
+            Assert.Equal(BusinessInstanceState.Running, instance.Snapshot.State);
+        }
+        finally
+        {
+            failureFlag.SetValue(plugin, false);
+            await plugin.ReleaseAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Reload_creates_independent_instance_after_successful_release()
+    {
+        using var package = CaptureProbe(out var snapshot);
+        var first = ManagedPluginLoad.Create(snapshot, "MoDi.Probe.Local", "MoDi.Probe.Local.ProbePlugin");
+        await first.Plugin.InitializeAsync(new TestContext(), CancellationToken.None);
+        var firstContext = first.CodeContext.Target;
+        await first.UnloadAsync(CancellationToken.None);
+        var second = ManagedPluginLoad.Create(snapshot, "MoDi.Probe.Local", "MoDi.Probe.Local.ProbePlugin");
+        Assert.NotSame(firstContext, second.CodeContext.Target);
+        await second.Plugin.InitializeAsync(new TestContext(), CancellationToken.None);
+        await second.UnloadAsync(CancellationToken.None);
+    }
+
+    [Fact]
     public async Task External_plugin_uses_host_sdk_and_private_dependency_then_releases_owned_work()
     {
         using var package = CaptureProbe(out var snapshot);

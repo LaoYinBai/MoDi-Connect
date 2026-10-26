@@ -9,6 +9,7 @@ public sealed class ProbePlugin : IPlugin, IBusinessPlugin
     private readonly List<ProbeInstance> _instances = [];
     private bool _initialized;
     public string DependencyIdentity => ProbeMessage.Identity;
+    public bool FailRelease { get; set; }
 
     public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
     {
@@ -27,6 +28,7 @@ public sealed class ProbePlugin : IPlugin, IBusinessPlugin
 
     public async Task ReleaseAsync(CancellationToken cancellationToken)
     {
+        if (FailRelease) throw new InvalidOperationException("Injected fixture cleanup failure");
         foreach (var instance in _instances) await instance.StopAsync(cancellationToken);
         _instances.Clear();
         _initialized = false;
