@@ -5,6 +5,24 @@ namespace MoDi.Runtime.Tests;
 public sealed class OwnedResourceScopeTests
 {
     [Fact]
+    public async Task Invalidation_cancels_owned_work_without_claiming_effect_cleanup_completed()
+    {
+        var scope = new OwnedResourceScope();
+        var cleaned = false;
+        scope.Defer(() => { cleaned = true; return ValueTask.CompletedTask; });
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var work = scope.Run(async token => { entered.SetResult(); await Task.Delay(Timeout.Infinite, token); });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await scope.RequestStopAsync();
+        Assert.Equal(ResourceScopeState.Stopping, scope.State);
+        Assert.False(cleaned);
+        Assert.Throws<InvalidOperationException>(() => scope.Run(_ => Task.CompletedTask));
+        await scope.StopAsync(CancellationToken.None);
+        Assert.True(work.Completion.IsCanceled);
+        Assert.True(cleaned);
+    }
+
+    [Fact]
     public async Task Stop_is_joined_rejects_new_work_and_cleans_effects_in_reverse_order()
     {
         var scope = new OwnedResourceScope();

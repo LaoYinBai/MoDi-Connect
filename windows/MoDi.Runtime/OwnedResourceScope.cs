@@ -14,6 +14,7 @@ public sealed class OwnedResourceScope : IResourceScope
     private readonly int _maximumEntries;
     private ResourceScopeState _state;
     private Task? _stopTask;
+    private Task? _requestStopTask;
 
     public OwnedResourceScope(int maximumEntries = 256)
     {
@@ -46,6 +47,7 @@ public sealed class OwnedResourceScope : IResourceScope
     /// <summary>Cancellation affects this waiter only; cleanup remains owned and observable.</summary>
     public Task StopAsync(CancellationToken cancellationToken)
     {
+        var invalidation = RequestStopAsync();
         Task stop;
         lock (_gate)
         {
@@ -54,17 +56,27 @@ public sealed class OwnedResourceScope : IResourceScope
                 _state = ResourceScopeState.Stopping;
                 var work = _work.ToArray();
                 var cleanup = _cleanups.AsEnumerable().Reverse().ToArray();
-                _stopTask = Task.Run(() => StopCoreAsync(work, cleanup));
+                _stopTask = Task.Run(() => StopCoreAsync(invalidation, work, cleanup));
             }
             stop = _stopTask;
         }
         return cancellationToken.CanBeCanceled ? stop.WaitAsync(cancellationToken) : stop;
     }
 
-    private async Task StopCoreAsync(OwnedWork[] work, Func<ValueTask>[] cleanups)
+    /// <summary>Revoke new work/cancel owned work first; does not claim effects have been released.</summary>
+    public Task RequestStopAsync()
+    {
+        lock (_gate)
+        {
+            if (_state == ResourceScopeState.Active) _state = ResourceScopeState.Stopping;
+            return _requestStopTask ??= Task.Run(_stopping.Cancel);
+        }
+    }
+
+    private async Task StopCoreAsync(Task invalidation, OwnedWork[] work, Func<ValueTask>[] cleanups)
     {
         var errors = new List<Exception>();
-        try { _stopping.Cancel(); } catch (Exception error) { errors.Add(error); }
+        try { await invalidation.ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
         foreach (var item in work)
         {
             try { await item.Completion.ConfigureAwait(false); }
