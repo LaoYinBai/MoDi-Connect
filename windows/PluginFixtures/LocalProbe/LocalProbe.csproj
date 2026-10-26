@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MoDi.Probe.Local</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../MoDi.App.Contracts/MoDi.App.Contracts.csproj" Private="false" />
+    <ProjectReference Include="../PrivateProbeDependency/PrivateProbeDependency.csproj" />
+  </ItemGroup>
+</Project>
