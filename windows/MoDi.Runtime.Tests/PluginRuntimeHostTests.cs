@@ -6,6 +6,28 @@ namespace MoDi.Runtime.Tests;
 public sealed class PluginRuntimeHostTests
 {
     [Fact]
+    public async Task Retained_business_controller_cannot_restart_after_plugin_code_release()
+    {
+        var manifest = PluginDependencyGraphTests.Manifest("community.local");
+        var plugin = new LocalBusinessProbe();
+        var host = new PluginRuntimeHost([]);
+        host.RegisterExternal(new(manifest, () => plugin));
+        await host.InitializeAsync();
+        await host.ActivateExternalAsync(manifest.Id);
+        var old = host.CreateBusiness(manifest.Id, BusinessScope.Local);
+        await old.StartAsync();
+        await host.DeactivateExternalAsync(manifest.Id, CancellationToken.None);
+        await Assert.ThrowsAnyAsync<Exception>(() => old.StartAsync());
+        Assert.Equal(1, plugin.Created);
+        await host.ActivateExternalAsync(manifest.Id);
+        await Assert.ThrowsAnyAsync<Exception>(() => old.StartAsync());
+        Assert.Equal(1, plugin.Created);
+        var fresh = host.CreateBusiness(manifest.Id, BusinessScope.Local);
+        await fresh.StartAsync();
+        Assert.Equal(2, plugin.Created);
+        await host.ShutdownAsync(CancellationToken.None);
+    }
+    [Fact]
     public async Task A_required_owned_worker_failure_invalidates_bootstrap_readiness()
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -163,5 +185,20 @@ public sealed class PluginRuntimeHostTests
         public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken) => Task.CompletedTask;
         public void RegisterServices(IServicePublisher publisher) { }
         public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class LocalBusinessProbe : IPlugin, IBusinessPlugin
+    {
+        public int Created { get; private set; }
+        public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public IBusinessInstance CreateInstance(IBusinessContext context)
+        { Created++; return new LocalInstance(context.Request); }
+    }
+    private sealed class LocalInstance(BusinessInstanceRequest request) : IBusinessInstance
+    {
+        public BusinessInstanceSnapshot Snapshot { get; } = new(request.Id, request.Scope, request.Generation, BusinessInstanceState.Created, null);
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

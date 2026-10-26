@@ -120,6 +120,33 @@ class PluginRuntimeHostTest {
         assertTrue(runCatching { host.shutdown() }.isFailure)
     }
 
+    @Test fun `retained business controller cannot restart after plugin code release`() = runBlocking {
+        val host = PluginRuntimeHost(emptyList()); val local = manifest("community.local", listOf(PluginRole.Business))
+        var created = 0
+        host.registerExternal(HostPluginDefinition(local, { object : Probe(), IBusinessPlugin {
+            override fun createInstance(context: IBusinessContext): IBusinessInstance {
+                created++
+                return object : IBusinessInstance {
+                    override val snapshot = BusinessInstanceSnapshot(context.request.id, context.request.scope,
+                        context.request.generation, BusinessInstanceState.Created)
+                    override suspend fun start() { }
+                    override suspend fun stop() { }
+                }
+            }
+        } }))
+        host.initialize(); host.activateExternal(local.id)
+        val old = host.createBusiness(local.id, BusinessScope.Local)
+        old.start(); host.deactivateExternal(local.id)
+        assertTrue(runCatching { old.start() }.isFailure)
+        assertEquals(1, created)
+        host.activateExternal(local.id)
+        assertTrue(runCatching { old.start() }.isFailure)
+        assertEquals(1, created)
+        val fresh = host.createBusiness(local.id, BusinessScope.Local)
+        fresh.start(); assertEquals(2, created)
+        host.shutdown()
+    }
+
     private open class Probe(val failInitialize: Boolean = false, val failRelease: Boolean = false) : IPlugin {
         var initializeCalls = 0; var cleanupCount = 0; var releaseCalls = 0
         override suspend fun initialize(context: IPluginContext) {

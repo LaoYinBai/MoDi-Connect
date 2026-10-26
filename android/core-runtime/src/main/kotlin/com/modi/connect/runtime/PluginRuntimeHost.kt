@@ -97,9 +97,15 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         check(entry.snapshot.state == PluginRuntimeState.Initialized)
         val plugin = entry.implementation as? IBusinessPlugin ?: error("No initialized business implementation")
         val factory = entry.businessFactory ?: SerializedBusinessFactory(plugin).also { entry.businessFactory = it }
+        val loadInstance = entry.snapshot.instanceId
         BusinessInstanceController(factory, BusinessInstanceId.new(), scope) { request, resources ->
-            services.bindConsumer(entry.definition.manifest, entry.snapshot.instanceId,
-                resources as? OwnedResourceScope ?: error("Host-owned scope required"), request)
+            synchronized(gate) {
+                check(!shuttingDown && entry.snapshot.state == PluginRuntimeState.Initialized && entry.snapshot.instanceId == loadInstance) {
+                    "Business belongs to an inactive plugin load"
+                }
+                services.bindConsumer(entry.definition.manifest, loadInstance,
+                    resources as? OwnedResourceScope ?: error("Host-owned scope required"), request)
+            }
         }.also { entry.businesses.add(it) }
     }
 

@@ -105,9 +105,19 @@ public sealed class PluginRuntimeHost
                 entry.Snapshot.State != PluginRuntimeState.Initialized || entry.Implementation is not IBusinessPlugin plugin)
                 throw new InvalidOperationException("Business implementation is not initialized");
             entry.BusinessFactory ??= new SerializedBusinessFactory(plugin);
+            var loadInstance = entry.Snapshot.InstanceId;
             var controller = new BusinessInstanceController(entry.BusinessFactory, BusinessInstanceId.New(), scope,
-                (request, resources) => _services.BindConsumer(entry.Definition.Manifest, entry.Snapshot.InstanceId,
-                    resources as OwnedResourceScope ?? throw new InvalidOperationException("Host-owned scope required"), request));
+                (request, resources) =>
+                {
+                    lock (_gate)
+                    {
+                        if (_shuttingDown || entry.Snapshot.State != PluginRuntimeState.Initialized ||
+                            entry.Snapshot.InstanceId != loadInstance)
+                            throw new InvalidOperationException("Business belongs to an inactive plugin load");
+                        return _services.BindConsumer(entry.Definition.Manifest, loadInstance,
+                            resources as OwnedResourceScope ?? throw new InvalidOperationException("Host-owned scope required"), request);
+                    }
+                });
             entry.Businesses.Add(controller);
             return controller;
         }
