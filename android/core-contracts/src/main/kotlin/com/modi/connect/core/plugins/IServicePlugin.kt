@@ -10,4 +10,5 @@ interface IServiceConsumerContext {
     val instanceId: PluginInstanceId
     val business: BusinessInstanceRequest?
 }
-class ServiceAccessException(val code: PluginFailureCode) : Exception("Service access rejected: $code")
+// Unchecked on JVM so guarded interface calls retain the typed failure (not UndeclaredThrowableException).
+class ServiceAccessException(val code: PluginFailureCode) : RuntimeException("Service access rejected: $code")
