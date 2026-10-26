@@ -16,5 +16,9 @@ class PluginVersionRangeTest {
         }
         assertFalse(PluginVersionRange.matches("", "1.2.3"))
         assertFalse(PluginVersionRange.matches("*", "1.2.3\n"))
+        for (invalid in listOf("not-a-range", ">=not-a-version", "1.2.3 garbage", "^1.0.0 || garbage")) {
+            assertFalse(invalid, PluginVersionRange.isValidRange(invalid))
+            assertFalse(invalid, PluginVersionRange.matches(invalid, "1.2.3"))
+        }
     }
 }

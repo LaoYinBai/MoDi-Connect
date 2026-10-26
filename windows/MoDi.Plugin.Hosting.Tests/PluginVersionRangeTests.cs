@@ -20,5 +20,10 @@ public sealed class PluginVersionRangeTests
         }
         Assert.False(PluginVersionRange.Matches("", "1.2.3"));
         Assert.False(PluginVersionRange.Matches("*", "1.2.3\n"));
+        foreach (var invalid in new[] { "not-a-range", ">=not-a-version", "1.2.3 garbage", "^1.0.0 || garbage" })
+        {
+            Assert.False(PluginVersionRange.IsValidRange(invalid), invalid);
+            Assert.False(PluginVersionRange.Matches(invalid, "1.2.3"), invalid);
+        }
     }
 }

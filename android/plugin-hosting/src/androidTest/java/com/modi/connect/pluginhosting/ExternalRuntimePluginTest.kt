@@ -7,6 +7,7 @@ import com.modi.connect.runtime.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Assume.assumeTrue
 import org.junit.runner.RunWith
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
@@ -23,6 +24,21 @@ class ExternalRuntimePluginTest {
     @Test fun actualExternalDexUsesRuntimeServicesAndIndependentBusinessOwners() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val bytes = instrumentation.context.assets.open("probe/plugin.jar").use { it.readBytes() }
+        exerciseExternalRuntime(bytes)
+    }
+
+    @Test fun preP05FrozenDexRunsWithoutRecompilationOnCurrentHost() = runBlocking {
+        // An optional external recovery artifact, never regenerated as part of this test APK.
+        val path = InstrumentationRegistry.getArguments().getString("frozenDexPath")
+        assumeTrue("Supply the archived pre-P05 DEX to run binary compatibility admission", path != null)
+        val bytes = File(checkNotNull(path)).readBytes()
+        assertEquals("624859cd9f9d0dc1f0d7f6e7dc8b6383dd13c063c626ceb6cde57fa97bc749ad",
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })
+        exerciseExternalRuntime(bytes)
+    }
+
+    private suspend fun exerciseExternalRuntime(bytes: ByteArray) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
         val entry = "com.modi.probe.local.OwnedLocalProbePlugin"
         assertThrows(ClassNotFoundException::class.java) { Class.forName(entry, false, IPlugin::class.java.classLoader) }
         val external = PluginManifest(PluginId.parse("test.runtime-local"), "test.publisher", "0.0.1", "*",
