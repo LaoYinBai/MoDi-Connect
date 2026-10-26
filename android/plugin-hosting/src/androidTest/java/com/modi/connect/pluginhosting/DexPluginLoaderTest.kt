@@ -17,6 +17,12 @@ class DexPluginLoaderTest {
         assertThrows(ClassNotFoundException::class.java) {
             Class.forName("com.modi.probe.local.LocalProbePlugin", false, IPlugin::class.java.classLoader)
         }
+        val inspected = DexPluginLoader.inspect(instrumentation.targetContext, PluginId.parse("test.metadata"), "0.0.1-alpha.1+source.7",
+            bytes, sha(bytes), "com.modi.probe.local.LocalProbePlugin")
+        assertFalse(inspected.canWrite())
+        assertThrows(ClassNotFoundException::class.java) {
+            Class.forName("com.modi.probe.local.LocalProbePlugin", false, IPlugin::class.java.classLoader)
+        }
         val loaded = DexPluginLoader.load(instrumentation.targetContext, PluginId.parse("test.local"), "0.0.1",
             bytes, sha(bytes), "com.modi.probe.local.LocalProbePlugin")
         val plugin = loaded.plugin

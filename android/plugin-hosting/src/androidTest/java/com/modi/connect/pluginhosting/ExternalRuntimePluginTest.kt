@@ -56,15 +56,21 @@ class ExternalRuntimePluginTest {
         try {
             host.initialize()
             val store = PluginInventoryStore(profile, "android-dex")
-            val manager = PluginInstallationManager(host, store, { }, { prepared ->
+            val source = PluginSource.parse("https://github.com/community/runtime-probe")
+            val preparedReview = store.prepare(packageSnapshot, source)
+            val riskReview = DexPackageRiskReviewer.review(instrumentation.targetContext, preparedReview)
+            assertEquals(PackageRiskStatus.NoKnownRisk, riskReview.status)
+            assertTrue(riskReview.coverage.contains("malware-scan:not-performed"))
+            assertFalse(riskReview.provesMaliciousCodeIsolation)
+            val policy = PluginAdmissionPolicy("0.1.0", listOf(core), setOf(core.id), emptySet(), emptySet())
+            val manager = PluginInstallationManager(host, store, { require(policy.check(it.packageSnapshot.declaration.manifest).isEmpty()) }, { prepared ->
                 val code = File(prepared.inventoryDirectory, "payload/plugin.jar").readBytes()
                 HostPluginDefinition(prepared.packageSnapshot.declaration.manifest, {
                     DexPluginLoader.load(instrumentation.targetContext, external.id, external.version, code, sha, entry)
                         .also { loaded = it }.plugin
                 }, { loaded!!.releaseImplementation() }, { loaded!!.release() })
             })
-            manager.install(packageSnapshot, PluginSource.parse("https://github.com/community/runtime-probe"),
-                PackageRiskReview(packageSnapshot.sha256, "test.1", "self-authored-fixture", PackageRiskStatus.NoKnownRisk, emptyList()))
+            manager.install(packageSnapshot, source, riskReview)
             val plugin = loaded!!.plugin
             assertEquals(1, count.get())
             assertNotSame(IPlugin::class.java.classLoader, plugin.javaClass.classLoader)

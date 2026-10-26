@@ -19,14 +19,25 @@ import java.util.zip.ZipInputStream
 object DexPluginLoader {
     private const val MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
     private const val MAX_EXPANDED_BYTES = 64 * 1024 * 1024
-    private val versionComponent = Regex("[0-9A-Za-z][0-9A-Za-z._-]{0,63}")
     private val sdkPackages = listOf("com.modi.connect.core.plugins.", "com.modi.connect.core.channels.",
         "com.modi.connect.core.transports.", "com.modi.connect.core.connectivity.")
 
     /** Integrity is relative to host-supplied claims. Source/risk/activation admission is separate. */
-    @Suppress("DEPRECATION")
     fun load(context: Context, id: PluginId, version: String, artifact: ByteArray, sha256: String, entryType: String): LoadedDexPlugin {
-        require(versionComponent.matches(version) && version != "." && version != "..") { "Invalid inventory version component" }
+        val file = inspect(context, id, version, artifact, sha256, entryType)
+        val parent = requireNotNull(IPlugin::class.java.classLoader)
+        val loader = DexClassLoader(file.absolutePath, context.codeCacheDir.absolutePath, null, parent)
+        val type = loader.loadClass(entryType)
+        require(type.classLoader === loader && IPlugin::class.java.isAssignableFrom(type)) { "Entry does not implement host SDK" }
+        val plugin = type.getDeclaredConstructor().newInstance() as IPlugin
+        return LoadedDexPlugin(plugin, loader, file)
+    }
+
+    /** Reads bounded DEX metadata only. No ClassLoader/entry construction; shared by admission and loading. */
+    @Suppress("DEPRECATION")
+    fun inspect(context: Context, id: PluginId, version: String, artifact: ByteArray, sha256: String, entryType: String): File {
+        require(version.length <= 128 && PluginPackageDeclaration.canonicalVersion(version)) { "Invalid inventory version component" }
+        require(PluginId.tryParse(id.value) != null) { "Invalid code owner" }
         require(artifact.size in 1..MAX_ARTIFACT_BYTES) { "Artifact budget exceeded" }
         require(sha256.length == 64 && sha256.all { it in "0123456789abcdefABCDEF" }) { "Invalid hash" }
         // Capture caller-owned bytes once. File/class loading never rereads mutable source input.
@@ -57,16 +68,16 @@ object DexPluginLoader {
         require(MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(file.readBytes()), digest)) { "Inventory hash mismatch" }
         val dex = DexFile(file.absolutePath)
         try {
-            val names = dex.entries().toList()
-            require(names.none { name -> sdkPackages.any(name::startsWith) }) { "Duplicate host SDK in DEX" }
-            require(names.contains(entryType)) { "Missing declared entry type" }
+            val names = dex.entries(); var count = 0; var entryFound = false
+            while (names.hasMoreElements()) {
+                require(++count <= 65536) { "DEX type budget exceeded" }
+                val name = names.nextElement()
+                require(sdkPackages.none(name::startsWith)) { "Duplicate host SDK in DEX" }
+                if (name == entryType) entryFound = true
+            }
+            require(entryFound) { "Missing declared entry type" }
         } finally { dex.close() }
-        val parent = requireNotNull(IPlugin::class.java.classLoader)
-        val loader = DexClassLoader(file.absolutePath, context.codeCacheDir.absolutePath, null, parent)
-        val type = loader.loadClass(entryType)
-        require(type.classLoader === loader && IPlugin::class.java.isAssignableFrom(type)) { "Entry does not implement host SDK" }
-        val plugin = type.getDeclaredConstructor().newInstance() as IPlugin
-        return LoadedDexPlugin(plugin, loader, file)
+        return file
     }
 
     private fun decodeHex(value: String) = ByteArray(32) { value.substring(it * 2, it * 2 + 2).toInt(16).toByte() }

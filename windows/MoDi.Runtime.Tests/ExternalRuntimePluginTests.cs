@@ -39,16 +39,26 @@ public sealed class ExternalRuntimePluginTests
         {
             await host.InitializeAsync();
             var store = new PluginInventoryStore(profile, "windows-managed");
+            var source = PluginSource.Parse("https://github.com/community/test");
+            var reviewed = store.Prepare(package, source);
+            var review = ManagedPackageRiskReviewer.Review(reviewed);
+            Assert.Equal(PackageRiskStatus.NoKnownRisk, review.Status);
+            Assert.Contains("malware-scan:not-performed", review.Coverage);
+            Assert.False(review.ProvesMaliciousCodeIsolation);
+            var policy = new PluginAdmissionPolicy("0.1.0", [manifest], [manifest.Id], [], []);
             ManagedPluginLoad? loaded = null;
-            var manager = new PluginInstallationManager(host, store, (_, _) => Task.CompletedTask, prepared =>
+            var manager = new PluginInstallationManager(host, store, (prepared, _) =>
+            {
+                Assert.Empty(policy.Check(prepared.Package.Declaration.Manifest));
+                return Task.CompletedTask;
+            }, prepared =>
             {
                 var snapshot = ManagedPackageSnapshot.Capture(Path.Combine(prepared.InventoryDirectory, "payload"), prepared.Package.Declaration.Files);
                 return new(prepared.Package.Declaration.Manifest,
                     () => { loaded = ManagedPluginLoad.Create(snapshot, prepared.Package.Declaration.EntryAssembly, prepared.Package.Declaration.EntryType); return loaded.Plugin; },
                     token => loaded!.ReleasePluginAsync(token), token => loaded!.UnloadAsync(token));
             });
-            await manager.InstallAsync(package, PluginSource.Parse("https://github.com/community/test"),
-                new(package.Sha256, "test.1", "self-authored-fixture", PackageRiskStatus.NoKnownRisk, []), CancellationToken.None);
+            await manager.InstallAsync(package, source, review, CancellationToken.None);
             var business = host.CreateBusiness(package.Declaration.Manifest.Id, BusinessScope.Local);
             await business.StartAsync(); Assert.Equal(1, events.Count);
             await manager.UninstallAsync(package.Declaration.Manifest.Id, CancellationToken.None);
