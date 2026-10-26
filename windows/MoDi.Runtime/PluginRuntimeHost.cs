@@ -85,6 +85,34 @@ public sealed class PluginRuntimeHost
         }
     }
 
+    /// <summary>Host/package-manager control only. A live or incompletely released implementation is never replaced.</summary>
+    public void ReplaceReleasedExternal(HostPluginDefinition definition)
+    {
+        Validate(definition);
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(definition.Manifest.Id, out var old)) { RegisterExternal(definition); return; }
+            if (_shuttingDown || old.Snapshot.Protected || old.Snapshot.State != PluginRuntimeState.Released ||
+                old.Definition.Manifest.Roles.Contains(PluginRole.Transport) || definition.Manifest.Roles.Contains(PluginRole.Transport))
+                throw new InvalidOperationException("Only a completely released external business implementation can be replaced");
+            _entries.Remove(definition.Manifest.Id);
+            try { RegisterExternal(definition); }
+            catch { _entries.Add(definition.Manifest.Id, old); throw; }
+            _activationOrder.RemoveAll(entry => entry == old);
+        }
+    }
+    public void RemoveReleasedExternal(PluginId id)
+    {
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(id, out var entry)) return;
+            if (entry.Snapshot.Protected || entry.Definition.Manifest.Roles.Contains(PluginRole.Transport) ||
+                entry.Snapshot.State != PluginRuntimeState.Released)
+                throw new InvalidOperationException("Protected/transport/live implementation cannot be removed");
+            _entries.Remove(id); _activationOrder.RemoveAll(item => item == entry);
+        }
+    }
+
     public Task ActivateExternalAsync(PluginId id)
     {
         lock (_gate)

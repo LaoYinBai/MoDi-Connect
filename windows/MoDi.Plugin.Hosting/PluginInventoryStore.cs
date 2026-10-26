@@ -6,6 +6,8 @@ using MoDi.App.Contracts.Plugins;
 namespace MoDi.Plugin.Hosting;
 
 public sealed record PluginSelection(int SchemaVersion, string Id, string Version, string Publisher, string Source, string PackageSha256);
+public enum PluginInstallStage { Prepared, Stopping, Activating, Committed, PendingRestart, StopFailed, ActivationFailed, CleanupFailed, Uninstalled, OldStopped, ReadyToCommit, ReadyToRemove }
+public sealed record PluginInstallOperation(int SchemaVersion, string Id, string? PreviousHash, string CandidateHash, PluginInstallStage Stage);
 public sealed class PreparedPluginPackage
 {
     internal PreparedPluginPackage(VerifiedPluginPackage package, PluginSource source, string directory)
@@ -76,6 +78,58 @@ public sealed class PluginInventoryStore
     {
         ValidateId(id);
         return EnsureDirectory(Path.Combine(_root, "data", id.Value));
+    }
+
+    /// <summary>Per-plugin operation lock; never the global host/service lock. OS releases it if this process exits.</summary>
+    public IDisposable BeginOperation(PluginId id)
+    {
+        ValidateId(id); var path = Path.Combine(_root, "selected", id.Value + ".operation.lock"); CheckUnlinked(path);
+        return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    }
+    public PluginInstallOperation? ReadOperation(PluginId id)
+    {
+        ValidateId(id); var path = Path.Combine(_root, "selected", id.Value + ".operation.json"); CheckUnlinked(path);
+        if (!File.Exists(path)) return null;
+        if (new FileInfo(path).Length > 4096) throw new InvalidDataException("Operation record budget exceeded");
+        try
+        {
+            var operation = JsonSerializer.Deserialize<PluginInstallOperation>(File.ReadAllBytes(path), Json)
+                ?? throw new InvalidDataException("Missing operation record");
+            ValidateOperation(operation);
+            if (operation.Id != id.Value) throw new InvalidDataException("Operation owner mismatch");
+            // Selection is the last authoritative write. Resolve a completed pointer switch without another journal write.
+            var selected = ReadSelection(id);
+            if (operation.Stage == PluginInstallStage.ReadyToCommit && selected?.PackageSha256 == operation.CandidateHash)
+                return operation with { Stage = PluginInstallStage.Committed };
+            if (operation.Stage == PluginInstallStage.ReadyToRemove && selected == null)
+                return operation with { Stage = PluginInstallStage.Uninstalled };
+            if (operation.Stage == PluginInstallStage.PendingRestart && selected?.PackageSha256 != operation.CandidateHash)
+                return operation with { Stage = PluginInstallStage.Prepared };
+            return operation;
+        }
+        catch (JsonException error) { throw new InvalidDataException("Corrupt operation record", error); }
+    }
+    public void WriteOperation(PluginInstallOperation operation)
+    {
+        ValidateOperation(operation);
+        var path = Path.Combine(_root, "selected", operation.Id + ".operation.json"); CheckUnlinked(path);
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        VerifiedPluginPackage.WriteFile(temporary, JsonSerializer.SerializeToUtf8Bytes(operation, Json));
+        CheckUnlinked(path); File.Move(temporary, path, overwrite: true);
+    }
+    public void RemoveSelection(PluginId id, string expectedHash)
+    {
+        using var writer = Writer(id);
+        if (ReadSelection(id)?.PackageSha256 != expectedHash) throw new InvalidOperationException("Selection changed before removal");
+        var path = Path.Combine(_root, "selected", id.Value + ".json"); CheckUnlinked(path);
+        File.Delete(path); // A single verified owned pointer only; inventory and user data are retained.
+    }
+    private static void ValidateOperation(PluginInstallOperation operation)
+    {
+        if (operation.SchemaVersion != 1 || !PluginId.TryParse(operation.Id, out _) || !Enum.IsDefined(operation.Stage) ||
+            operation.CandidateHash is not { Length: 64 } || !operation.CandidateHash.All(Uri.IsHexDigit) ||
+            (operation.PreviousHash != null && (operation.PreviousHash.Length != 64 || !operation.PreviousHash.All(Uri.IsHexDigit))))
+            throw new InvalidDataException("Invalid operation record");
     }
 
     /// <summary>Optimistic last-write step. Caller must complete admission and actual lifecycle before calling.</summary>
