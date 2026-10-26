@@ -10,7 +10,7 @@ public sealed record BusinessInstanceSnapshot(BusinessInstanceId Id, BusinessSco
 /// <summary>Creates independent instances; no communication Session is required for local work.</summary>
 public interface IBusinessPlugin
 {
-    IBusinessInstance CreateInstance(BusinessInstanceRequest request);
+    IBusinessInstance CreateInstance(IBusinessContext context);
 }
 
 /// <summary>

@@ -143,13 +143,20 @@ MoDi.App.Contracts.Plugins.ExecutionGeneration
   Method MoDi.App.Contracts.Plugins.ExecutionGeneration Next()
   Method System.String ToString()
   Property Int64 Value
+MoDi.App.Contracts.Plugins.IBusinessContext
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceRequest get_Request()
+  Method MoDi.App.Contracts.Plugins.IResourceScope get_Resources()
+  Method MoDi.App.Contracts.Plugins.IServiceResolver get_Services()
+  Property MoDi.App.Contracts.Plugins.BusinessInstanceRequest Request
+  Property MoDi.App.Contracts.Plugins.IResourceScope Resources
+  Property MoDi.App.Contracts.Plugins.IServiceResolver Services
 MoDi.App.Contracts.Plugins.IBusinessInstance
   Method MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot get_Snapshot()
   Method System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken)
   Property MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot Snapshot
 MoDi.App.Contracts.Plugins.IBusinessPlugin
-  Method MoDi.App.Contracts.Plugins.IBusinessInstance CreateInstance(MoDi.App.Contracts.Plugins.BusinessInstanceRequest)
+  Method MoDi.App.Contracts.Plugins.IBusinessInstance CreateInstance(MoDi.App.Contracts.Plugins.IBusinessContext)
 MoDi.App.Contracts.Plugins.IOwnedWork
   Method System.Threading.Tasks.Task get_Completion()
   Method Void RequestCancel()

@@ -14,7 +14,7 @@ public sealed class ManagedPluginLoadTests
         var plugin = loaded.Plugin;
         var owner = new TestContext();
         await plugin.InitializeAsync(owner, CancellationToken.None);
-        var instance = ((IBusinessPlugin)plugin).CreateInstance(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1)));
+        var instance = ((IBusinessPlugin)plugin).CreateInstance(new TestBusinessContext(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1))));
         await instance.StartAsync(CancellationToken.None);
         var failureFlag = plugin.GetType().GetProperty("FailRelease")!;
         failureFlag.SetValue(plugin, true);
@@ -61,7 +61,7 @@ public sealed class ManagedPluginLoadTests
         var owner = new TestContext();
         await plugin.InitializeAsync(owner, CancellationToken.None);
         Assert.Equal(1, owner.ActiveLeases);
-        var instance = ((IBusinessPlugin)plugin).CreateInstance(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1)));
+        var instance = ((IBusinessPlugin)plugin).CreateInstance(new TestBusinessContext(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1))));
         await instance.StartAsync(CancellationToken.None);
         Assert.Equal(BusinessInstanceState.Running, instance.Snapshot.State);
         await loaded.UnloadAsync(CancellationToken.None);
@@ -134,5 +134,11 @@ public sealed class ManagedPluginLoadTests
                 return ValueTask.CompletedTask;
             }
         }
+    }
+    private sealed class TestBusinessContext(BusinessInstanceRequest request) : IBusinessContext
+    {
+        public BusinessInstanceRequest Request => request;
+        public IResourceScope Resources => throw new NotSupportedException("Loader-only fixture owns its explicit test task");
+        public IServiceResolver Services => throw new NotSupportedException("No business services requested");
     }
 }

@@ -9,8 +9,8 @@ public sealed class PluginLifecycleContractTests
     {
         var plugin = new LocalBusinessPlugin();
         await plugin.InitializeAsync(new TestContext(), CancellationToken.None);
-        var first = plugin.CreateInstance(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1)));
-        var second = plugin.CreateInstance(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1)));
+        var first = plugin.CreateInstance(new TestBusinessContext(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1))));
+        var second = plugin.CreateInstance(new TestBusinessContext(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1))));
         await first.StartAsync(CancellationToken.None);
         await second.StartAsync(CancellationToken.None);
         await first.StopAsync(CancellationToken.None);
@@ -45,7 +45,7 @@ public sealed class PluginLifecycleContractTests
     {
         public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public IBusinessInstance CreateInstance(BusinessInstanceRequest request) => new LocalInstance(request);
+        public IBusinessInstance CreateInstance(IBusinessContext context) => new LocalInstance(context.Request);
     }
 
     private sealed class LocalInstance(BusinessInstanceRequest request) : IBusinessInstance
@@ -72,5 +72,11 @@ public sealed class PluginLifecycleContractTests
         public IServiceResolver Services => this;
         public Task<IServiceLease<T>> AcquireAsync<T>(CapabilityId capability, CancellationToken cancellationToken)
             where T : class => throw new NotSupportedException("This local consumer requires no services.");
+    }
+    private sealed class TestBusinessContext(BusinessInstanceRequest request) : IBusinessContext
+    {
+        public BusinessInstanceRequest Request => request;
+        public IResourceScope Resources => throw new NotSupportedException("This contract fixture does not start background work");
+        public IServiceResolver Services => throw new NotSupportedException("This local fixture requires no services");
     }
 }

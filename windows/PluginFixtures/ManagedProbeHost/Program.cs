@@ -21,7 +21,7 @@ try
     var dependency = plugin.GetType().GetProperty("DependencyIdentity")!.GetValue(plugin) as string;
     var owner = new ProbeContext();
     await plugin.InitializeAsync(owner, CancellationToken.None);
-    var instance = ((IBusinessPlugin)plugin).CreateInstance(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1)));
+    var instance = ((IBusinessPlugin)plugin).CreateInstance(new ProbeBusinessContext(new(BusinessInstanceId.New(), BusinessScope.Local, ExecutionGeneration.From(1))));
     await instance.StartAsync(CancellationToken.None);
     var started = instance.Snapshot.State == BusinessInstanceState.Running && owner.ActiveLeases == 1;
     await loaded.UnloadAsync(CancellationToken.None);
@@ -63,4 +63,11 @@ sealed class ProbeContext : IPluginContext, IServiceResolver, IProgress<string>
             return ValueTask.CompletedTask;
         }
     }
+}
+
+sealed class ProbeBusinessContext(BusinessInstanceRequest request) : IBusinessContext
+{
+    public BusinessInstanceRequest Request => request;
+    public IResourceScope Resources => throw new NotSupportedException("P02 loader-only probe owns its explicit test work");
+    public IServiceResolver Services => throw new NotSupportedException("No business services requested");
 }

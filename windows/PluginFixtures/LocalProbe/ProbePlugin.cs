@@ -20,10 +20,10 @@ public sealed class ProbePlugin : IPlugin, IBusinessPlugin
         _initialized = true;
     }
 
-    public IBusinessInstance CreateInstance(BusinessInstanceRequest request)
+    public IBusinessInstance CreateInstance(IBusinessContext context)
     {
         if (!_initialized) throw new InvalidOperationException("Plugin is not initialized");
-        var instance = new ProbeInstance(request);
+        var instance = new ProbeInstance(context.Request);
         _instances.Add(instance);
         return instance;
     }
