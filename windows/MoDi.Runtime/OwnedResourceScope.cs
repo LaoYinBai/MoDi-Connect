@@ -1,0 +1,107 @@
+using MoDi.App.Contracts.Plugins;
+
+namespace MoDi.Runtime;
+
+public enum ResourceScopeState { Active, Stopping, Stopped, Failed }
+
+/// <summary>Per-owner task/effect cleanup. No global lock or forced termination/hidden restart.</summary>
+public sealed class OwnedResourceScope : IResourceScope
+{
+    private readonly object _gate = new();
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly List<OwnedWork> _work = [];
+    private readonly List<Func<ValueTask>> _cleanups = [];
+    private readonly int _maximumEntries;
+    private ResourceScopeState _state;
+    private Task? _stopTask;
+
+    public OwnedResourceScope(int maximumEntries = 256)
+    {
+        if (maximumEntries <= 0) throw new ArgumentOutOfRangeException(nameof(maximumEntries));
+        _maximumEntries = maximumEntries;
+    }
+    public ResourceScopeState State { get { lock (_gate) return _state; } }
+
+    public IOwnedWork Run(Func<CancellationToken, Task> backgroundWork)
+    {
+        ArgumentNullException.ThrowIfNull(backgroundWork);
+        lock (_gate)
+        {
+            EnsureActive();
+            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
+            // Queue, never invoke plugin code synchronously under the registration lock.
+            var task = Task.Run(() => backgroundWork(cancellation.Token), cancellation.Token);
+            var work = new OwnedWork(task, cancellation);
+            _work.Add(work);
+            return work;
+        }
+    }
+
+    public void Defer(Func<ValueTask> cleanup)
+    {
+        ArgumentNullException.ThrowIfNull(cleanup);
+        lock (_gate) { EnsureActive(); _cleanups.Add(cleanup); }
+    }
+
+    /// <summary>Cancellation affects this waiter only; cleanup remains owned and observable.</summary>
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        Task stop;
+        lock (_gate)
+        {
+            if (_stopTask == null)
+            {
+                _state = ResourceScopeState.Stopping;
+                var work = _work.ToArray();
+                var cleanup = _cleanups.AsEnumerable().Reverse().ToArray();
+                _stopTask = Task.Run(() => StopCoreAsync(work, cleanup));
+            }
+            stop = _stopTask;
+        }
+        return cancellationToken.CanBeCanceled ? stop.WaitAsync(cancellationToken) : stop;
+    }
+
+    private async Task StopCoreAsync(OwnedWork[] work, Func<ValueTask>[] cleanups)
+    {
+        var errors = new List<Exception>();
+        try { _stopping.Cancel(); } catch (Exception error) { errors.Add(error); }
+        foreach (var item in work)
+        {
+            try { await item.Completion.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (item.Cancellation.IsCancellationRequested) { }
+            catch (Exception error) { errors.Add(error); }
+            finally { item.Cancellation.Dispose(); }
+        }
+        foreach (var cleanup in cleanups)
+        {
+            try { await cleanup().ConfigureAwait(false); }
+            catch (Exception error) { errors.Add(error); }
+        }
+        _stopping.Dispose();
+        lock (_gate)
+        {
+            _work.Clear();
+            _cleanups.Clear();
+            _state = errors.Count == 0 ? ResourceScopeState.Stopped : ResourceScopeState.Failed;
+        }
+        if (errors.Count > 0) throw new AggregateException("Owned cleanup did not complete successfully", errors);
+    }
+
+    private void EnsureActive()
+    {
+        if (_state != ResourceScopeState.Active) throw new InvalidOperationException("Owner no longer accepts work");
+        if (_work.Count + _cleanups.Count >= _maximumEntries) throw new InvalidOperationException("Owner resource budget exceeded");
+    }
+
+    private sealed class OwnedWork(Task completion, CancellationTokenSource cancellation) : IOwnedWork
+    {
+        public Task Completion => completion;
+        internal CancellationTokenSource Cancellation => cancellation;
+        public void RequestCancel()
+        {
+            if (Completion.IsCompleted) return;
+            try { cancellation.Cancel(); }
+            catch (ObjectDisposedException) when (Completion.IsCompleted) { }
+        }
+    }
+}

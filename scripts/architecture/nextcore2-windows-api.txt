@@ -150,6 +150,10 @@ MoDi.App.Contracts.Plugins.IBusinessInstance
   Property MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot Snapshot
 MoDi.App.Contracts.Plugins.IBusinessPlugin
   Method MoDi.App.Contracts.Plugins.IBusinessInstance CreateInstance(MoDi.App.Contracts.Plugins.BusinessInstanceRequest)
+MoDi.App.Contracts.Plugins.IOwnedWork
+  Method System.Threading.Tasks.Task get_Completion()
+  Method Void RequestCancel()
+  Property System.Threading.Tasks.Task Completion
 MoDi.App.Contracts.Plugins.IPlugin
   Method System.Threading.Tasks.Task InitializeAsync(MoDi.App.Contracts.Plugins.IPluginContext, System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task ReleaseAsync(System.Threading.CancellationToken)
@@ -160,6 +164,9 @@ MoDi.App.Contracts.Plugins.IPluginContext
   Property MoDi.App.Contracts.Plugins.IServiceResolver Services
   Property MoDi.App.Contracts.Plugins.PluginId PluginId
   Property MoDi.App.Contracts.Plugins.PluginInstanceId InstanceId
+MoDi.App.Contracts.Plugins.IResourceScope
+  Method MoDi.App.Contracts.Plugins.IOwnedWork Run(System.Func`2[System.Threading.CancellationToken,System.Threading.Tasks.Task])
+  Method Void Defer(System.Func`1[System.Threading.Tasks.ValueTask])
 MoDi.App.Contracts.Plugins.IServiceLease`1
   Method T get_Service()
   Property T Service

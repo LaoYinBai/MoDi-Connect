@@ -36,4 +36,16 @@ public sealed class NextCoreBoundaryTests
             Assert.True(NextCoreDependencyPolicy.Violations("Contract", File.ReadAllText(file)).Count == 0,
                 Path.GetRelativePath(RepositoryLayout.Root, file));
     }
+
+    [Fact]
+    public void Runtime_cannot_depend_on_official_ui_or_business_implementations()
+    {
+        var project = ProjectFile.Load("windows/MoDi.Runtime/MoDi.Runtime.csproj");
+        Assert.Empty(project.PackageReferences);
+        Assert.Equal(new[] { "../MoDi.App.Contracts/MoDi.App.Contracts.csproj", "../MoDi.Plugin.Hosting/MoDi.Plugin.Hosting.csproj" },
+            project.ProjectReferences.Select(reference => reference.Include));
+        foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Runtime"), "*.cs", SearchOption.AllDirectories)
+            .Where(file => !file.Contains("/obj/") && !file.Contains("\\obj\\") && !file.Contains("/bin/") && !file.Contains("\\bin\\")))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("Runtime", File.ReadAllText(file)));
+    }
 }
