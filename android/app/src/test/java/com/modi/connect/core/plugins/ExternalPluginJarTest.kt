@@ -23,7 +23,7 @@ class ExternalPluginJarTest {
             assertEquals("private-probe-v1", implementation.getMethod("getDependencyIdentity").invoke(plugin))
             plugin.initialize(TestContext())
             val first = (plugin as IBusinessPlugin).createInstance(
-                BusinessInstanceRequest(BusinessInstanceId.new(), BusinessScope.Local, ExecutionGeneration.from(1)))
+                TestBusinessContext(BusinessInstanceRequest(BusinessInstanceId.new(), BusinessScope.Local, ExecutionGeneration.from(1))))
             first.start()
             assertEquals(BusinessInstanceState.Running, first.snapshot.state)
             plugin.release()
@@ -38,5 +38,9 @@ class ExternalPluginJarTest {
         override val services: IServiceResolver = this
         override suspend fun <T : Any> acquire(capability: CapabilityId, contract: Class<T>): IServiceLease<T> =
             throw UnsupportedOperationException("No services required")
+    }
+    private class TestBusinessContext(override val request: BusinessInstanceRequest) : IBusinessContext {
+        override val resources: IResourceScope get() = throw UnsupportedOperationException("P02 fixture explicitly owns its test task")
+        override val services: IServiceResolver get() = throw UnsupportedOperationException("No business services requested")
     }
 }

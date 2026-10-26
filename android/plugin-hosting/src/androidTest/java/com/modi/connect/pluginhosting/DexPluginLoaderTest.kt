@@ -26,7 +26,7 @@ class DexPluginLoaderTest {
         assertFalse(loaded.inventoryFile.canWrite())
         plugin.initialize(TestContext())
         val instance = (plugin as IBusinessPlugin).createInstance(
-            BusinessInstanceRequest(BusinessInstanceId.new(), BusinessScope.Local, ExecutionGeneration.from(1)))
+            TestBusinessContext(BusinessInstanceRequest(BusinessInstanceId.new(), BusinessScope.Local, ExecutionGeneration.from(1))))
         instance.start()
         assertEquals(BusinessInstanceState.Running, instance.snapshot.state)
         loaded.release()
@@ -74,5 +74,9 @@ class DexPluginLoaderTest {
         override val services: IServiceResolver = this
         override suspend fun <T : Any> acquire(capability: CapabilityId, contract: Class<T>): IServiceLease<T> =
             throw UnsupportedOperationException("No services required")
+    }
+    private class TestBusinessContext(override val request: BusinessInstanceRequest) : IBusinessContext {
+        override val resources: IResourceScope get() = throw UnsupportedOperationException("P02 fixture explicitly owns its test task")
+        override val services: IServiceResolver get() = throw UnsupportedOperationException("No business services requested")
     }
 }

@@ -8,8 +8,8 @@ class PluginLifecycleContractTest {
     @Test fun `one plugin creates independent local instances`() = runBlocking {
         val plugin = LocalPlugin()
         plugin.initialize(TestContext())
-        val first = plugin.createInstance(BusinessInstanceRequest(BusinessInstanceId.new(), BusinessScope.Local, ExecutionGeneration.from(1)))
-        val second = plugin.createInstance(BusinessInstanceRequest(BusinessInstanceId.new(), BusinessScope.Local, ExecutionGeneration.from(1)))
+        val first = plugin.createInstance(TestBusinessContext(BusinessInstanceRequest(BusinessInstanceId.new(), BusinessScope.Local, ExecutionGeneration.from(1))))
+        val second = plugin.createInstance(TestBusinessContext(BusinessInstanceRequest(BusinessInstanceId.new(), BusinessScope.Local, ExecutionGeneration.from(1))))
         first.start()
         second.start()
         first.stop()
@@ -39,7 +39,7 @@ class PluginLifecycleContractTest {
     private class LocalPlugin : IPlugin, IBusinessPlugin {
         override suspend fun initialize(context: IPluginContext) = Unit
         override suspend fun release() = Unit
-        override fun createInstance(request: BusinessInstanceRequest): IBusinessInstance = LocalInstance(request)
+        override fun createInstance(context: IBusinessContext): IBusinessInstance = LocalInstance(context.request)
     }
 
     private class LocalInstance(request: BusinessInstanceRequest) : IBusinessInstance {
@@ -56,5 +56,9 @@ class PluginLifecycleContractTest {
         override val services: IServiceResolver = this
         override suspend fun <T : Any> acquire(capability: CapabilityId, contract: Class<T>): IServiceLease<T> =
             throw UnsupportedOperationException("This local consumer requires no services.")
+    }
+    private class TestBusinessContext(override val request: BusinessInstanceRequest) : IBusinessContext {
+        override val resources: IResourceScope get() = throw UnsupportedOperationException("No background work in this contract fixture")
+        override val services: IServiceResolver get() = throw UnsupportedOperationException("No business services requested")
     }
 }

@@ -11,9 +11,9 @@ class LocalProbePlugin : IPlugin, IBusinessPlugin {
     private var initialized = false
     private val instances = mutableListOf<ProbeInstance>()
     override suspend fun initialize(context: IPluginContext) { initialized = true }
-    override fun createInstance(request: BusinessInstanceRequest): IBusinessInstance {
+    override fun createInstance(context: IBusinessContext): IBusinessInstance {
         check(initialized) { "Not initialized" }
-        return ProbeInstance(request).also(instances::add)
+        return ProbeInstance(context.request).also(instances::add)
     }
     override suspend fun release() {
         check(!failRelease) { "Injected fixture cleanup failure" }

@@ -79,7 +79,8 @@ class OwnedResourceScopeTest {
         val scope = OwnedResourceScope()
         val work = scope.launch { throw IOException("injected work failure") }
         assertTrue(runCatching { work.awaitCompletion() }.exceptionOrNull() is IOException)
-        assertTrue(runCatching { scope.stop() }.exceptionOrNull() is OwnedCleanupException)
-        assertEquals(ResourceScopeState.Failed, scope.state)
+        scope.stop()
+        assertEquals(ResourceScopeState.Stopped, scope.state)
+        assertEquals(1, scope.workFailures.size)
     }
 }

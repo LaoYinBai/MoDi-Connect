@@ -8,7 +8,7 @@ data class BusinessInstanceSnapshot(val id: BusinessInstanceId, val scope: Busin
     val generation: ExecutionGeneration, val state: BusinessInstanceState, val failure: PluginFailure? = null)
 
 interface IBusinessPlugin {
-    fun createInstance(request: BusinessInstanceRequest): IBusinessInstance
+    fun createInstance(context: IBusinessContext): IBusinessInstance
 }
 
 /** Per-instance serialized Stop→completed cleanup→Start; failed/cancelled Stop forbids replacement. */

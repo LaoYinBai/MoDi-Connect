@@ -17,6 +17,9 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
     private val workScope = CoroutineScope(workRoot + Dispatchers.Default)
     private val work = mutableListOf<OwnedWork>()
     private val cleanups = mutableListOf<suspend () -> Unit>()
+    private val recordedWorkFailures = mutableListOf<Throwable>()
+    val workFailures: List<Throwable> get() = synchronized(gate) { recordedWorkFailures.toList() }
+    internal var workFaulted: ((Throwable) -> Unit)? = null
     private var stopped: Deferred<Unit>? = null
     @Volatile var state = ResourceScopeState.Active
         private set
@@ -24,7 +27,15 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
     override fun launch(backgroundWork: suspend () -> Unit): IOwnedWork {
         val owned = synchronized(gate) {
             ensureActive()
-            OwnedWork(workScope.async(start = CoroutineStart.LAZY) { backgroundWork() }).also(work::add)
+            OwnedWork(workScope.async(start = CoroutineStart.LAZY) { backgroundWork() }).also { item ->
+                work.add(item)
+                item.completion.invokeOnCompletion { cause ->
+                    if (cause != null && cause !is CancellationException) {
+                        synchronized(gate) { recordedWorkFailures.add(cause) }
+                        workFaulted?.invoke(cause)
+                    }
+                }
+            }
         }
         owned.completion.start()
         return owned
@@ -64,7 +75,7 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
         for (item in owned) {
             try { item.awaitCompletion() }
             catch (_: CancellationException) { }
-            catch (error: Exception) { errors.add(error) }
+            catch (_: Exception) { /* Work failure was reported separately; termination is still joined. */ }
         }
         workRoot.join()
         for (cleanup in effects) {
