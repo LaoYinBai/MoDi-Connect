@@ -63,6 +63,16 @@ public sealed class PluginDependencyGraphTests
     }
 
     [Fact]
+    public void Business_capability_claim_cannot_satisfy_service_dependency()
+    {
+        var capability = CapabilityId.Parse("peer.identity");
+        var feature = Manifest("community.feature") with { ProvidedCapabilities = [capability] };
+        var consumer = Manifest("community.consumer") with { ServiceDependencies = [new(capability, "*")] };
+        Assert.Equal(PluginGraphIssue.MissingDependency, Assert.Throws<PluginGraphException>(() =>
+            PluginDependencyGraph.Order([feature, consumer])).Issue);
+    }
+
+    [Fact]
     public void Topological_order_is_deterministic_for_independent_roots()
     {
         var first = Manifest("community.a");
