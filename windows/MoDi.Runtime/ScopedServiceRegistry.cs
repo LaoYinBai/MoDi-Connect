@@ -44,6 +44,16 @@ public sealed class ScopedServiceRegistry
             foreach (var entry in _entries.Where(entry => entry.Provider == instance)) Volatile.Write(ref entry.Active, 0);
     }
 
+    internal bool HasPublished(PluginInstanceId instance, CapabilityId capability)
+    {
+        lock (_gate) return _entries.Any(entry => entry.Provider == instance && entry.Capability == capability && entry.Active == 1);
+    }
+
+    internal bool HasHealthyConsumers(PluginInstanceId instance)
+    {
+        lock (_gate) return _entries.Any(entry => entry.Provider == instance && entry.Active == 1 && Volatile.Read(ref entry.Consumers) > 0);
+    }
+
     private static void ValidateOwner(PluginManifest manifest, PluginInstanceId instance)
     {
         if (instance.Value == Guid.Empty || PluginManifestValidator.CheckShape(manifest).Count != 0)
@@ -66,15 +76,15 @@ public sealed class ScopedServiceRegistry
     }
 
     private IServiceRegistration Publish<T>(PluginManifest manifest, PluginInstanceId instance, OwnedResourceScope scope,
-        CapabilityId capability, string version, Func<IServiceConsumerContext, T> factory) where T : class
+        CapabilityId capability, Func<IServiceConsumerContext, T> factory) where T : class
     {
         ArgumentNullException.ThrowIfNull(factory);
         ValidateControlContract(typeof(T));
-        if (!manifest.ProvidedCapabilities.Contains(capability) ||
+        var declaration = manifest.ProvidedServices.SingleOrDefault(service => service.CapabilityId == capability);
+        if (declaration == null ||
             (_reserved.TryGetValue(capability, out var protectedOwner) && protectedOwner != manifest.Id))
             throw new ServiceAccessException(PluginFailureCode.Unauthorized);
-        if (string.IsNullOrWhiteSpace(version) || version.Length > 128 || version != version.Trim() || version.Any(char.IsControl))
-            throw new ServiceAccessException(PluginFailureCode.Incompatible);
+        var version = declaration.ContractVersion;
         var entry = new Entry(instance, capability, version, typeof(T), context => factory(context), scope);
         var registration = new Registration(this, entry);
         scope.Defer(() => new ValueTask(registration.ReleaseAsync(CancellationToken.None)));
@@ -152,8 +162,8 @@ public sealed class ScopedServiceRegistry
     private sealed record ConsumerContext(PluginId PluginId, PluginInstanceId InstanceId, BusinessInstanceRequest? Business) : IServiceConsumerContext;
     private sealed class Publisher(ScopedServiceRegistry registry, PluginManifest manifest, PluginInstanceId instance, OwnedResourceScope resources) : IServicePublisher
     {
-        public IServiceRegistration Publish<T>(CapabilityId capability, string version, Func<IServiceConsumerContext, T> factory) where T : class =>
-            registry.Publish(manifest, instance, resources, capability, version, factory);
+        public IServiceRegistration Publish<T>(CapabilityId capability, Func<IServiceConsumerContext, T> factory) where T : class =>
+            registry.Publish(manifest, instance, resources, capability, factory);
     }
     private sealed class Resolver(ScopedServiceRegistry registry, PluginManifest manifest, ConsumerContext context, OwnedResourceScope resources) : IServiceResolver
     {

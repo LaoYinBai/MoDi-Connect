@@ -15,20 +15,20 @@ public sealed class ScopedServiceRegistryTests
     public void Control_service_contract_cannot_hand_consumers_provider_disposal_authority()
     {
         var registry = new ScopedServiceRegistry();
-        var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedCapabilities = [Counter] };
+        var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedServices = [new(Counter, "0.1.0")] };
         var publisher = registry.BindPublisher(provider, PluginInstanceId.New(), new OwnedResourceScope());
-        Assert.Throws<ServiceAccessException>(() => publisher.Publish<IDisposableCounter>(Counter, "0.1.0", _ => null!));
-        Assert.Throws<ServiceAccessException>(() => publisher.Publish<IAsyncCounter>(Counter, "0.1.0", _ => null!));
+        Assert.Throws<ServiceAccessException>(() => publisher.Publish<IDisposableCounter>(Counter, _ => null!));
+        Assert.Throws<ServiceAccessException>(() => publisher.Publish<IAsyncCounter>(Counter, _ => null!));
     }
 
     [Fact]
     public async Task Consumer_release_does_not_close_provider_and_cached_facade_is_revoked()
     {
         var registry = new ScopedServiceRegistry();
-        var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedCapabilities = [Counter] };
+        var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedServices = [new(Counter, "0.1.0")] };
         var providerResources = new OwnedResourceScope();
         registry.BindPublisher(provider, PluginInstanceId.New(), providerResources)
-            .Publish<ITestCounter>(Counter, "0.1.0", _ => new CounterService());
+            .Publish<ITestCounter>(Counter, _ => new CounterService());
         var firstResources = new OwnedResourceScope();
         var secondResources = new OwnedResourceScope();
         var first = await registry.BindConsumer(Consumer(), PluginInstanceId.New(), firstResources)
@@ -60,10 +60,10 @@ public sealed class ScopedServiceRegistryTests
     {
         var registry = new ScopedServiceRegistry(new Dictionary<CapabilityId, PluginId> { [Counter] = PluginId.Parse("core.counter") });
         var rogue = PluginDependencyGraphTests.Manifest("community.rogue") with
-        { Roles = [PluginRole.CoreService], ProvidedCapabilities = [Counter] };
+        { Roles = [PluginRole.CoreService], ProvidedServices = [new(Counter, "0.1.0")] };
         var publisher = registry.BindPublisher(rogue, PluginInstanceId.New(), new OwnedResourceScope());
         Assert.Equal(PluginFailureCode.Unauthorized, Assert.Throws<ServiceAccessException>(() =>
-            publisher.Publish<ITestCounter>(Counter, "0.1.0", _ => new CounterService())).Code);
+            publisher.Publish<ITestCounter>(Counter, _ => new CounterService())).Code);
     }
 
     [Fact]
@@ -72,9 +72,9 @@ public sealed class ScopedServiceRegistryTests
         var registry = new ScopedServiceRegistry();
         var providerResources = new OwnedResourceScope();
         var providerId = PluginInstanceId.New();
-        var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedCapabilities = [Counter] };
+        var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedServices = [new(Counter, "0.1.0")] };
         var registration = registry.BindPublisher(provider, providerId, providerResources)
-            .Publish<ITestCounter>(Counter, "0.1.0", _ => new CounterService());
+            .Publish<ITestCounter>(Counter, _ => new CounterService());
         var resources = new OwnedResourceScope();
         var lease = await registry.BindConsumer(Consumer(), PluginInstanceId.New(), resources)
             .AcquireAsync<ITestCounter>(Counter, CancellationToken.None);
@@ -92,9 +92,9 @@ public sealed class ScopedServiceRegistryTests
     {
         var registry = new ScopedServiceRegistry();
         var providerResources = new OwnedResourceScope();
-        var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedCapabilities = [Counter] };
+        var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedServices = [new(Counter, "0.1.0")] };
         registry.BindPublisher(provider, PluginInstanceId.New(), providerResources)
-            .Publish<ITestCounter>(Counter, "0.1.0", _ => new CounterService());
+            .Publish<ITestCounter>(Counter, _ => new CounterService());
         var consumer = Consumer() with { ServiceDependencies = [new(Counter, "9.0.0")] };
         var resources = new OwnedResourceScope();
         var resolver = registry.BindConsumer(consumer, PluginInstanceId.New(), resources);

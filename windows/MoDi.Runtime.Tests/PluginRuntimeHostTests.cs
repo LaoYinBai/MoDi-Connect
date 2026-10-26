@@ -1,0 +1,167 @@
+using MoDi.App.Contracts.Plugins;
+using Xunit;
+
+namespace MoDi.Runtime.Tests;
+
+public sealed class PluginRuntimeHostTests
+{
+    [Fact]
+    public async Task A_required_owned_worker_failure_invalidates_bootstrap_readiness()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manifest = PluginDependencyGraphTests.Manifest("core.worker") with { Roles = [PluginRole.CoreService] };
+        var host = new PluginRuntimeHost([new(manifest, () => new FailingWorker(gate.Task))]);
+        await host.InitializeAsync();
+        Assert.True(host.CoreBootstrapSucceeded);
+        gate.SetResult();
+        var until = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+        while (host.CoreBootstrapSucceeded && DateTime.UtcNow < until) await Task.Delay(1);
+        Assert.False(host.CoreBootstrapSucceeded);
+        await host.ShutdownAsync(CancellationToken.None);
+        Assert.NotNull(host.Snapshots.Single().Failure);
+    }
+
+    [Fact]
+    public async Task Claiming_a_service_without_publishing_it_cannot_pass_initialization()
+    {
+        var manifest = PluginDependencyGraphTests.Manifest("core.empty-export") with
+        { ProvidedServices = [new(CapabilityId.Parse("test.missing"), "0.1.0")] };
+        var host = new PluginRuntimeHost([new(manifest, () => new EmptyExporter())]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => host.InitializeAsync());
+        Assert.False(host.CoreBootstrapSucceeded);
+        Assert.Equal(PluginRuntimeState.InitializeFailed, host.Snapshots.Single().State);
+    }
+    [Fact]
+    public async Task Runtime_bootstraps_without_business_or_official_ui()
+    {
+        var manifest = PluginDependencyGraphTests.Manifest("core.diagnostics") with { Roles = [PluginRole.CoreService] };
+        var core = new CoreProbe();
+        var host = new PluginRuntimeHost([new(manifest, () => core)]);
+        await host.InitializeAsync();
+        Assert.True(host.CoreBootstrapSucceeded);
+        Assert.Single(host.Snapshots);
+        Assert.True(host.Snapshots[0].Protected);
+        Assert.Equal(PluginRuntimeState.Initialized, host.Snapshots[0].State);
+        await host.ShutdownAsync(CancellationToken.None);
+        Assert.Equal(1, core.CleanupCount);
+    }
+
+    [Fact]
+    public async Task External_core_role_cannot_self_promote_or_shadow_trusted_core()
+    {
+        var coreManifest = PluginDependencyGraphTests.Manifest("core.identity") with { Roles = [PluginRole.CoreService] };
+        var host = new PluginRuntimeHost([new(coreManifest, () => new CoreProbe())]);
+        Assert.Throws<InvalidOperationException>(() => host.RegisterExternal(new(coreManifest, () => new CoreProbe())));
+        var external = PluginDependencyGraphTests.Manifest("community.core-role") with { Roles = [PluginRole.CoreService] };
+        host.RegisterExternal(new(external, () => new CoreProbe()));
+        await host.InitializeAsync();
+        await host.ActivateExternalAsync(external.Id);
+        Assert.False(host.Snapshots.Single(snapshot => snapshot.Id == external.Id).Protected);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => host.DeactivateExternalAsync(coreManifest.Id, CancellationToken.None));
+        await host.DeactivateExternalAsync(external.Id, CancellationToken.None);
+        await host.ShutdownAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Optional_failure_does_not_discard_initialized_core()
+    {
+        var manifest = PluginDependencyGraphTests.Manifest("core.diagnostics");
+        var host = new PluginRuntimeHost([new(manifest, () => new CoreProbe())]);
+        var optional = PluginDependencyGraphTests.Manifest("community.broken");
+        host.RegisterExternal(new(optional, () => new CoreProbe { FailInitialize = true }));
+        await host.InitializeAsync();
+        await Assert.ThrowsAsync<IOException>(() => host.ActivateExternalAsync(optional.Id));
+        Assert.True(host.CoreBootstrapSucceeded);
+        Assert.Equal(PluginRuntimeState.Initialized, host.Snapshots.Single(snapshot => snapshot.Id == manifest.Id).State);
+        Assert.Equal(PluginRuntimeState.InitializeFailed, host.Snapshots.Single(snapshot => snapshot.Id == optional.Id).State);
+        await host.ShutdownAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Missing_required_core_dependency_fails_before_any_factory_runs()
+    {
+        var calls = 0;
+        var manifest = PluginDependencyGraphTests.Manifest("core.consumer") with
+        { PackageDependencies = [new(PluginId.Parse("missing.core"), "*")] };
+        var host = new PluginRuntimeHost([new(manifest, () => { calls++; return new CoreProbe(); })]);
+        await Assert.ThrowsAsync<PluginGraphException>(() => host.InitializeAsync());
+        Assert.False(host.CoreBootstrapSucceeded);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task Required_service_is_real_and_published_before_consumer_initializes()
+    {
+        var capability = CapabilityId.Parse("test.counter");
+        var provider = PluginDependencyGraphTests.Manifest("core.provider") with { ProvidedServices = [new(capability, "0.1.0")] };
+        var consumer = PluginDependencyGraphTests.Manifest("core.consumer") with { ServiceDependencies = [new(capability, "*")] };
+        var reader = new CounterConsumer();
+        var host = new PluginRuntimeHost([new(consumer, () => reader), new(provider, () => new CounterProvider())]);
+        await host.InitializeAsync();
+        Assert.Equal(42, reader.Value);
+        await host.ShutdownAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Transport_implementation_cannot_be_hot_deactivated()
+    {
+        var host = new PluginRuntimeHost([]);
+        var transport = PluginDependencyGraphTests.Manifest("community.wan") with { Roles = [PluginRole.Transport] };
+        host.RegisterExternal(new(transport, () => new TransportProbe()));
+        await host.InitializeAsync();
+        Assert.Equal(PluginRuntimeState.Initialized, host.Snapshots.Single().State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => host.DeactivateExternalAsync(transport.Id, CancellationToken.None));
+        await host.ShutdownAsync(CancellationToken.None);
+    }
+
+    private sealed class CoreProbe : IPlugin
+    {
+        public bool FailInitialize { get; init; }
+        public int CleanupCount { get; private set; }
+        public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
+        {
+            context.Resources.Defer(() => { CleanupCount++; return ValueTask.CompletedTask; });
+            return FailInitialize ? Task.FromException(new IOException("injected optional init failure")) : Task.CompletedTask;
+        }
+        public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+    private sealed class TransportProbe : IPlugin, MoDi.App.Contracts.Transports.ITransport
+    {
+        public MoDi.App.Contracts.Transports.TransportProviderDescriptor Descriptor { get; } =
+            new(TransportProviderId.Parse("community.wan"), MoDi.App.Contracts.Transports.TransportDeliveryMode.Message, 1024);
+        public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+    private sealed class CounterProvider : IPlugin, IServicePlugin, ITestCounter
+    {
+        public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+        public void RegisterServices(IServicePublisher publisher) => publisher.Publish<ITestCounter>(CapabilityId.Parse("test.counter"), _ => this);
+        public int Read() => 42;
+        public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+    private sealed class CounterConsumer : IPlugin
+    {
+        public int Value { get; private set; }
+        public async Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
+        {
+            var lease = await context.Services.AcquireAsync<ITestCounter>(CapabilityId.Parse("test.counter"), cancellationToken);
+            Value = lease.Service.Read();
+        }
+        public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+    private sealed class FailingWorker(Task fail) : IPlugin
+    {
+        public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
+        {
+            context.Resources.Run(async token => { await fail.WaitAsync(token); throw new IOException("injected core worker failure"); });
+            return Task.CompletedTask;
+        }
+        public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+    private sealed class EmptyExporter : IPlugin, IServicePlugin
+    {
+        public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+        public void RegisterServices(IServicePublisher publisher) { }
+        public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+}

@@ -15,6 +15,7 @@ public sealed class ManagedPluginLoad
     private ManagedLoadContext? _context;
     private IPlugin? _plugin;
     private Task? _releaseTask;
+    private Task? _releasePluginTask;
     private ManagedPluginLoad(ManagedLoadContext context, IPlugin plugin)
     {
         _context = context; _plugin = plugin;
@@ -50,10 +51,15 @@ public sealed class ManagedPluginLoad
         lock (_releaseGate) return _releaseTask ??= ReleaseCoreAsync(cancellationToken);
     }
 
+    /// <summary>Host may finish its owned scopes after plugin release, before requesting code unload.</summary>
+    public Task ReleasePluginAsync(CancellationToken cancellationToken)
+    {
+        lock (_releaseGate) return _releasePluginTask ??= Task.Run(() => Plugin.ReleaseAsync(cancellationToken));
+    }
+
     private async Task ReleaseCoreAsync(CancellationToken cancellationToken)
     {
-        var plugin = Plugin;
-        await plugin.ReleaseAsync(cancellationToken).ConfigureAwait(false);
+        await ReleasePluginAsync(cancellationToken).ConfigureAwait(false);
         Interlocked.Exchange(ref _plugin, null);
         Interlocked.Exchange(ref _context, null)!.Unload();
     }

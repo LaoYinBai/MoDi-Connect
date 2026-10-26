@@ -16,6 +16,7 @@ public interface IPluginContext
     PluginId PluginId { get; }
     PluginInstanceId InstanceId { get; }
     IServiceResolver Services { get; }
+    IResourceScope Resources { get; }
 }
 
 /// <summary>Host-bound resolver. No registry mutation or unscoped host service provider is exposed.</summary>

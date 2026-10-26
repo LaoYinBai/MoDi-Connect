@@ -22,7 +22,7 @@ public static class PluginManifestValidator
         if (manifest.Roles.Count == 0) issues.Add(ManifestIssue.MissingRole);
         if (manifest.Roles.Any(role => !Enum.IsDefined(role))) issues.Add(ManifestIssue.UnknownRole);
         if (!Enum.IsDefined(manifest.Deployment)) issues.Add(ManifestIssue.InvalidDeployment);
-        if (manifest.PackageDependencies.Any(d => d is null) || manifest.ServiceDependencies.Any(d => d is null) ||
+        if (manifest.ProvidedServices.Any(d => d is null) || manifest.PackageDependencies.Any(d => d is null) || manifest.ServiceDependencies.Any(d => d is null) ||
             manifest.RemoteRequirements.Any(r => r is null))
         {
             issues.Add(ManifestIssue.InvalidDeclaration);
@@ -30,6 +30,7 @@ public static class PluginManifestValidator
         }
         if (manifest.Roles.Distinct().Count() != manifest.Roles.Count ||
             manifest.ProvidedCapabilities.Distinct().Count() != manifest.ProvidedCapabilities.Count ||
+            manifest.ProvidedServices.Select(d => d.CapabilityId).Distinct().Count() != manifest.ProvidedServices.Count ||
             manifest.PackageDependencies.Select(d => d.PluginId).Distinct().Count() != manifest.PackageDependencies.Count ||
             manifest.ServiceDependencies.Select(d => d.CapabilityId).Distinct().Count() != manifest.ServiceDependencies.Count ||
             manifest.RemoteRequirements.Select(d => d.CapabilityId).Distinct().Count() != manifest.RemoteRequirements.Count ||
@@ -38,6 +39,11 @@ public static class PluginManifestValidator
 
         foreach (var id in manifest.ProvidedCapabilities)
             if (!CapabilityId.TryParse(id.Value, out _)) issues.Add(ManifestIssue.InvalidCapability);
+        foreach (var service in manifest.ProvidedServices)
+        {
+            if (!CapabilityId.TryParse(service.CapabilityId.Value, out _)) issues.Add(ManifestIssue.InvalidCapability);
+            if (!Declared(service.ContractVersion, 128)) issues.Add(ManifestIssue.MissingVersionRequirement);
+        }
         foreach (var permission in manifest.RequestedPermissions)
             if (!CanonicalPluginIdentifier.IsValid(permission)) issues.Add(ManifestIssue.InvalidPermission);
         foreach (var dependency in manifest.PackageDependencies)

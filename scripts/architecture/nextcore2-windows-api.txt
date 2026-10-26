@@ -165,9 +165,11 @@ MoDi.App.Contracts.Plugins.IPlugin
   Method System.Threading.Tasks.Task InitializeAsync(MoDi.App.Contracts.Plugins.IPluginContext, System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task ReleaseAsync(System.Threading.CancellationToken)
 MoDi.App.Contracts.Plugins.IPluginContext
+  Method MoDi.App.Contracts.Plugins.IResourceScope get_Resources()
   Method MoDi.App.Contracts.Plugins.IServiceResolver get_Services()
   Method MoDi.App.Contracts.Plugins.PluginId get_PluginId()
   Method MoDi.App.Contracts.Plugins.PluginInstanceId get_InstanceId()
+  Property MoDi.App.Contracts.Plugins.IResourceScope Resources
   Property MoDi.App.Contracts.Plugins.IServiceResolver Services
   Property MoDi.App.Contracts.Plugins.PluginId PluginId
   Property MoDi.App.Contracts.Plugins.PluginInstanceId InstanceId
@@ -187,7 +189,7 @@ MoDi.App.Contracts.Plugins.IServiceLease`1
 MoDi.App.Contracts.Plugins.IServicePlugin
   Method Void RegisterServices(MoDi.App.Contracts.Plugins.IServicePublisher)
 MoDi.App.Contracts.Plugins.IServicePublisher
-  Method MoDi.App.Contracts.Plugins.IServiceRegistration Publish[T](MoDi.App.Contracts.Plugins.CapabilityId, System.String, System.Func`2[MoDi.App.Contracts.Plugins.IServiceConsumerContext,T])
+  Method MoDi.App.Contracts.Plugins.IServiceRegistration Publish[T](MoDi.App.Contracts.Plugins.CapabilityId, System.Func`2[MoDi.App.Contracts.Plugins.IServiceConsumerContext,T])
 MoDi.App.Contracts.Plugins.IServiceRegistration
   Method System.Threading.Tasks.Task ReleaseAsync(System.Threading.CancellationToken)
 MoDi.App.Contracts.Plugins.IServiceResolver
@@ -294,6 +296,7 @@ MoDi.App.Contracts.Plugins.PluginManifest
   Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.CapabilityId] get_ProvidedCapabilities()
   Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PackageDependency] get_PackageDependencies()
   Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PluginRole] get_Roles()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService] get_ProvidedServices()
   Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement] get_RemoteRequirements()
   Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ServiceDependency] get_ServiceDependencies()
   Method System.Collections.Generic.IReadOnlyList`1[System.String] get_RequestedPermissions()
@@ -306,6 +309,7 @@ MoDi.App.Contracts.Plugins.PluginManifest
   Method Void set_Id(MoDi.App.Contracts.Plugins.PluginId)
   Method Void set_PackageDependencies(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PackageDependency])
   Method Void set_ProvidedCapabilities(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.CapabilityId])
+  Method Void set_ProvidedServices(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService])
   Method Void set_Publisher(System.String)
   Method Void set_RemoteRequirements(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement])
   Method Void set_RequestedPermissions(System.Collections.Generic.IReadOnlyList`1[System.String])
@@ -319,6 +323,7 @@ MoDi.App.Contracts.Plugins.PluginManifest
   Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.CapabilityId] ProvidedCapabilities
   Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PackageDependency] PackageDependencies
   Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PluginRole] Roles
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService] ProvidedServices
   Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement] RemoteRequirements
   Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ServiceDependency] ServiceDependencies
   Property System.Collections.Generic.IReadOnlyList`1[System.String] RequestedPermissions
@@ -333,6 +338,22 @@ MoDi.App.Contracts.Plugins.PluginRole
   Field MoDi.App.Contracts.Plugins.PluginRole CoreService
   Field MoDi.App.Contracts.Plugins.PluginRole Transport
   Field MoDi.App.Contracts.Plugins.PluginRole Ui
+MoDi.App.Contracts.Plugins.ProvidedService
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.CapabilityId, System.String)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.ProvidedService)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.ProvidedService, MoDi.App.Contracts.Plugins.ProvidedService)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.ProvidedService, MoDi.App.Contracts.Plugins.ProvidedService)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.CapabilityId get_CapabilityId()
+  Method MoDi.App.Contracts.Plugins.ProvidedService <Clone>$()
+  Method System.String ToString()
+  Method System.String get_ContractVersion()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.CapabilityId ByRef, System.String ByRef)
+  Method Void set_CapabilityId(MoDi.App.Contracts.Plugins.CapabilityId)
+  Method Void set_ContractVersion(System.String)
+  Property MoDi.App.Contracts.Plugins.CapabilityId CapabilityId
+  Property System.String ContractVersion
 MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement
   Constructor Void .ctor(MoDi.App.Contracts.Plugins.CapabilityId, System.String, System.Nullable`1[MoDi.App.Contracts.Plugins.PluginId])
   Method Boolean Equals(MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement)

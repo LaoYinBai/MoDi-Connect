@@ -115,6 +115,7 @@ public sealed class ManagedPluginLoadTests
         public PluginId PluginId => PluginId.Parse("test.local");
         public PluginInstanceId InstanceId { get; } = PluginInstanceId.New();
         public IServiceResolver Services => this;
+        public IResourceScope Resources => throw new NotSupportedException("P02 loader fixture owns its explicit test task");
         public int ActiveLeases { get; private set; }
         public void Report(string value) { }
         public Task<IServiceLease<T>> AcquireAsync<T>(CapabilityId capability, CancellationToken cancellationToken) where T : class

@@ -42,6 +42,7 @@ sealed class ProbeContext : IPluginContext, IServiceResolver, IProgress<string>
     public PluginId PluginId => PluginId.Parse("test.local");
     public PluginInstanceId InstanceId { get; } = PluginInstanceId.New();
     public IServiceResolver Services => this;
+    public IResourceScope Resources => throw new NotSupportedException("P02 loader-only probe owns its explicit test work");
     public int ActiveLeases { get; private set; }
     public List<string> Events { get; } = [];
     public void Report(string value) => Events.Add(value);

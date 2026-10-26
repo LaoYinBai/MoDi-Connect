@@ -8,7 +8,7 @@ public interface IServicePlugin
 
 public interface IServicePublisher
 {
-    IServiceRegistration Publish<T>(CapabilityId capability, string contractVersion,
+    IServiceRegistration Publish<T>(CapabilityId capability,
         Func<IServiceConsumerContext, T> factory) where T : class;
 }
 

@@ -8,7 +8,7 @@ public sealed class PluginDependencyGraphTests
     [Fact]
     public void Package_and_service_edges_initialize_providers_before_consumers()
     {
-        var provider = Manifest("core.identity") with { ProvidedCapabilities = [CapabilityId.Parse("peer.identity")] };
+        var provider = Manifest("core.identity") with { ProvidedServices = [new(CapabilityId.Parse("peer.identity"), "0.1.0")] };
         var consumer = Manifest("community.audio") with
         {
             PackageDependencies = [new(provider.Id, "*")],
@@ -45,8 +45,8 @@ public sealed class PluginDependencyGraphTests
     public void Ambiguous_service_provider_is_not_picked_from_file_or_registration_order()
     {
         var capability = CapabilityId.Parse("peer.identity");
-        var first = Manifest("community.first") with { ProvidedCapabilities = [capability] };
-        var second = Manifest("community.second") with { ProvidedCapabilities = [capability] };
+        var first = Manifest("community.first") with { ProvidedServices = [new(capability, "0.1.0")] };
+        var second = Manifest("community.second") with { ProvidedServices = [new(capability, "0.1.0")] };
         var consumer = Manifest("community.consumer") with { ServiceDependencies = [new(capability, "*")] };
         Assert.Equal(PluginGraphIssue.AmbiguousCapability, Assert.Throws<PluginGraphException>(() =>
             PluginDependencyGraph.Order([consumer, first, second])).Issue);

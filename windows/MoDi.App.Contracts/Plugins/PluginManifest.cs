@@ -21,6 +21,9 @@ public sealed record PluginManifest
     private IReadOnlyList<CapabilityId> _providedCapabilities = [];
     public IReadOnlyList<CapabilityId> ProvidedCapabilities
     { get => _providedCapabilities; init => _providedCapabilities = Freeze(value); }
+    private IReadOnlyList<ProvidedService> _providedServices = [];
+    public IReadOnlyList<ProvidedService> ProvidedServices
+    { get => _providedServices; init => _providedServices = Freeze(value); }
     private IReadOnlyList<PackageDependency> _packageDependencies = [];
     public IReadOnlyList<PackageDependency> PackageDependencies
     { get => _packageDependencies; init => _packageDependencies = Freeze(value); }

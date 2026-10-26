@@ -41,7 +41,7 @@ public static class PluginDependencyGraph
             }
             foreach (var service in manifest.ServiceDependencies)
             {
-                var providers = manifests.Where(provider => provider.ProvidedCapabilities.Contains(service.CapabilityId)).ToArray();
+                var providers = manifests.Where(provider => provider.ProvidedServices.Any(provided => provided.CapabilityId == service.CapabilityId)).ToArray();
                 if (providers.Length > 1) throw new PluginGraphException(PluginGraphIssue.AmbiguousCapability, manifest.Id);
                 if (providers.Length == 1) dependencies.Add(providers[0].Id);
                 else if (!service.Optional) throw new PluginGraphException(PluginGraphIssue.MissingDependency, manifest.Id);

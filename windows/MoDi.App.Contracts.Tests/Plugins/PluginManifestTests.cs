@@ -4,6 +4,19 @@ namespace MoDi.App.Contracts.Tests.Plugins;
 
 public sealed class PluginManifestTests
 {
+    [Fact]
+    public void Provided_service_contract_version_is_static_and_separate_from_business_capabilities()
+    {
+        var capability = CapabilityId.Parse("community.echo");
+        var manifest = Valid() with
+        {
+            ProvidedCapabilities = [capability],
+            ProvidedServices = [new(capability, "0.1.0")],
+        };
+        Assert.Empty(PluginManifestValidator.CheckShape(manifest));
+        Assert.Contains(ManifestIssue.MissingVersionRequirement,
+            PluginManifestValidator.CheckShape(manifest with { ProvidedServices = [new(capability, "")] }));
+    }
     private static PluginManifest Valid() => new()
     {
         Id = PluginId.Parse("community.echo"), Publisher = "community.author",

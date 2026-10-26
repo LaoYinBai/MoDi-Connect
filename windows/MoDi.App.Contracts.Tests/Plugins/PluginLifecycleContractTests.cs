@@ -70,6 +70,7 @@ public sealed class PluginLifecycleContractTests
         public PluginId PluginId => PluginId.Parse("community.local");
         public PluginInstanceId InstanceId { get; } = PluginInstanceId.New();
         public IServiceResolver Services => this;
+        public IResourceScope Resources => throw new NotSupportedException("No load work in this contract fixture");
         public Task<IServiceLease<T>> AcquireAsync<T>(CapabilityId capability, CancellationToken cancellationToken)
             where T : class => throw new NotSupportedException("This local consumer requires no services.");
     }
