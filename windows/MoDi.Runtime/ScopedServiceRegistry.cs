@@ -1,0 +1,208 @@
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using MoDi.App.Contracts.Plugins;
+
+namespace MoDi.Runtime;
+
+/// <summary>
+/// Scoped synchronous control-service slice. Async/stream/resource service contracts are rejected
+/// until their binding lifetime is implemented and tested in the SDK phase; no unsafe fallback.
+/// Factories must be side-effect-free. This is cooperative API protection, never a security sandbox.
+/// </summary>
+public sealed class ScopedServiceRegistry
+{
+    private readonly object _gate = new();
+    private readonly List<Entry> _entries = [];
+    private readonly IReadOnlyDictionary<CapabilityId, PluginId> _reserved;
+    private readonly Func<string, string, bool> _compatible;
+
+    public ScopedServiceRegistry(IReadOnlyDictionary<CapabilityId, PluginId>? reserved = null,
+        Func<string, string, bool>? compatible = null)
+    {
+        _reserved = new Dictionary<CapabilityId, PluginId>(reserved ?? new Dictionary<CapabilityId, PluginId>());
+        // Development baseline only: do not pretend this is a SemVer range solver (P05).
+        _compatible = compatible ?? ((requested, provided) => requested == "*" || requested == provided);
+    }
+
+    public IServicePublisher BindPublisher(PluginManifest manifest, PluginInstanceId instance, OwnedResourceScope resources)
+    {
+        ValidateOwner(manifest, instance);
+        return new Publisher(this, manifest, instance, resources);
+    }
+
+    public IServiceResolver BindConsumer(PluginManifest manifest, PluginInstanceId instance, OwnedResourceScope resources,
+        BusinessInstanceRequest? business = null)
+    {
+        ValidateOwner(manifest, instance);
+        return new Resolver(this, manifest, new ConsumerContext(manifest.Id, instance, business), resources);
+    }
+
+    /// <summary>Eligibility revocation only, not proof of provider/physical-resource cleanup.</summary>
+    public void RevokeProvider(PluginInstanceId instance)
+    {
+        lock (_gate)
+            foreach (var entry in _entries.Where(entry => entry.Provider == instance)) Volatile.Write(ref entry.Active, 0);
+    }
+
+    private static void ValidateOwner(PluginManifest manifest, PluginInstanceId instance)
+    {
+        if (instance.Value == Guid.Empty || PluginManifestValidator.CheckShape(manifest).Count != 0)
+            throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+    }
+
+    private static void ValidateControlContract(Type contract)
+    {
+        var interfaces = new[] { contract }.Concat(contract.GetInterfaces()).ToArray();
+        if (!contract.IsInterface || interfaces.Any(type => !type.IsVisible) ||
+            typeof(IDisposable).IsAssignableFrom(contract) || typeof(IAsyncDisposable).IsAssignableFrom(contract) ||
+            interfaces.SelectMany(type => type.GetMethods()).Any(method =>
+            typeof(Task).IsAssignableFrom(method.ReturnType) || method.ReturnType == typeof(ValueTask) ||
+            (method.ReturnType.IsGenericType && method.ReturnType.GetGenericTypeDefinition() is var definition &&
+                (definition == typeof(ValueTask<>) || definition == typeof(IAsyncEnumerable<>)))))
+            throw new ServiceAccessException(PluginFailureCode.Incompatible);
+        if (interfaces.Any(type => type.Namespace == "MoDi.App.Contracts.Transports" || type == typeof(IServicePublisher) ||
+            type == typeof(IServiceResolver) || type == typeof(IResourceScope)))
+            throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+    }
+
+    private IServiceRegistration Publish<T>(PluginManifest manifest, PluginInstanceId instance, OwnedResourceScope scope,
+        CapabilityId capability, string version, Func<IServiceConsumerContext, T> factory) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        ValidateControlContract(typeof(T));
+        if (!manifest.ProvidedCapabilities.Contains(capability) ||
+            (_reserved.TryGetValue(capability, out var protectedOwner) && protectedOwner != manifest.Id))
+            throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        if (string.IsNullOrWhiteSpace(version) || version.Length > 128 || version != version.Trim() || version.Any(char.IsControl))
+            throw new ServiceAccessException(PluginFailureCode.Incompatible);
+        var entry = new Entry(instance, capability, version, typeof(T), context => factory(context), scope);
+        var registration = new Registration(this, entry);
+        scope.Defer(() => new ValueTask(registration.ReleaseAsync(CancellationToken.None)));
+        lock (_gate)
+        {
+            if (scope.State != ResourceScopeState.Active || entry.Released)
+                throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            if (_entries.Count >= 256 || _entries.Any(existing => existing.Provider == instance && existing.Capability == capability))
+                throw new InvalidOperationException("Duplicate service or registry budget exceeded");
+            entry.Active = 1;
+            _entries.Add(entry);
+        }
+        return registration;
+    }
+
+    private async Task<IServiceLease<T>> AcquireAsync<T>(PluginManifest manifest, ConsumerContext context,
+        OwnedResourceScope scope, CapabilityId capability, CancellationToken cancellationToken) where T : class
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ValidateControlContract(typeof(T));
+        var dependency = manifest.ServiceDependencies.SingleOrDefault(dependency => dependency.CapabilityId == capability)
+            ?? throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        Entry entry;
+        lock (_gate)
+        {
+            if (scope.State != ResourceScopeState.Active) throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            var candidates = _entries.Where(item => item.Capability == capability && item.Active == 1 &&
+                item.Scope.State == ResourceScopeState.Active).ToArray();
+            if (candidates.Length == 0) throw new ServiceAccessException(PluginFailureCode.DependencyMissing);
+            if (candidates.Length != 1) throw new ServiceAccessException(PluginFailureCode.Incompatible);
+            entry = candidates[0];
+            if (entry.Contract != typeof(T) || !_compatible(dependency.ContractRange, entry.Version))
+                throw new ServiceAccessException(PluginFailureCode.Incompatible);
+            Interlocked.Increment(ref entry.Consumers);
+        }
+        var lease = new Lease<T>(entry, scope);
+        try
+        {
+            scope.Defer(lease.DisposeAsync);
+            cancellationToken.ThrowIfCancellationRequested();
+            lease.CheckActive();
+            lease.SetTarget((T)(entry.Factory(context) ?? throw new InvalidOperationException("Service factory returned null")));
+            lease.CheckActive();
+            return lease;
+        }
+        catch { await lease.DisposeAsync().ConfigureAwait(false); throw; }
+    }
+
+    private Task ReleaseAsync(Entry entry)
+    {
+        lock (_gate)
+        {
+            if (entry.Released) return Task.CompletedTask;
+            if (entry.Active == 1 && Volatile.Read(ref entry.Consumers) > 0)
+                return Task.FromException(new InvalidOperationException("Healthy consumers still use this provider"));
+            entry.Released = true;
+            Volatile.Write(ref entry.Active, 0);
+            _entries.Remove(entry);
+        }
+        return Task.CompletedTask;
+    }
+
+    private sealed class Entry(PluginInstanceId provider, CapabilityId capability, string version, Type contract,
+        Func<IServiceConsumerContext, object> factory, OwnedResourceScope scope)
+    {
+        internal PluginInstanceId Provider { get; } = provider;
+        internal CapabilityId Capability { get; } = capability;
+        internal string Version { get; } = version;
+        internal Type Contract { get; } = contract;
+        internal Func<IServiceConsumerContext, object> Factory { get; } = factory;
+        internal OwnedResourceScope Scope { get; } = scope;
+        internal int Active, Consumers;
+        internal bool Released;
+    }
+    private sealed record ConsumerContext(PluginId PluginId, PluginInstanceId InstanceId, BusinessInstanceRequest? Business) : IServiceConsumerContext;
+    private sealed class Publisher(ScopedServiceRegistry registry, PluginManifest manifest, PluginInstanceId instance, OwnedResourceScope resources) : IServicePublisher
+    {
+        public IServiceRegistration Publish<T>(CapabilityId capability, string version, Func<IServiceConsumerContext, T> factory) where T : class =>
+            registry.Publish(manifest, instance, resources, capability, version, factory);
+    }
+    private sealed class Resolver(ScopedServiceRegistry registry, PluginManifest manifest, ConsumerContext context, OwnedResourceScope resources) : IServiceResolver
+    {
+        public Task<IServiceLease<T>> AcquireAsync<T>(CapabilityId capability, CancellationToken cancellationToken) where T : class =>
+            registry.AcquireAsync<T>(manifest, context, resources, capability, cancellationToken);
+    }
+    private sealed class Registration(ScopedServiceRegistry registry, Entry entry) : IServiceRegistration
+    {
+        public Task ReleaseAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return registry.ReleaseAsync(entry);
+        }
+    }
+    private sealed class Lease<T>(Entry entry, OwnedResourceScope consumer) : IServiceLease<T> where T : class
+    {
+        private int _released;
+        private T? _facade;
+        internal void CheckActive()
+        {
+            if (Volatile.Read(ref _released) != 0 || Volatile.Read(ref entry.Active) != 1 ||
+                consumer.State != ResourceScopeState.Active || entry.Scope.State != ResourceScopeState.Active)
+                throw new ServiceAccessException(PluginFailureCode.Unavailable);
+        }
+        internal void SetTarget(T target)
+        {
+            _facade = DispatchProxy.Create<T, ScopeCheckedServiceProxy>();
+            ((ScopeCheckedServiceProxy)(object)_facade).Configure(target, CheckActive);
+        }
+        public T Service { get { CheckActive(); return _facade ?? throw new ServiceAccessException(PluginFailureCode.Unavailable); } }
+        public ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0) Interlocked.Decrement(ref entry.Consumers);
+            return ValueTask.CompletedTask;
+        }
+    }
+}
+
+/// <summary>Control-call guard; reflection/same-process malicious code is outside its guarantee.</summary>
+public class ScopeCheckedServiceProxy : DispatchProxy
+{
+    private object _target = null!;
+    private Action _check = null!;
+    internal void Configure(object target, Action check) { _target = target; _check = check; }
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        _check();
+        try { return targetMethod!.Invoke(_target, args); }
+        catch (TargetInvocationException error) when (error.InnerException != null)
+        { ExceptionDispatchInfo.Capture(error.InnerException).Throw(); throw; }
+    }
+}

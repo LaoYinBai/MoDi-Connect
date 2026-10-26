@@ -174,9 +174,22 @@ MoDi.App.Contracts.Plugins.IPluginContext
 MoDi.App.Contracts.Plugins.IResourceScope
   Method MoDi.App.Contracts.Plugins.IOwnedWork Run(System.Func`2[System.Threading.CancellationToken,System.Threading.Tasks.Task])
   Method Void Defer(System.Func`1[System.Threading.Tasks.ValueTask])
+MoDi.App.Contracts.Plugins.IServiceConsumerContext
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceRequest get_Business()
+  Method MoDi.App.Contracts.Plugins.PluginId get_PluginId()
+  Method MoDi.App.Contracts.Plugins.PluginInstanceId get_InstanceId()
+  Property MoDi.App.Contracts.Plugins.BusinessInstanceRequest Business
+  Property MoDi.App.Contracts.Plugins.PluginId PluginId
+  Property MoDi.App.Contracts.Plugins.PluginInstanceId InstanceId
 MoDi.App.Contracts.Plugins.IServiceLease`1
   Method T get_Service()
   Property T Service
+MoDi.App.Contracts.Plugins.IServicePlugin
+  Method Void RegisterServices(MoDi.App.Contracts.Plugins.IServicePublisher)
+MoDi.App.Contracts.Plugins.IServicePublisher
+  Method MoDi.App.Contracts.Plugins.IServiceRegistration Publish[T](MoDi.App.Contracts.Plugins.CapabilityId, System.String, System.Func`2[MoDi.App.Contracts.Plugins.IServiceConsumerContext,T])
+MoDi.App.Contracts.Plugins.IServiceRegistration
+  Method System.Threading.Tasks.Task ReleaseAsync(System.Threading.CancellationToken)
 MoDi.App.Contracts.Plugins.IServiceResolver
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.IServiceLease`1[T]] AcquireAsync[T](MoDi.App.Contracts.Plugins.CapabilityId, System.Threading.CancellationToken)
 MoDi.App.Contracts.Plugins.ManifestIssue
@@ -339,6 +352,10 @@ MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement
   Property MoDi.App.Contracts.Plugins.CapabilityId CapabilityId
   Property System.Nullable`1[MoDi.App.Contracts.Plugins.PluginId] CompanionPlugin
   Property System.String ContractRange
+MoDi.App.Contracts.Plugins.ServiceAccessException
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.PluginFailureCode)
+  Method MoDi.App.Contracts.Plugins.PluginFailureCode get_Code()
+  Property MoDi.App.Contracts.Plugins.PluginFailureCode Code
 MoDi.App.Contracts.Plugins.ServiceDependency
   Constructor Void .ctor(MoDi.App.Contracts.Plugins.CapabilityId, System.String, Boolean)
   Method Boolean Equals(MoDi.App.Contracts.Plugins.ServiceDependency)
