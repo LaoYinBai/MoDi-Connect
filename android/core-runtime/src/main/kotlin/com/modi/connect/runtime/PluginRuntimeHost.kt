@@ -69,6 +69,9 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
                 val transports = entries.values.filter { !it.snapshot.protectedCore && PluginRole.Transport in it.definition.manifest.roles }
                 operation {
                     val order = PluginDependencyGraph.order(core.map { it.definition.manifest })
+                    val selected = core.map { it.definition.manifest }
+                    if (selected.any { PluginVersionCompatibility.check(it, selected, PluginApiMetadata.version).isNotEmpty() })
+                        throw ServiceAccessException(PluginFailureCode.Incompatible)
                     for (id in order) activateEntry(core.single { it.definition.manifest.id == id }).awaitStarted()
                     synchronized(gate) { coreSucceeded = true }
                     for (entry in transports) {
@@ -170,6 +173,9 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         for (dependency in entry.definition.manifest.packageDependencies.filterNotNull().filter { !it.optional })
             if (entries[dependency.pluginId]?.snapshot?.state != PluginRuntimeState.Initialized)
                 throw ServiceAccessException(PluginFailureCode.DependencyMissing)
+        val available = entries.values.filter { it.snapshot.state == PluginRuntimeState.Initialized }.map { it.definition.manifest }
+        if (PluginVersionCompatibility.check(entry.definition.manifest, available, PluginApiMetadata.version).isNotEmpty())
+            throw ServiceAccessException(PluginFailureCode.Incompatible)
         val resources = OwnedResourceScope()
         entry.resources = resources
         entry.implementation = null; entry.businessFactory = null; entry.businesses.clear(); entry.constructionAttempted = false

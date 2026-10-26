@@ -8,6 +8,13 @@ import org.junit.Test
 import java.io.IOException
 
 class PluginRuntimeHostTest {
+    @Test fun `incompatible core dependency fails before any factory runs`() = runBlocking {
+        val provider = manifest("core.provider"); var calls = 0
+        val consumer = manifest("core.consumer", packages = listOf(PackageDependency(provider.id, ">=9.0.0")))
+        val host = PluginRuntimeHost(listOf(HostPluginDefinition(provider, { calls++; Probe() }), HostPluginDefinition(consumer, { calls++; Probe() })))
+        assertTrue(runCatching { host.initialize() }.exceptionOrNull() is ServiceAccessException)
+        assertEquals(0, calls); assertFalse(host.coreBootstrapSucceeded); host.shutdown()
+    }
     @Test fun `throwing constructor cannot authorize release or retry`() = runBlocking {
         val plugin = manifest("community.constructor")
         var calls = 0

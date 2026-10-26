@@ -1,0 +1,36 @@
+# NPM-style supported SDK/package/service constraint contract. range<TAB>version<TAB>matches
+*	1.2.3	true
+*	1.2.3-beta.1	false
+>=1.0.0 <2.0.0	1.4.0	true
+>=1.0.0 <2.0.0	2.0.0	false
+>=1.0.0 <2.0.0	1.4.0-beta.1	false
+>=1.9.0	1.10.0	true
+^1.2.3	1.9.9	true
+^1.2.3	2.0.0	false
+^0.1.2	0.1.9	true
+^0.1.2	0.2.0	false
+^0.0.2	0.0.3	false
+~1.2.3	1.2.9	true
+~1.2.3	1.3.0	false
+1.2.x	1.2.7	true
+1.2.x	1.3.0	false
+1.2.3 - 2.3.4	2.3.4	true
+1.2.3 - 2.3.4	2.3.5	false
+^1.0.0 || ^3.0.0	3.2.0	true
+^1.0.0 || ^3.0.0	2.5.0	false
+>=1.2.3-beta.1 <1.2.3	1.2.3-beta.10	true
+>=1.2.3-beta.9 <1.2.3	1.2.3-beta.10	true
+>=1.2.3-beta.10 <1.2.3	1.2.3-rc.1	true
+>=1.2.3-rc.1 <=1.2.3	1.2.3	true
+>=1.2.3-beta.1 <2.0.0	1.3.0-beta.1	false
+1.2.3	1.2.3+source.7	true
+1.2.3+source.7	1.2.3+source.9	true
+1.2.3	1.2.4	false
+>=0.1.0 <1.0.0	0.1.0	true
+not-a-range	1.2.3	false
+>=not-a-version	1.2.3	false
+!=1.2.3	1.2.4	false
+^1.0.0 | ^3.0.0	3.2.0	false
+*	v1.2.3	false
+*	1.02.3	false
+*	1.2	false

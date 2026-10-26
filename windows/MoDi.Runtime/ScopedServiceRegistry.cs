@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using MoDi.App.Contracts.Plugins;
+using MoDi.Plugin.Hosting;
 
 namespace MoDi.Runtime;
 
@@ -20,8 +21,7 @@ public sealed class ScopedServiceRegistry
         Func<string, string, bool>? compatible = null)
     {
         _reserved = new Dictionary<CapabilityId, PluginId>(reserved ?? new Dictionary<CapabilityId, PluginId>());
-        // Development baseline only: do not pretend this is a SemVer range solver (P05).
-        _compatible = compatible ?? ((requested, provided) => requested == "*" || requested == provided);
+        _compatible = compatible ?? PluginVersionRange.Matches;
     }
 
     public IServicePublisher BindPublisher(PluginManifest manifest, PluginInstanceId instance, OwnedResourceScope resources)

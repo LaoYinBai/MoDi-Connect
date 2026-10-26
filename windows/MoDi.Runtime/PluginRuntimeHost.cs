@@ -1,5 +1,6 @@
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Transports;
+using MoDi.Plugin.Hosting;
 
 namespace MoDi.Runtime;
 
@@ -76,6 +77,9 @@ public sealed class PluginRuntimeHost
             return _initialization ??= Task.Run(async () =>
             {
                 var order = PluginDependencyGraph.Order(core.Select(entry => entry.Definition.Manifest));
+                var selected = core.Select(entry => entry.Definition.Manifest).ToArray();
+                if (selected.Any(manifest => PluginVersionCompatibility.Check(manifest, selected, PluginApiMetadata.Version).Count > 0))
+                    throw new ServiceAccessException(PluginFailureCode.Incompatible);
                 foreach (var id in order) await ActivateEntryAsync(_entries[id]).ConfigureAwait(false);
                 lock (_gate) _coreSucceeded = true;
                 foreach (var transport in startupTransports)
@@ -208,6 +212,9 @@ public sealed class PluginRuntimeHost
             foreach (var dependency in entry.Definition.Manifest.PackageDependencies.Where(dependency => !dependency.Optional))
                 if (!_entries.TryGetValue(dependency.PluginId, out var provider) || provider.Snapshot.State != PluginRuntimeState.Initialized)
                     return Task.FromException(new ServiceAccessException(PluginFailureCode.DependencyMissing));
+            var available = _entries.Values.Where(item => item.Snapshot.State == PluginRuntimeState.Initialized).Select(item => item.Definition.Manifest).ToArray();
+            if (PluginVersionCompatibility.Check(entry.Definition.Manifest, available, PluginApiMetadata.Version).Count > 0)
+                return Task.FromException(new ServiceAccessException(PluginFailureCode.Incompatible));
             entry.Resources = new OwnedResourceScope();
             entry.InitializationCancellation.Dispose();
             entry.InitializationCancellation = new CancellationTokenSource();

@@ -5,6 +5,15 @@ namespace MoDi.Plugin.Hosting.Tests;
 
 public sealed class PluginAdmissionPolicyTests
 {
+    [Fact]
+    public void Mature_ranges_apply_to_api_package_and_service_consumers()
+    {
+        var cap = CapabilityId.Parse("test.counter");
+        var provider = Manifest("core.provider", exports: [new(cap, "0.1.0")]);
+        var policy = new PluginAdmissionPolicy("0.1.0", [provider], [], [], []);
+        Assert.Empty(policy.Check(Manifest("community.ranged", "^0.1.0",
+            packages: [new(provider.Id, ">=0.1.0 <1.0.0")], services: [new(cap, "~0.1.0")])));
+    }
     private static PluginManifest Manifest(string id, string api = "*", IReadOnlyList<string>? permissions = null,
         IReadOnlyList<PackageDependency>? packages = null, IReadOnlyList<ServiceDependency>? services = null,
         IReadOnlyList<ProvidedService>? exports = null) => new()
@@ -24,7 +33,7 @@ public sealed class PluginAdmissionPolicyTests
         var policy = new PluginAdmissionPolicy("0.1.0", [], [], [], []);
         Assert.Contains(PluginAdmissionIssue.ApiIncompatible, policy.Check(Manifest("community.test", "9.0.0")));
         Assert.Contains(PluginAdmissionIssue.PermissionUnavailable, policy.Check(Manifest("community.test", permissions: ["filesystem.unrestricted"])));
-        Assert.Contains(PluginAdmissionIssue.UnsupportedRange, policy.Check(Manifest("community.test", ">=0.1.0 <1.0.0")));
+        Assert.Contains(PluginAdmissionIssue.UnsupportedRange, policy.Check(Manifest("community.test", "not-a-range")));
     }
     [Fact]
     public void Protected_id_and_service_cannot_be_taken_over_by_role_claims()

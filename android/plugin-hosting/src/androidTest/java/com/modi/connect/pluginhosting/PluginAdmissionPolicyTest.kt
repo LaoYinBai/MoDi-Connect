@@ -21,7 +21,7 @@ class PluginAdmissionPolicyTest {
         val policy = PluginAdmissionPolicy("0.1.0", emptyList(), emptySet(), emptySet(), emptySet())
         assertTrue(PluginAdmissionIssue.ApiIncompatible in policy.check(manifest("community.test", "9.0.0")))
         assertTrue(PluginAdmissionIssue.PermissionUnavailable in policy.check(manifest("community.test", permissions = listOf("filesystem.unrestricted"))))
-        assertTrue(PluginAdmissionIssue.UnsupportedRange in policy.check(manifest("community.test", ">=0.1.0 <1.0.0")))
+        assertTrue(PluginAdmissionIssue.UnsupportedRange in policy.check(manifest("community.test", "not-a-range")))
     }
     @Test fun protectedIdentityAndServicesCannotBeTakenOver() {
         val capability = CapabilityId.parse("peer.identity")

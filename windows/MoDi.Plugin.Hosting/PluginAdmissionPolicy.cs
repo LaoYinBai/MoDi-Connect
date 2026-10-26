@@ -5,8 +5,8 @@ namespace MoDi.Plugin.Hosting;
 public enum PluginAdmissionIssue { InvalidManifest, ApiIncompatible, UnsupportedRange, ProtectedIdentity, ProtectedService,
     PermissionUnavailable, DependencyMissing, DependencyIncompatible, AmbiguousService }
 
-/// <summary>Host-supplied environment, independent of App Version/Build. Candidate range subset is exact or '*';
-/// unsupported expressions fail closed until P05 supplies the mature range resolver. No role/source whitelist.</summary>
+/// <summary>Host-supplied environment, independent of App Version/Build. Shared NPM range contract via a mature solver.
+/// Invalid expressions fail closed. No role/source whitelist.</summary>
 public sealed class PluginAdmissionPolicy
 {
     private readonly string _api;
@@ -31,31 +31,12 @@ public sealed class PluginAdmissionPolicy
         var issues = new HashSet<PluginAdmissionIssue>();
         if (PluginManifestValidator.CheckShape(manifest).Count != 0) return [PluginAdmissionIssue.InvalidManifest];
         if (_protected.Contains(manifest.Id)) issues.Add(PluginAdmissionIssue.ProtectedIdentity);
-        if (!Matches(manifest.ApiRange, _api, issues)) issues.Add(PluginAdmissionIssue.ApiIncompatible);
+        foreach (var issue in PluginVersionCompatibility.Check(manifest, _available, _api, _rangeMatches))
+            issues.Add(Enum.Parse<PluginAdmissionIssue>(issue.ToString()));
         if (manifest.RequestedPermissions.Any(permission => !_permissions.Contains(permission))) issues.Add(PluginAdmissionIssue.PermissionUnavailable);
         var reservedServices = _available.Where(item => _protected.Contains(item.Id)).SelectMany(item => item.ProvidedServices).Select(item => item.CapabilityId).ToHashSet();
         if (manifest.ProvidedServices.Any(service => reservedServices.Contains(service.CapabilityId))) issues.Add(PluginAdmissionIssue.ProtectedService);
-        foreach (var dependency in manifest.PackageDependencies)
-        {
-            var provider = _available.SingleOrDefault(item => item.Id == dependency.PluginId);
-            if (provider == null) { if (!dependency.Optional) issues.Add(PluginAdmissionIssue.DependencyMissing); }
-            else if (!Matches(dependency.VersionRange, provider.Version, issues)) issues.Add(PluginAdmissionIssue.DependencyIncompatible);
-        }
-        foreach (var dependency in manifest.ServiceDependencies)
-        {
-            var providers = _available.SelectMany(item => item.ProvidedServices).Where(item => item.CapabilityId == dependency.CapabilityId).ToArray();
-            if (providers.Length == 0) { if (!dependency.Optional) issues.Add(PluginAdmissionIssue.DependencyMissing); }
-            else if (providers.Length != 1) issues.Add(PluginAdmissionIssue.AmbiguousService);
-            else if (!Matches(dependency.ContractRange, providers[0].ContractVersion, issues)) issues.Add(PluginAdmissionIssue.DependencyIncompatible);
-        }
         // Remote requirements are validated structurally, never interpreted as consent or a ready peer here.
         return Array.AsReadOnly(issues.Order().ToArray());
-    }
-    private bool Matches(string range, string provided, HashSet<PluginAdmissionIssue> issues)
-    {
-        if (_rangeMatches != null) return _rangeMatches(range, provided);
-        if (range == "*") return true;
-        if (!PluginPackageDeclaration.CanonicalVersion(range)) { issues.Add(PluginAdmissionIssue.UnsupportedRange); return false; }
-        return string.Equals(range, provided, StringComparison.Ordinal); // Exact identity only, never lexical version ordering.
     }
 }

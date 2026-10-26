@@ -3,5 +3,9 @@ java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaV
 kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 dependencies {
     api(project(":core-contracts"))
+    implementation("org.semver4j:semver4j:5.7.0")
     testImplementation("junit:junit:4.13.2")
+}
+tasks.test {
+    inputs.file(rootProject.file("../scripts/architecture/nextcore2-version-range-vectors.tsv"))
 }

@@ -6,6 +6,20 @@ namespace MoDi.Runtime.Tests;
 public sealed class PluginRuntimeHostTests
 {
     [Fact]
+    public async Task Incompatible_selected_core_versions_fail_before_any_factory_runs()
+    {
+        var calls = 0;
+        var provider = PluginDependencyGraphTests.Manifest("core.provider");
+        var consumer = PluginDependencyGraphTests.Manifest("core.consumer") with { PackageDependencies = [new(provider.Id, ">=9.0.0")] };
+        var host = new PluginRuntimeHost([new(provider, () => { calls++; return new CoreProbe(); }), new(consumer, () => { calls++; return new CoreProbe(); })]);
+        await Assert.ThrowsAsync<ServiceAccessException>(() => host.InitializeAsync());
+        Assert.Equal(0, calls); Assert.False(host.CoreBootstrapSucceeded);
+        // Shutdown retains the bootstrap failure while still releasing every registered entry.
+        var shutdown = await Assert.ThrowsAsync<AggregateException>(() => host.ShutdownAsync(CancellationToken.None));
+        Assert.Contains(shutdown.InnerExceptions, error => error is ServiceAccessException);
+        Assert.All(host.Snapshots, snapshot => Assert.Equal(PluginRuntimeState.Released, snapshot.State));
+    }
+    [Fact]
     public async Task Throwing_constructor_cannot_be_reported_as_cleanly_released_or_retried()
     {
         var manifest = PluginDependencyGraphTests.Manifest("community.constructor");

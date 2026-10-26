@@ -6,6 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScopedServiceRegistryTest {
+    @Test fun `real service lease uses semantic range solver`() = runBlocking {
+        val registry = ScopedServiceRegistry(); val owner = OwnedResourceScope(); val reader = OwnedResourceScope()
+        registry.bindPublisher(provider(), PluginInstanceId.new(), owner).publish(counter, ICounter::class.java) { implementation() }
+        val lease = registry.bindConsumer(consumer(">=0.1.0 <1.0.0"), PluginInstanceId.new(), reader).acquire(counter, ICounter::class.java)
+        assertEquals(42, lease.service.read()); reader.stop(); owner.stop()
+    }
     interface ICounter { fun read(): Int }
     interface IClosableCounter : ICounter, AutoCloseable
     interface ISuspendCounter { suspend fun read(): Int }

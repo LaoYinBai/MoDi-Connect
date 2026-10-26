@@ -9,6 +9,16 @@ public interface IAsyncCounter { Task<int> ReadAsync(); }
 
 public sealed class ScopedServiceRegistryTests
 {
+    [Fact]
+    public async Task Real_service_lease_uses_the_supported_semantic_range_solver()
+    {
+        var registry = new ScopedServiceRegistry(); var owner = new OwnedResourceScope(); var reader = new OwnedResourceScope();
+        var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedServices = [new(Counter, "0.1.0")] };
+        registry.BindPublisher(provider, PluginInstanceId.New(), owner).Publish<ITestCounter>(Counter, _ => new CounterService());
+        var consumer = Consumer() with { ServiceDependencies = [new(Counter, ">=0.1.0 <1.0.0")] };
+        var lease = await registry.BindConsumer(consumer, PluginInstanceId.New(), reader).AcquireAsync<ITestCounter>(Counter, CancellationToken.None);
+        Assert.Equal(42, lease.Service.Read()); await reader.StopAsync(CancellationToken.None); await owner.StopAsync(CancellationToken.None);
+    }
     private static readonly CapabilityId Counter = CapabilityId.Parse("test.counter");
 
     [Fact]

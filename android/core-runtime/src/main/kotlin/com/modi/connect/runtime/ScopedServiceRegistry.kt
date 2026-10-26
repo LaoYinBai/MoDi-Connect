@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.Flow
  * Factories are side-effect-free. Cooperative ownership guards are NOT a malicious-code sandbox. */
 class ScopedServiceRegistry(
     reserved: Map<CapabilityId, PluginId> = emptyMap(),
-    private val compatible: (String, String) -> Boolean = { requested, provided -> requested == "*" || requested == provided },
+    private val compatible: (String, String) -> Boolean = PluginVersionRange::matches,
 ) {
     private val reserved = reserved.toMap()
     private val gate = Any()
