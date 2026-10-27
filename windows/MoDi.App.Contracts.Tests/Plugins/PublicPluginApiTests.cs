@@ -7,7 +7,7 @@ public sealed class PublicPluginApiTests
 {
     private static Type[] CandidateTypes => typeof(IPlugin).Assembly.GetExportedTypes()
         .Where(type => type.Namespace is "MoDi.App.Contracts.Plugins" or "MoDi.App.Contracts.Channels" or
-            "MoDi.App.Contracts.Transports" or "MoDi.App.Contracts.Peers").ToArray();
+            "MoDi.App.Contracts.Transports" or "MoDi.App.Contracts.Peers" or "MoDi.App.Contracts.Sessions").ToArray();
 
     [Fact]
     public void Public_signatures_do_not_leak_platform_or_closed_legacy_transport_types()

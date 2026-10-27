@@ -20,7 +20,7 @@ object DexPluginLoader {
     private const val MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
     private const val MAX_EXPANDED_BYTES = 64 * 1024 * 1024
     private val sdkPackages = listOf("com.modi.connect.core.plugins.", "com.modi.connect.core.channels.",
-        "com.modi.connect.core.transports.", "com.modi.connect.core.connectivity.", "com.modi.connect.core.peers.")
+        "com.modi.connect.core.transports.", "com.modi.connect.core.connectivity.", "com.modi.connect.core.peers.", "com.modi.connect.core.sessions.")
 
     /** Integrity is relative to host-supplied claims. Source/risk/activation admission is separate. */
     fun load(context: Context, id: PluginId, version: String, artifact: ByteArray, sha256: String, entryType: String): LoadedDexPlugin {

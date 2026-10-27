@@ -4,7 +4,7 @@
   "rules": [
     { "role": "Contract", "forbidden": "\\b(?:Avalonia|Windows\\.Devices|System\\.Net\\.Sockets|android\\.(?:content|app|bluetooth)|androidx\\.(?:compose|activity)|java\\.net|MoDi\\.(?:Desktop|Presentation)|com\\.modi\\.connect\\.(?:ui|links|audio|net))\\b" },
     { "role": "Business", "forbidden": "\\b(?:MoDi\\.Transports|com\\.modi\\.connect\\.transports|System\\.Net\\.Sockets|java\\.net)\\b" },
-    { "role": "Runtime", "forbidden": "\\b(?:MoDi\\.(?:Presentation|Peers|Runtime\\.Peers|Plugins\\.(?:Audio|Clipboard|Ui))|com\\.modi\\.connect\\.(?:ui|audio|peers|runtime\\.peers|plugins\\.(?:audio|clipboard)))\\b" },
+    { "role": "Runtime", "forbidden": "\\b(?:MoDi\\.(?:Presentation|Peers|Sessions|Runtime\\.(?:Peers|Sessions)|Plugins\\.(?:Audio|Clipboard|Ui))|com\\.modi\\.connect\\.(?:ui|audio|peers|sessions|runtime\\.(?:peers|sessions)|plugins\\.(?:audio|clipboard)))\\b" },
     { "role": "Lan", "forbidden": "\\b(?:MoDi\\.Transports\\.(?:P2p|Shared\\.Udp)|com\\.modi\\.connect\\.transports\\.(?:p2p|shared\\.udp))\\b" },
     { "role": "P2p", "forbidden": "\\b(?:MoDi\\.Transports\\.(?:Lan|Shared\\.Udp)|com\\.modi\\.connect\\.transports\\.(?:lan|shared\\.udp))\\b" }
   ]

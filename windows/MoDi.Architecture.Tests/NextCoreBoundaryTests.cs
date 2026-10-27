@@ -9,6 +9,8 @@ public sealed class NextCoreBoundaryTests
     [InlineData("Runtime", "using MoDi.Presentation; class Kernel { }")]
     [InlineData("Runtime", "using MoDi.Peers; class Kernel { }")]
     [InlineData("Runtime", "import com.modi.connect.peers.PeerDirectory")]
+    [InlineData("Runtime", "using MoDi.Sessions; class Kernel { }")]
+    [InlineData("Runtime", "import com.modi.connect.sessions.SessionRegistry")]
     [InlineData("Lan", "using MoDi.Transports.P2p; class LanConnection { }")]
     [InlineData("P2p", "import com.modi.connect.transports.lan.LanUdp")]
     [InlineData("Lan", "using MoDi.Transports.Shared.Udp; class LanConnection { }")]
@@ -30,9 +32,9 @@ public sealed class NextCoreBoundaryTests
     public void Current_candidate_contract_trees_have_no_illegal_dependencies()
     {
         string[] roots = ["windows/MoDi.App.Contracts/Plugins", "windows/MoDi.App.Contracts/Transports",
-            "windows/MoDi.App.Contracts/Channels", "windows/MoDi.App.Contracts/Peers", "android/core-contracts/src/main/kotlin/com/modi/connect/core/plugins",
+            "windows/MoDi.App.Contracts/Channels", "windows/MoDi.App.Contracts/Peers", "windows/MoDi.App.Contracts/Sessions", "android/core-contracts/src/main/kotlin/com/modi/connect/core/plugins",
             "android/core-contracts/src/main/kotlin/com/modi/connect/core/transports", "android/core-contracts/src/main/kotlin/com/modi/connect/core/channels",
-            "android/core-contracts/src/main/kotlin/com/modi/connect/core/peers"];
+            "android/core-contracts/src/main/kotlin/com/modi/connect/core/peers", "android/core-contracts/src/main/kotlin/com/modi/connect/core/sessions"];
         foreach (var root in roots)
         foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve(root), "*", SearchOption.AllDirectories)
                      .Where(path => path.EndsWith(".cs") || path.EndsWith(".kt")))

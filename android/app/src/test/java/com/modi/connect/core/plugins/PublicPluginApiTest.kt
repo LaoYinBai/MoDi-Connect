@@ -11,7 +11,7 @@ class PublicPluginApiTest {
         val root = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
             .first { File(it, "version.json").isFile }
         val sdkJar = File(root, "android/core-contracts/build/libs/core-contracts.jar")
-        val prefixes = listOf("plugins", "transports", "channels", "peers").map { "com/modi/connect/core/$it/" }
+        val prefixes = listOf("plugins", "transports", "channels", "peers", "sessions").map { "com/modi/connect/core/$it/" }
         // Inspect the built SDK, including generated API. Source regexes miss generated public classes.
         val classes = JarFile(sdkJar).use { jar -> jar.entries().asSequence()
             .filter { it.name.endsWith(".class") && prefixes.any(it.name::startsWith) }

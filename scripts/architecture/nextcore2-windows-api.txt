@@ -561,6 +561,159 @@ MoDi.App.Contracts.Plugins.TransportProviderId
   Method System.String ToString()
   Method System.String get_Value()
   Property System.String Value
+MoDi.App.Contracts.Sessions.ConnectionOwnerPhase
+  Field Int32 value__
+  Field MoDi.App.Contracts.Sessions.ConnectionOwnerPhase Active
+  Field MoDi.App.Contracts.Sessions.ConnectionOwnerPhase CloseFailed
+  Field MoDi.App.Contracts.Sessions.ConnectionOwnerPhase Closed
+  Field MoDi.App.Contracts.Sessions.ConnectionOwnerPhase Closing
+MoDi.App.Contracts.Sessions.ConnectionUsePhase
+  Field Int32 value__
+  Field MoDi.App.Contracts.Sessions.ConnectionUsePhase Active
+  Field MoDi.App.Contracts.Sessions.ConnectionUsePhase ReleaseFailed
+  Field MoDi.App.Contracts.Sessions.ConnectionUsePhase Released
+  Field MoDi.App.Contracts.Sessions.ConnectionUsePhase Releasing
+  Field MoDi.App.Contracts.Sessions.ConnectionUsePhase Revoked
+MoDi.App.Contracts.Sessions.ConnectionUseSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.ConnectionId, MoDi.App.Contracts.Connectivity.SessionId, MoDi.App.Contracts.Plugins.PluginInstanceId, MoDi.App.Contracts.Plugins.BusinessInstanceId, MoDi.App.Contracts.Plugins.ExecutionGeneration, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Sessions.ConnectionUsePhase, MoDi.App.Contracts.Sessions.ConnectionOwnerPhase, MoDi.App.Contracts.Plugins.PluginFailure, MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Boolean Equals(MoDi.App.Contracts.Sessions.ConnectionUseSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Sessions.ConnectionUseSnapshot, MoDi.App.Contracts.Sessions.ConnectionUseSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Sessions.ConnectionUseSnapshot, MoDi.App.Contracts.Sessions.ConnectionUseSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.SessionId get_SessionId()
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceId get_BusinessId()
+  Method MoDi.App.Contracts.Plugins.CapabilityId get_Purpose()
+  Method MoDi.App.Contracts.Plugins.ConnectionId get_ConnectionId()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
+  Method MoDi.App.Contracts.Plugins.PluginFailure get_CleanupFailure()
+  Method MoDi.App.Contracts.Plugins.PluginFailure get_Failure()
+  Method MoDi.App.Contracts.Plugins.PluginInstanceId get_OwnerId()
+  Method MoDi.App.Contracts.Sessions.ConnectionOwnerPhase get_ConnectionPhase()
+  Method MoDi.App.Contracts.Sessions.ConnectionUsePhase get_Phase()
+  Method MoDi.App.Contracts.Sessions.ConnectionUseSnapshot <Clone>$()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.ConnectionId ByRef, MoDi.App.Contracts.Connectivity.SessionId ByRef, MoDi.App.Contracts.Plugins.PluginInstanceId ByRef, MoDi.App.Contracts.Plugins.BusinessInstanceId ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef, MoDi.App.Contracts.Plugins.CapabilityId ByRef, MoDi.App.Contracts.Sessions.ConnectionUsePhase ByRef, MoDi.App.Contracts.Sessions.ConnectionOwnerPhase ByRef, MoDi.App.Contracts.Plugins.PluginFailure ByRef, MoDi.App.Contracts.Plugins.PluginFailure ByRef)
+  Method Void set_BusinessId(MoDi.App.Contracts.Plugins.BusinessInstanceId)
+  Method Void set_CleanupFailure(MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Void set_ConnectionId(MoDi.App.Contracts.Plugins.ConnectionId)
+  Method Void set_ConnectionPhase(MoDi.App.Contracts.Sessions.ConnectionOwnerPhase)
+  Method Void set_Failure(MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Void set_Generation(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_OwnerId(MoDi.App.Contracts.Plugins.PluginInstanceId)
+  Method Void set_Phase(MoDi.App.Contracts.Sessions.ConnectionUsePhase)
+  Method Void set_Purpose(MoDi.App.Contracts.Plugins.CapabilityId)
+  Method Void set_SessionId(MoDi.App.Contracts.Connectivity.SessionId)
+  Property MoDi.App.Contracts.Connectivity.SessionId SessionId
+  Property MoDi.App.Contracts.Plugins.BusinessInstanceId BusinessId
+  Property MoDi.App.Contracts.Plugins.CapabilityId Purpose
+  Property MoDi.App.Contracts.Plugins.ConnectionId ConnectionId
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+  Property MoDi.App.Contracts.Plugins.PluginFailure CleanupFailure
+  Property MoDi.App.Contracts.Plugins.PluginFailure Failure
+  Property MoDi.App.Contracts.Plugins.PluginInstanceId OwnerId
+  Property MoDi.App.Contracts.Sessions.ConnectionOwnerPhase ConnectionPhase
+  Property MoDi.App.Contracts.Sessions.ConnectionUsePhase Phase
+MoDi.App.Contracts.Sessions.IConnectionUsageLease
+  Method MoDi.App.Contracts.Sessions.ConnectionUseSnapshot GetSnapshot()
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Sessions.ConnectionUseSnapshot] ReleaseAsync(System.Threading.CancellationToken)
+MoDi.App.Contracts.Sessions.ISessionDirectory
+  Method MoDi.App.Contracts.Sessions.SessionDirectorySnapshot GetSnapshot()
+MoDi.App.Contracts.Sessions.PeerSessionPhase
+  Field Int32 value__
+  Field MoDi.App.Contracts.Sessions.PeerSessionPhase Closed
+  Field MoDi.App.Contracts.Sessions.PeerSessionPhase Closing
+  Field MoDi.App.Contracts.Sessions.PeerSessionPhase Created
+  Field MoDi.App.Contracts.Sessions.PeerSessionPhase Failed
+  Field MoDi.App.Contracts.Sessions.PeerSessionPhase TransportBound
+MoDi.App.Contracts.Sessions.PeerSessionSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.SessionId, MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Plugins.PluginInstanceId, MoDi.App.Contracts.Sessions.PeerSessionPhase, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionConnectionSnapshot], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionBusinessSnapshot], MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Boolean Equals(MoDi.App.Contracts.Sessions.PeerSessionSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Sessions.PeerSessionSnapshot, MoDi.App.Contracts.Sessions.PeerSessionSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Sessions.PeerSessionSnapshot, MoDi.App.Contracts.Sessions.PeerSessionSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_LocalPeer()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_RemotePeer()
+  Method MoDi.App.Contracts.Connectivity.SessionId get_Id()
+  Method MoDi.App.Contracts.Plugins.PluginFailure get_Failure()
+  Method MoDi.App.Contracts.Plugins.PluginInstanceId get_OwnerId()
+  Method MoDi.App.Contracts.Sessions.PeerSessionPhase get_Phase()
+  Method MoDi.App.Contracts.Sessions.PeerSessionSnapshot <Clone>$()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionBusinessSnapshot] get_Businesses()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionConnectionSnapshot] get_Connections()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.SessionId ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, MoDi.App.Contracts.Plugins.PluginInstanceId ByRef, MoDi.App.Contracts.Sessions.PeerSessionPhase ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionConnectionSnapshot] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionBusinessSnapshot] ByRef, MoDi.App.Contracts.Plugins.PluginFailure ByRef)
+  Method Void set_Businesses(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionBusinessSnapshot])
+  Method Void set_Connections(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionConnectionSnapshot])
+  Method Void set_Failure(MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Void set_Id(MoDi.App.Contracts.Connectivity.SessionId)
+  Method Void set_LocalPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_OwnerId(MoDi.App.Contracts.Plugins.PluginInstanceId)
+  Method Void set_Phase(MoDi.App.Contracts.Sessions.PeerSessionPhase)
+  Method Void set_RemotePeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Property MoDi.App.Contracts.Connectivity.PeerId LocalPeer
+  Property MoDi.App.Contracts.Connectivity.PeerId RemotePeer
+  Property MoDi.App.Contracts.Connectivity.SessionId Id
+  Property MoDi.App.Contracts.Plugins.PluginFailure Failure
+  Property MoDi.App.Contracts.Plugins.PluginInstanceId OwnerId
+  Property MoDi.App.Contracts.Sessions.PeerSessionPhase Phase
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionBusinessSnapshot] Businesses
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.SessionConnectionSnapshot] Connections
+MoDi.App.Contracts.Sessions.SessionBusinessSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.PluginInstanceId, MoDi.App.Contracts.Plugins.BusinessInstanceId, MoDi.App.Contracts.Plugins.ExecutionGeneration, MoDi.App.Contracts.Connectivity.ChannelId)
+  Method Boolean Equals(MoDi.App.Contracts.Sessions.SessionBusinessSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Sessions.SessionBusinessSnapshot, MoDi.App.Contracts.Sessions.SessionBusinessSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Sessions.SessionBusinessSnapshot, MoDi.App.Contracts.Sessions.SessionBusinessSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.ChannelId get_Channel()
+  Method MoDi.App.Contracts.Plugins.BusinessInstanceId get_Id()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
+  Method MoDi.App.Contracts.Plugins.PluginInstanceId get_OwnerId()
+  Method MoDi.App.Contracts.Sessions.SessionBusinessSnapshot <Clone>$()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.PluginInstanceId ByRef, MoDi.App.Contracts.Plugins.BusinessInstanceId ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef, MoDi.App.Contracts.Connectivity.ChannelId ByRef)
+  Method Void set_Channel(MoDi.App.Contracts.Connectivity.ChannelId)
+  Method Void set_Generation(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_Id(MoDi.App.Contracts.Plugins.BusinessInstanceId)
+  Method Void set_OwnerId(MoDi.App.Contracts.Plugins.PluginInstanceId)
+  Property MoDi.App.Contracts.Connectivity.ChannelId Channel
+  Property MoDi.App.Contracts.Plugins.BusinessInstanceId Id
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+  Property MoDi.App.Contracts.Plugins.PluginInstanceId OwnerId
+MoDi.App.Contracts.Sessions.SessionConnectionSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.ConnectionId, MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Boolean Equals(MoDi.App.Contracts.Sessions.SessionConnectionSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Sessions.SessionConnectionSnapshot, MoDi.App.Contracts.Sessions.SessionConnectionSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Sessions.SessionConnectionSnapshot, MoDi.App.Contracts.Sessions.SessionConnectionSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.ConnectionId get_Id()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_BindingGeneration()
+  Method MoDi.App.Contracts.Plugins.TransportProviderId get_Provider()
+  Method MoDi.App.Contracts.Sessions.SessionConnectionSnapshot <Clone>$()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.ConnectionId ByRef, MoDi.App.Contracts.Plugins.TransportProviderId ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef)
+  Method Void set_BindingGeneration(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_Id(MoDi.App.Contracts.Plugins.ConnectionId)
+  Method Void set_Provider(MoDi.App.Contracts.Plugins.TransportProviderId)
+  Property MoDi.App.Contracts.Plugins.ConnectionId Id
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration BindingGeneration
+  Property MoDi.App.Contracts.Plugins.TransportProviderId Provider
+MoDi.App.Contracts.Sessions.SessionDirectorySnapshot
+  Constructor Void .ctor(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.PeerSessionSnapshot])
+  Method Boolean Equals(MoDi.App.Contracts.Sessions.SessionDirectorySnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Sessions.SessionDirectorySnapshot, MoDi.App.Contracts.Sessions.SessionDirectorySnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Sessions.SessionDirectorySnapshot, MoDi.App.Contracts.Sessions.SessionDirectorySnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Sessions.SessionDirectorySnapshot <Clone>$()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.PeerSessionSnapshot] get_Sessions()
+  Method System.String ToString()
+  Method Void Deconstruct(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.PeerSessionSnapshot] ByRef)
+  Method Void set_Sessions(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.PeerSessionSnapshot])
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.PeerSessionSnapshot] Sessions
 MoDi.App.Contracts.Transports.ConnectionIntent
   Field Int32 value__
   Field MoDi.App.Contracts.Transports.ConnectionIntent ExplicitTarget
