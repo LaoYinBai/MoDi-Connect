@@ -46,6 +46,14 @@ MoDi.App.Contracts.Peers.ConfirmedPeerTarget
   Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ExpectedPeer
 MoDi.App.Contracts.Peers.IPeerDirectory
   Method MoDi.App.Contracts.Peers.PeerDirectorySnapshot GetSnapshot()
+MoDi.App.Contracts.Peers.IPeerSnapshotObserver
+  Method Void OnSnapshot(MoDi.App.Contracts.Peers.PeerDirectorySnapshot)
+MoDi.App.Contracts.Peers.IPeerTargetCommands
+  Method System.Guid ConfirmTarget(System.Guid)
+  Method Void ClearTarget(System.Guid)
+MoDi.App.Contracts.Peers.IPeerUpdates
+  Method MoDi.App.Contracts.Peers.PeerSubscriptionSnapshot GetStatus()
+  Method Void Subscribe(MoDi.App.Contracts.Peers.IPeerSnapshotObserver)
 MoDi.App.Contracts.Peers.KnownPeerSnapshot
   Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, System.String, MoDi.App.Contracts.Peers.PeerTrustState)
   Method Boolean Equals(MoDi.App.Contracts.Peers.KnownPeerSnapshot)
@@ -118,6 +126,28 @@ MoDi.App.Contracts.Peers.PeerObservationSnapshot
   Property System.Guid Id
   Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ClaimedPeer
   Property System.String AdvertisedName
+MoDi.App.Contracts.Peers.PeerSubscriptionSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Peers.PeerSubscriptionState, MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Boolean Equals(MoDi.App.Contracts.Peers.PeerSubscriptionSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.PeerSubscriptionSnapshot, MoDi.App.Contracts.Peers.PeerSubscriptionSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.PeerSubscriptionSnapshot, MoDi.App.Contracts.Peers.PeerSubscriptionSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Peers.PeerSubscriptionSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Peers.PeerSubscriptionState get_State()
+  Method MoDi.App.Contracts.Plugins.PluginFailure get_Failure()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Peers.PeerSubscriptionState ByRef, MoDi.App.Contracts.Plugins.PluginFailure ByRef)
+  Method Void set_Failure(MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Void set_State(MoDi.App.Contracts.Peers.PeerSubscriptionState)
+  Property MoDi.App.Contracts.Peers.PeerSubscriptionState State
+  Property MoDi.App.Contracts.Plugins.PluginFailure Failure
+MoDi.App.Contracts.Peers.PeerSubscriptionState
+  Field Int32 value__
+  Field MoDi.App.Contracts.Peers.PeerSubscriptionState Active
+  Field MoDi.App.Contracts.Peers.PeerSubscriptionState Failed
+  Field MoDi.App.Contracts.Peers.PeerSubscriptionState None
+  Field MoDi.App.Contracts.Peers.PeerSubscriptionState Stopped
 MoDi.App.Contracts.Peers.PeerTrustState
   Field Int32 value__
   Field MoDi.App.Contracts.Peers.PeerTrustState Remembered

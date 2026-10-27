@@ -29,6 +29,14 @@ com.modi.connect.core.peers.ConfirmedPeerTarget
   public java.lang.String com.modi.connect.core.peers.ConfirmedPeerTarget.toString()
 com.modi.connect.core.peers.IPeerDirectory
   public abstract com.modi.connect.core.peers.PeerDirectorySnapshot com.modi.connect.core.peers.IPeerDirectory.getSnapshot()
+com.modi.connect.core.peers.IPeerSnapshotObserver
+  public abstract void com.modi.connect.core.peers.IPeerSnapshotObserver.onSnapshot(com.modi.connect.core.peers.PeerDirectorySnapshot)
+com.modi.connect.core.peers.IPeerTargetCommands
+  public abstract java.util.UUID com.modi.connect.core.peers.IPeerTargetCommands.confirmTarget(java.util.UUID)
+  public abstract void com.modi.connect.core.peers.IPeerTargetCommands.clearTarget(java.util.UUID)
+com.modi.connect.core.peers.IPeerUpdates
+  public abstract com.modi.connect.core.peers.PeerSubscriptionSnapshot com.modi.connect.core.peers.IPeerUpdates.getStatus()
+  public abstract void com.modi.connect.core.peers.IPeerUpdates.subscribe(com.modi.connect.core.peers.IPeerSnapshotObserver)
 com.modi.connect.core.peers.KnownPeerSnapshot
   public boolean com.modi.connect.core.peers.KnownPeerSnapshot.equals(java.lang.Object)
   public final com.modi.connect.core.peers.KnownPeerSnapshot com.modi.connect.core.peers.KnownPeerSnapshot.copy-b-jpq7Y(java.lang.String,java.lang.String,com.modi.connect.core.peers.PeerTrustState)
@@ -73,6 +81,24 @@ com.modi.connect.core.peers.PeerObservationSnapshot
   public final long com.modi.connect.core.peers.PeerObservationSnapshot.getGeneration-YaKnq-g()
   public int com.modi.connect.core.peers.PeerObservationSnapshot.hashCode()
   public java.lang.String com.modi.connect.core.peers.PeerObservationSnapshot.toString()
+com.modi.connect.core.peers.PeerSubscriptionSnapshot
+  public boolean com.modi.connect.core.peers.PeerSubscriptionSnapshot.equals(java.lang.Object)
+  public com.modi.connect.core.peers.PeerSubscriptionSnapshot(com.modi.connect.core.peers.PeerSubscriptionState,com.modi.connect.core.plugins.PluginFailure)
+  public final com.modi.connect.core.peers.PeerSubscriptionSnapshot com.modi.connect.core.peers.PeerSubscriptionSnapshot.copy(com.modi.connect.core.peers.PeerSubscriptionState,com.modi.connect.core.plugins.PluginFailure)
+  public final com.modi.connect.core.peers.PeerSubscriptionState com.modi.connect.core.peers.PeerSubscriptionSnapshot.component1()
+  public final com.modi.connect.core.peers.PeerSubscriptionState com.modi.connect.core.peers.PeerSubscriptionSnapshot.getState()
+  public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.peers.PeerSubscriptionSnapshot.component2()
+  public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.peers.PeerSubscriptionSnapshot.getFailure()
+  public int com.modi.connect.core.peers.PeerSubscriptionSnapshot.hashCode()
+  public java.lang.String com.modi.connect.core.peers.PeerSubscriptionSnapshot.toString()
+com.modi.connect.core.peers.PeerSubscriptionState
+  public static com.modi.connect.core.peers.PeerSubscriptionState com.modi.connect.core.peers.PeerSubscriptionState.valueOf(java.lang.String)
+  public static com.modi.connect.core.peers.PeerSubscriptionState[] com.modi.connect.core.peers.PeerSubscriptionState.values()
+  public static final com.modi.connect.core.peers.PeerSubscriptionState com.modi.connect.core.peers.PeerSubscriptionState.Active
+  public static final com.modi.connect.core.peers.PeerSubscriptionState com.modi.connect.core.peers.PeerSubscriptionState.Failed
+  public static final com.modi.connect.core.peers.PeerSubscriptionState com.modi.connect.core.peers.PeerSubscriptionState.None
+  public static final com.modi.connect.core.peers.PeerSubscriptionState com.modi.connect.core.peers.PeerSubscriptionState.Stopped
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.peers.PeerSubscriptionState> com.modi.connect.core.peers.PeerSubscriptionState.getEntries()
 com.modi.connect.core.peers.PeerTrustState
   public static com.modi.connect.core.peers.PeerTrustState com.modi.connect.core.peers.PeerTrustState.valueOf(java.lang.String)
   public static com.modi.connect.core.peers.PeerTrustState[] com.modi.connect.core.peers.PeerTrustState.values()

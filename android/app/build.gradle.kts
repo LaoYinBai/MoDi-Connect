@@ -280,6 +280,7 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
         applicationRepositoryRoot.resolve("scripts/architecture/nextcore2-plugin-vectors.tsv"),
         applicationRepositoryRoot.resolve("scripts/architecture/nextcore2-android-api.txt"),
         applicationRepositoryRoot.resolve("plugin-api.props"),
+        applicationRepositoryRoot.resolve("android/plugin-hosting/src/main/java/com/modi/connect/pluginhosting/DexPluginLoader.kt"),
         project(":core-contracts").layout.buildDirectory.file("libs/core-contracts.jar"),
     )
     inputs.property("writeCandidateApi", providers.environmentVariable("MODI_WRITE_CANDIDATE_API").orElse("0"))

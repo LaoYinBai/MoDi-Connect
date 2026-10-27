@@ -19,6 +19,10 @@ class PublicPluginApiTest {
             .filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic }.toList() }.distinctBy { it.name }.sortedBy { it.name }
         assertTrue(classes.any { it == PluginApiMetadata::class.java })
         assertTrue(classes.size >= 25)
+        val loaderPolicy = File(root, "android/plugin-hosting/src/main/java/com/modi/connect/pluginhosting/DexPluginLoader.kt").readText()
+        val protectedPrefixes = Regex("\"(com[.]modi[.]connect[.]core[.][a-z]+[.])\"").findAll(loaderPolicy).map { it.groupValues[1] }.toList()
+        classes.forEach { type -> assertTrue("Host SDK namespace must reject bundled duplicates: ${type.name}",
+            protectedPrefixes.any(type.name::startsWith)) }
         val text = classes.flatMap { type ->
             if (type.isInterface) assertTrue(type.simpleName.startsWith("I"))
             val members = type.declaredMethods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic }.map { it.toGenericString() } +

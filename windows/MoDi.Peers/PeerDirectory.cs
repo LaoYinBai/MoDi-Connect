@@ -10,25 +10,28 @@ public sealed class PeerDirectory : IPeerDirectory
 {
     private readonly object _gate = new();
     private readonly Func<DateTimeOffset> _clock;
+    private readonly PeerUpdateHub _updates;
+    private bool _closed;
     private readonly Dictionary<PeerId, string?> _peers = [];
     private readonly Dictionary<PeerId, PeerTrustState> _trust = [];
     private readonly Dictionary<TransportProviderId, Source> _sources = [];
     private readonly Dictionary<(TransportProviderId, string), Observation> _observations = [];
     private long _revision;
     private readonly Dictionary<Guid, ConfirmedPeerTarget> _targets = [];
-    public PeerDirectory(Func<DateTimeOffset>? clock = null) => _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    public PeerDirectory(Func<DateTimeOffset>? clock = null) { _clock = clock ?? (() => DateTimeOffset.UtcNow); _updates = new(_gate, GetSnapshot); }
 
     public Source OpenSource(TransportProviderId provider)
     {
         if (!TransportProviderId.TryParse(provider.Value, out _)) throw new ArgumentException("Invalid provider");
         lock (_gate)
         {
+            EnsureOpen();
             if (_sources.Count >= 128 && !_sources.ContainsKey(provider)) throw new InvalidOperationException("Source budget exceeded");
             var generation = _sources.TryGetValue(provider, out var old) ? old.Generation.Next() : ExecutionGeneration.From(1);
             if (old != null) old.Closed = true;
             foreach (var key in _observations.Keys.Where(key => key.Item1 == provider).ToArray()) _observations.Remove(key);
             var source = new Source(this, provider, generation);
-            _sources[provider] = source; _revision++;
+            _sources[provider] = source; Changed();
             return source;
         }
     }
@@ -38,8 +41,9 @@ public sealed class PeerDirectory : IPeerDirectory
         if (alias is { Length: > 128 } || alias?.Any(char.IsControl) == true) throw new ArgumentException("Invalid alias");
         lock (_gate)
         {
+            EnsureOpen();
             if (_peers.Count >= 256 && !_peers.ContainsKey(id)) throw new InvalidOperationException("Peer budget exceeded");
-            _peers[id] = alias; _trust[id] = PeerTrustState.Remembered; _revision++;
+            _peers[id] = alias; _trust[id] = PeerTrustState.Remembered; Changed();
         }
     }
     public void RevokePeer(PeerId id)
@@ -47,8 +51,9 @@ public sealed class PeerDirectory : IPeerDirectory
         ValidatePeer(id);
         lock (_gate)
         {
+            EnsureOpen();
             if (!_peers.ContainsKey(id)) return;
-            _trust[id] = PeerTrustState.Revoked; _revision++;
+            _trust[id] = PeerTrustState.Revoked; Changed();
         }
     }
     public Guid ConfirmTarget(PluginInstanceId owner, Guid observationId)
@@ -56,13 +61,15 @@ public sealed class PeerDirectory : IPeerDirectory
         if (owner.Value == Guid.Empty) throw new ArgumentException("A host-bound requester is required");
         lock (_gate)
         {
+            EnsureOpen();
             if (_targets.Count >= 1024) throw new InvalidOperationException("Confirmation budget exceeded");
+            if (_targets.Values.Count(target => target.OwnerId == owner) >= 32) throw new InvalidOperationException("Requester confirmation budget exceeded");
             var observation = _observations.Values.SingleOrDefault(item => item.Snapshot.Id == observationId && item.Snapshot.ExpiresAt > _clock())
                 ?? throw new InvalidOperationException("Candidate is no longer available");
             var value = observation.Snapshot;
             var id = Guid.NewGuid();
             _targets.Add(id, new(id, owner, value.Id, value.Provider, value.Endpoint, value.ClaimedPeer, value.Generation, TargetAvailability.Available));
-            _revision++; return id;
+            Changed(); return id;
         }
     }
     public void ClearTarget(PluginInstanceId owner, Guid id)
@@ -71,7 +78,7 @@ public sealed class PeerDirectory : IPeerDirectory
         {
             if (!_targets.TryGetValue(id, out var target)) return;
             if (target.OwnerId != owner) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
-            _targets.Remove(id); _revision++;
+            _targets.Remove(id); Changed();
         }
     }
     public IPeerDirectory CreateView(PluginInstanceId caller)
@@ -83,9 +90,10 @@ public sealed class PeerDirectory : IPeerDirectory
     {
         lock (_gate)
         {
+            if (_closed) return;
             var expired = _observations.Where(pair => pair.Value.Snapshot.ExpiresAt <= _clock()).Select(pair => pair.Key).ToArray();
             foreach (var key in expired) _observations.Remove(key);
-            if (expired.Length > 0) _revision++;
+            if (expired.Length > 0) Changed();
         }
     }
     public PeerDirectorySnapshot GetSnapshot()
@@ -93,7 +101,13 @@ public sealed class PeerDirectory : IPeerDirectory
         lock (_gate)
         {
             ExpireObservations();
-            var observations = _observations.Values.Select(item => item.Snapshot).Where(item => item.ExpiresAt > _clock()).OrderBy(item => item.Id).ToArray();
+            return SnapshotCore();
+        }
+    }
+    private PeerDirectorySnapshot SnapshotCore()
+    {
+            var now = _clock();
+            var observations = _observations.Values.Select(item => item.Snapshot).Where(item => item.ExpiresAt > now).OrderBy(item => item.Id).ToArray();
             var targets = _targets.Values.Select(target => target with { Availability = observations.Any(item =>
                 item.Id == target.ObservationId && item.Generation == target.Generation && item.Endpoint == target.Endpoint &&
                 item.ClaimedPeer == target.ExpectedPeer)
@@ -101,8 +115,33 @@ public sealed class PeerDirectory : IPeerDirectory
             return new(_revision, Array.AsReadOnly(_peers.OrderBy(item => item.Key.Value, StringComparer.Ordinal)
                     .Select(item => new KnownPeerSnapshot(item.Key, item.Value, _trust[item.Key])).ToArray()),
                 Array.AsReadOnly(observations), Array.AsReadOnly(targets));
+    }
+    public IPeerUpdates CreateUpdatesView(PluginInstanceId caller, IResourceScope resources)
+    {
+        if (caller.Value == Guid.Empty) throw new ArgumentException("Invalid subscription owner");
+        return _updates.CreateView(caller, resources);
+    }
+    public IPeerTargetCommands CreateCommandsView(PluginInstanceId caller, IResourceScope resources)
+    {
+        if (caller.Value == Guid.Empty) throw new ArgumentException("Invalid command owner");
+        return new PeerTargetCommandsView(this, caller, resources);
+    }
+    public void Close()
+    {
+        lock (_gate)
+        {
+            if (_closed) return;
+            _closed = true;
+            foreach (var source in _sources.Values) source.Closed = true;
+            _observations.Clear(); Changed(); _updates.Close();
         }
     }
+    private void Changed()
+    {
+        _revision++;
+        if (_updates.HasSubscribers) _updates.Publish(SnapshotCore());
+    }
+    private void EnsureOpen() => ObjectDisposedException.ThrowIf(_closed, this);
     private sealed class QueryView(PeerDirectory directory, PluginInstanceId caller) : IPeerDirectory
     {
         public PeerDirectorySnapshot GetSnapshot()
@@ -132,7 +171,7 @@ public sealed class PeerDirectory : IPeerDirectory
             source.Revisions[key] = revision;
             _observations[mapKey] = new(revision, new(old?.Snapshot.Id ?? Guid.NewGuid(), source.Provider, endpoint,
                 name, claim, source.Generation, _clock() + ttl));
-            _revision++;
+            Changed();
         }
     }
     private void Lost(Source source, string key, long revision)
@@ -144,7 +183,7 @@ public sealed class PeerDirectory : IPeerDirectory
             if (source.Revisions.TryGetValue(key, out var last) && revision <= last) return;
             if (source.Revisions.Count >= 1024 && !source.Revisions.ContainsKey(key)) throw new InvalidOperationException("Source key budget exceeded");
             source.Revisions[key] = revision;
-            if (_observations.Remove((source.Provider, key))) _revision++;
+            if (_observations.Remove((source.Provider, key))) Changed();
         }
     }
     private void Close(Source source)
@@ -155,7 +194,7 @@ public sealed class PeerDirectory : IPeerDirectory
             source.Closed = true;
             foreach (var key in _observations.Keys.Where(key => key.Item1 == source.Provider).ToArray()) _observations.Remove(key);
             // Keep source generation so reopen never reuses an old token.
-            _revision++;
+            Changed();
         }
     }
     private void EnsureCurrent(Source source)

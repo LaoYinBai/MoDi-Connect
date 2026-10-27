@@ -11,6 +11,8 @@ import java.util.UUID
 /** Core-owned facts. Discovery is never authority to connect, authenticate, or mutate a Session. */
 class PeerDirectory(private val clock: () -> Instant = { Instant.now() }) : IPeerDirectory {
     private val gate = Any()
+    private val updates = PeerUpdateHub(gate, ::getSnapshot)
+    private var closed = false
     private val peers = linkedMapOf<PeerId, String?>()
     private val trust = mutableMapOf<PeerId, PeerTrustState>()
     private val sources = mutableMapOf<TransportProviderId, Source>()
@@ -19,37 +21,42 @@ class PeerDirectory(private val clock: () -> Instant = { Instant.now() }) : IPee
     private val targets = mutableMapOf<UUID, ConfirmedPeerTarget>()
 
     fun openSource(provider: TransportProviderId): Source = synchronized(gate) {
+        check(!closed) { "Peer provider released" }
         require(TransportProviderId.tryParse(provider.value) != null)
         check(sources.size < 128 || provider in sources) { "Source budget exceeded" }
         val old = sources[provider]
         val generation = old?.generation?.next() ?: ExecutionGeneration.from(1)
         old?.closed = true
         observations.keys.removeAll { it.first == provider }
-        Source(this, provider, generation).also { sources[provider] = it; revision++ }
+        Source(this, provider, generation).also { sources[provider] = it; changed() }
     }
     fun rememberPeer(id: PeerId, alias: String?) = synchronized(gate) {
+        check(!closed) { "Peer provider released" }
         validatePeer(id)
         require(alias == null || (alias.length <= 128 && alias.none(Char::isISOControl)))
         check(peers.size < 256 || id in peers) { "Peer budget exceeded" }
-        peers[id] = alias; trust[id] = PeerTrustState.Remembered; revision++; Unit
+        peers[id] = alias; trust[id] = PeerTrustState.Remembered; changed(); Unit
     }
     fun revokePeer(id: PeerId) = synchronized(gate) {
+        check(!closed) { "Peer provider released" }
         validatePeer(id)
-        if (id in peers) { trust[id] = PeerTrustState.Revoked; revision++ }; Unit
+        if (id in peers) { trust[id] = PeerTrustState.Revoked; changed() }; Unit
     }
     fun confirmTarget(owner: PluginInstanceId, id: UUID): UUID = synchronized(gate) {
+        check(!closed) { "Peer provider released" }
         require(owner.value != UUID(0, 0)) { "A host-bound requester is required" }
         check(targets.size < 1024) { "Confirmation budget exceeded" }
+        check(targets.values.count { it.ownerId == owner } < 32) { "Requester confirmation budget exceeded" }
         val value = observations.values.singleOrNull { it.snapshot.id == id && it.snapshot.expiresAt > clock() }?.snapshot
             ?: error("Candidate is no longer available")
         val confirmation = UUID.randomUUID()
         targets[confirmation] = ConfirmedPeerTarget(confirmation, owner, value.id, value.provider, value.endpoint, value.claimedPeer,
-            value.generation, TargetAvailability.Available); revision++; confirmation
+            value.generation, TargetAvailability.Available); changed(); confirmation
     }
     fun clearTarget(owner: PluginInstanceId, id: UUID) = synchronized(gate) {
         val selected = targets[id] ?: return@synchronized
         if (selected.ownerId != owner) throw ServiceAccessException(PluginFailureCode.Unauthorized)
-        targets.remove(id); revision++; Unit
+        targets.remove(id); changed(); Unit
     }
     fun createView(caller: PluginInstanceId): IPeerDirectory {
         require(caller.value != UUID(0, 0))
@@ -61,19 +68,39 @@ class PeerDirectory(private val clock: () -> Instant = { Instant.now() }) : IPee
         }
     }
     fun expireObservations() = synchronized(gate) {
+        if (closed) return@synchronized
         val expired = observations.filterValues { it.snapshot.expiresAt <= clock() }.keys.toList()
         expired.forEach(observations::remove)
-        if (expired.isNotEmpty()) revision++; Unit
+        if (expired.isNotEmpty()) changed(); Unit
     }
     override fun getSnapshot(): PeerDirectorySnapshot = synchronized(gate) {
         expireObservations()
-        val seen = observations.values.map { it.snapshot }.filter { it.expiresAt > clock() }.sortedBy { it.id.toString() }
+        snapshotCore()
+    }
+    private fun snapshotCore(): PeerDirectorySnapshot {
+        val now = clock()
+        val seen = observations.values.map { it.snapshot }.filter { it.expiresAt > now }.sortedBy { it.id.toString() }
         val selected = targets.values.map { selected -> selected.copy(availability =
             if (seen.any { it.id == selected.observationId && it.generation == selected.generation &&
                     it.endpoint == selected.endpoint && it.claimedPeer == selected.expectedPeer }) TargetAvailability.Available
             else TargetAvailability.Unavailable) }
-        PeerDirectorySnapshot(revision, Collections.unmodifiableList(peers.entries.sortedBy { it.key.value }
+        return PeerDirectorySnapshot(revision, Collections.unmodifiableList(peers.entries.sortedBy { it.key.value }
             .map { KnownPeerSnapshot(it.key, it.value, trust.getValue(it.key)) }), Collections.unmodifiableList(seen), Collections.unmodifiableList(selected))
+    }
+    fun createUpdatesView(caller: PluginInstanceId, resources: IResourceScope): IPeerUpdates {
+        require(caller.value != UUID(0, 0)); return updates.createView(caller, resources)
+    }
+    fun createCommandsView(caller: PluginInstanceId, resources: IResourceScope): IPeerTargetCommands {
+        require(caller.value != UUID(0, 0)); return PeerTargetCommandsView(this, caller, resources)
+    }
+    fun close() = synchronized(gate) {
+        if (!closed) {
+            closed = true; sources.values.forEach { it.closed = true }; observations.clear(); changed(); updates.close()
+        }
+    }
+    private fun changed() {
+        revision++
+        if (updates.hasSubscribers) updates.publish(snapshotCore())
     }
     private fun validatePeer(id: PeerId) {
         require(PeerId.tryParse(id.value) != null && id.value.none(Char::isISOControl))
@@ -91,7 +118,7 @@ class PeerDirectory(private val clock: () -> Instant = { Instant.now() }) : IPee
             source.revisions[key] = version
             observations[mapKey] = Observation(version, PeerObservationSnapshot(old?.snapshot?.id ?: UUID.randomUUID(),
                 source.provider, endpoint, name, claim, source.generation, clock().plus(ttl)))
-            revision++
+            changed()
         }
     }
     private fun lost(source: Source, key: String, version: Long) {
@@ -101,14 +128,14 @@ class PeerDirectory(private val clock: () -> Instant = { Instant.now() }) : IPee
             if (source.revisions[key]?.let { version <= it } == true) return
             check(source.revisions.size < 1024 || key in source.revisions) { "Source key budget exceeded" }
             source.revisions[key] = version
-            if (observations.remove(source.provider to key) != null) revision++
+            if (observations.remove(source.provider to key) != null) changed()
         }
     }
     private fun close(source: Source) = synchronized(gate) {
         if (!source.closed) {
             source.closed = true
             observations.keys.removeAll { it.first == source.provider }
-            revision++
+            changed()
         }
     }
     private fun ensureCurrent(source: Source) { check(!source.closed && sources[source.provider] === source) { "Discovery source generation was released" } }
