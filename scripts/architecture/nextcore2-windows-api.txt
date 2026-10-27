@@ -292,6 +292,9 @@ MoDi.App.Contracts.Plugins.IPluginContext
 MoDi.App.Contracts.Plugins.IResourceScope
   Method MoDi.App.Contracts.Plugins.IOwnedWork Run(System.Func`2[System.Threading.CancellationToken,System.Threading.Tasks.Task])
   Method Void Defer(System.Func`1[System.Threading.Tasks.ValueTask])
+MoDi.App.Contracts.Plugins.IServiceBindingContext
+  Method MoDi.App.Contracts.Plugins.IResourceScope get_Resources()
+  Property MoDi.App.Contracts.Plugins.IResourceScope Resources
 MoDi.App.Contracts.Plugins.IServiceConsumerContext
   Method MoDi.App.Contracts.Plugins.BusinessInstanceRequest get_Business()
   Method MoDi.App.Contracts.Plugins.PluginId get_PluginId()

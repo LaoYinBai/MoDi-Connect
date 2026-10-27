@@ -24,6 +24,12 @@ public interface IServiceConsumerContext
     BusinessInstanceRequest? Business { get; }
 }
 
+/// <summary>Optional factory context. Resources belong to this one service lease, not the provider or whole consumer.</summary>
+public interface IServiceBindingContext : IServiceConsumerContext
+{
+    IResourceScope Resources { get; }
+}
+
 public sealed class ServiceAccessException(PluginFailureCode code) : Exception("Service access rejected: " + code)
 {
     public PluginFailureCode Code { get; } = code;

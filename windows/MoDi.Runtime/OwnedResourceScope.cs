@@ -11,6 +11,7 @@ public sealed class OwnedResourceScope : IResourceScope
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<OwnedWork> _work = [];
     private readonly List<Func<ValueTask>> _cleanups = [];
+    private readonly HashSet<OwnedResourceScope> _children = [];
     private readonly List<Exception> _workFailures = [];
     private readonly int _maximumEntries;
     private ResourceScopeState _state;
@@ -52,18 +53,30 @@ public sealed class OwnedResourceScope : IResourceScope
             catch (OperationCanceledException) when (work.Cancellation.IsCancellationRequested) { }
             catch (Exception error)
             {
-                lock (_gate) _workFailures.Add(error);
-                WorkFaulted?.Invoke(error);
+                ReportChildWorkFailure(error);
             }
             work.Observed.TrySetResult();
         }
         catch (Exception error) { work.Observed.TrySetException(error); }
     }
+    internal void ReportChildWorkFailure(Exception error)
+    {
+        lock (_gate) _workFailures.Add(error);
+        WorkFaulted?.Invoke(error);
+    }
 
     public void Defer(Func<ValueTask> cleanup)
     {
+        _ = TrackCleanup(cleanup);
+    }
+
+    // Host-only registration. Completed leases release their slot; plugins cannot erase cleanup obligations.
+    internal IDisposable TrackCleanup(Func<ValueTask> cleanup, OwnedResourceScope? child = null)
+    {
         ArgumentNullException.ThrowIfNull(cleanup);
-        lock (_gate) { EnsureActive(); _cleanups.Add(cleanup); }
+        Func<ValueTask> slot = () => cleanup();
+        lock (_gate) { EnsureActive(); _cleanups.Add(slot); if (child != null) _children.Add(child); }
+        return new CleanupRegistration(this, slot, child);
     }
 
     /// <summary>Cancellation affects this waiter only; cleanup remains owned and observable.</summary>
@@ -91,7 +104,13 @@ public sealed class OwnedResourceScope : IResourceScope
         lock (_gate)
         {
             if (_state == ResourceScopeState.Active) _state = ResourceScopeState.Stopping;
-            return _requestStopTask ??= Task.Run(_stopping.Cancel);
+            var children = _children.ToArray();
+            return _requestStopTask ??= Task.Run(async () =>
+            {
+                // Cancel children before joining parent work that may be awaiting one of them.
+                var requests = children.Select(child => child.RequestStopAsync()).ToArray();
+                try { _stopping.Cancel(); } finally { await Task.WhenAll(requests).ConfigureAwait(false); }
+            });
         }
     }
 
@@ -120,6 +139,7 @@ public sealed class OwnedResourceScope : IResourceScope
             _work.Clear();
             _cleanups.Clear();
             _cleanups.AddRange(failedCleanups.AsEnumerable().Reverse());
+            if (errors.Count == 0) _children.Clear();
             _state = errors.Count == 0 ? ResourceScopeState.Stopped : ResourceScopeState.Failed;
         }
         if (errors.Count > 0) throw new AggregateException("Owned cleanup did not complete successfully", errors);
@@ -142,6 +162,18 @@ public sealed class OwnedResourceScope : IResourceScope
             if (Completion.IsCompleted) return;
             try { cancellation.Cancel(); }
             catch (ObjectDisposedException) when (Completion.IsCompleted) { }
+        }
+    }
+    private sealed class CleanupRegistration(OwnedResourceScope owner, Func<ValueTask> slot, OwnedResourceScope? child) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (owner._gate)
+            {
+                if (owner._state != ResourceScopeState.Active) return;
+                owner._cleanups.Remove(slot);
+                if (child != null) owner._children.Remove(child);
+            }
         }
     }
 }

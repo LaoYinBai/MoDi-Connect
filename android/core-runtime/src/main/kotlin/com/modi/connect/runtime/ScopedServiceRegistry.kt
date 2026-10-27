@@ -9,12 +9,12 @@ import java.util.concurrent.CompletionStage
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.Continuation
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.*
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 
-/** Scoped synchronous control calls only. Async/stream bindings belong to P05.
- * Factories are side-effect-free. Cooperative ownership guards are NOT a malicious-code sandbox. */
+/** Synchronous control calls; arbitrary suspend/stream contracts remain unadmitted.
+ * Factories register resources through IServiceBindingContext. Cooperative guards are NOT a sandbox. */
 class ScopedServiceRegistry(
     reserved: Map<CapabilityId, PluginId> = emptyMap(),
     private val compatible: (String, String) -> Boolean = PluginVersionRange::matches,
@@ -70,7 +70,7 @@ class ScopedServiceRegistry(
                         .any { it.isAssignableFrom(method.returnType) }
             }) throw ServiceAccessException(PluginFailureCode.Incompatible)
         if (hierarchy.any { it.name.startsWith("com.modi.connect.core.transports.") ||
-                it == IServicePublisher::class.java || it == IServiceResolver::class.java || it == IResourceScope::class.java })
+                it == IServicePublisher::class.java || it == IServiceResolver::class.java || it == IResourceScope::class.java || it == IServiceConsumerContext::class.java })
             throw ServiceAccessException(PluginFailureCode.Unauthorized)
     }
 
@@ -84,7 +84,7 @@ class ScopedServiceRegistry(
         val registration = object : IServiceRegistration {
             override suspend fun release() = releaseService(entry)
         }
-        scope.defer { registration.release() }
+        entry.cleanup = scope.trackCleanup({ registration.release() })
         synchronized(gate) {
             if (scope.state != ResourceScopeState.Active || entry.released) throw ServiceAccessException(PluginFailureCode.Unavailable)
             check(entries.size < 256 && entries.none { it.provider == instance && it.capability == capability }) {
@@ -113,24 +113,40 @@ class ScopedServiceRegistry(
                 it.consumers.incrementAndGet()
             }
         }
-        val lease = Lease<T>(entry, scope)
+        val lease = Lease<T>(entry, scope) { binding -> synchronized(gate) { entry.bindings.remove(binding); Unit } }
+        synchronized(gate) { entry.bindings.add(lease) }
         try {
-            scope.defer { lease.release() }
+            lease.attachOwners()
             lease.checkActive()
-            val target = contract.cast(entry.factory(context))
-            lease.bind(contract, target)
+            val call = lease.enterCall()
+            try {
+                val binding = BindingContext(context.pluginId, context.instanceId, context.business, lease.resources)
+                lease.bind(contract, contract.cast(entry.factory(binding)))
+            } finally { call.close() }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             lease.checkActive()
             return lease
-        } catch (error: Throwable) { lease.release(); throw error }
+        } catch (error: Throwable) {
+            try { withContext(NonCancellable) { lease.release() } } catch (cleanup: Throwable) { error.addSuppressed(cleanup) }
+            throw error
+        }
     }
 
-    private fun releaseService(entry: Entry) = synchronized(gate) {
-        if (entry.released) return@synchronized
-        check(!entry.active || entry.consumers.get() == 0) { "Healthy consumers still use this provider" }
-        entry.released = true; entry.active = false
-        entries.remove(entry)
-        Unit
+    private suspend fun releaseService(entry: Entry) {
+        val task = synchronized(gate) {
+            entry.release ?: run {
+                check(!entry.active || entry.scope.state != ResourceScopeState.Active || entry.consumers.get() == 0) { "Healthy consumers still use this provider" }
+                entry.released = true; entry.active = false
+                val bindings = entry.bindings.toList()
+                retainedCleanup {
+                    val outcomes = supervisorScope { bindings.map { async { runCatching { it.releaseBinding() } } }.awaitAll() }
+                    val errors = outcomes.mapNotNull { it.exceptionOrNull() }
+                    if (errors.isNotEmpty()) throw OwnedCleanupException(errors)
+                    synchronized(gate) { entries.remove(entry) }; entry.cleanup?.close()
+                }.also { entry.release = it }
+            }
+        }
+        task.start(); task.await()
     }
 
     private class Entry(val provider: PluginInstanceId, val capability: CapabilityId, val version: String,
@@ -138,30 +154,73 @@ class ScopedServiceRegistry(
         @Volatile var active = false
         @Volatile var released = false
         val consumers = AtomicInteger()
+        var release: Deferred<Unit>? = null
+        var cleanup: AutoCloseable? = null
+        val bindings = mutableSetOf<Binding>()
     }
     private data class ConsumerContext(override val pluginId: PluginId, override val instanceId: PluginInstanceId,
         override val business: BusinessInstanceRequest?) : IServiceConsumerContext
+    private data class BindingContext(override val pluginId: PluginId, override val instanceId: PluginInstanceId,
+        override val business: BusinessInstanceRequest?, override val resources: IResourceScope) : IServiceBindingContext
+    private interface Binding { suspend fun releaseBinding() }
 
-    private class Lease<T : Any>(val entry: Entry, val consumer: OwnedResourceScope) : IServiceLease<T> {
+    private class Lease<T : Any>(val entry: Entry, val consumer: OwnedResourceScope, val removed: (Binding) -> Unit) : IServiceLease<T>, Binding {
+        private val gate = Any()
         private val released = AtomicBoolean()
+        private var calls = 0
+        private val drained = CompletableDeferred<Unit>()
+        private var releaseTask: Deferred<Unit>? = null
+        private var consumerCleanup: AutoCloseable? = null
+        private var providerCleanup: AutoCloseable? = null
+        val resources = OwnedResourceScope().also { it.workFaulted = consumer::reportChildWorkFailure }
         private var facade: T? = null
         fun checkActive() {
-            if (released.get() || !entry.active || consumer.state != ResourceScopeState.Active || entry.scope.state != ResourceScopeState.Active)
+            if (released.get() || !entry.active || consumer.state != ResourceScopeState.Active || entry.scope.state != ResourceScopeState.Active || resources.state != ResourceScopeState.Active)
                 throw ServiceAccessException(PluginFailureCode.Unavailable)
+        }
+        fun attachOwners() = synchronized(gate) {
+            checkActive()
+            consumerCleanup = consumer.trackCleanup({ release() }, resources)
+            providerCleanup = entry.scope.trackCleanup({ release() }, resources)
+        }
+        fun enterCall(): AutoCloseable = synchronized(gate) {
+            checkActive(); calls++
+            val returned = AtomicBoolean()
+            AutoCloseable { if (returned.compareAndSet(false, true)) synchronized(gate) { if (--calls == 0 && released.get()) drained.complete(Unit); Unit } }
         }
         fun bind(contract: Class<T>, target: T) {
             facade = contract.cast(Proxy.newProxyInstance(contract.classLoader, arrayOf(contract)) { proxy, method, args ->
-                checkActive()
-                if (method.declaringClass == Any::class.java) when (method.name) {
+                val call = enterCall()
+                try { if (method.declaringClass == Any::class.java) when (method.name) {
                     "equals" -> proxy === args?.firstOrNull()
                     "hashCode" -> System.identityHashCode(proxy)
                     "toString" -> "ScopedService(${entry.capability.value})"
                     else -> error("Unknown object method")
                 } else try { method.invoke(target, *(args ?: emptyArray())) }
                 catch (error: InvocationTargetException) { throw error.targetException }
+                } finally { call.close() }
             })
         }
         override val service: T get() { checkActive(); return checkNotNull(facade) }
-        override suspend fun release() { if (released.compareAndSet(false, true)) entry.consumers.decrementAndGet() }
+        override suspend fun release() = releaseBinding()
+        override suspend fun releaseBinding() {
+            val task = synchronized(gate) {
+                released.set(true); if (calls == 0) drained.complete(Unit)
+                releaseTask ?: retainedCleanup {
+                    drained.await(); resources.stop()
+                    consumerCleanup?.close(); providerCleanup?.close()
+                    entry.consumers.decrementAndGet(); removed(this@Lease)
+                }.also { releaseTask = it }
+            }
+            task.start(); task.await()
+        }
+    }
+}
+
+// Retained single-flight cleanup. Cancelling a waiter never abandons the owner operation.
+private fun retainedCleanup(action: suspend () -> Unit): Deferred<Unit> {
+    val root = SupervisorJob()
+    return CoroutineScope(root + Dispatchers.Default).async(start = CoroutineStart.LAZY) {
+        try { action() } finally { root.complete() }
     }
 }

@@ -7,8 +7,8 @@ namespace MoDi.Runtime;
 
 /// <summary>
 /// Scoped synchronous control-service slice. Async/stream/resource service contracts are rejected
-/// until their binding lifetime is implemented and tested in the SDK phase; no unsafe fallback.
-/// Factories must be side-effect-free. This is cooperative API protection, never a security sandbox.
+/// until their individual contracts are admitted; no unsafe fallback. Factories register resources
+/// only through IServiceBindingContext. This is cooperative API protection, never a security sandbox.
 /// </summary>
 public sealed class ScopedServiceRegistry
 {
@@ -71,7 +71,7 @@ public sealed class ScopedServiceRegistry
                 (definition == typeof(ValueTask<>) || definition == typeof(IAsyncEnumerable<>)))))
             throw new ServiceAccessException(PluginFailureCode.Incompatible);
         if (interfaces.Any(type => type.Namespace == "MoDi.App.Contracts.Transports" || type == typeof(IServicePublisher) ||
-            type == typeof(IServiceResolver) || type == typeof(IResourceScope)))
+            type == typeof(IServiceResolver) || type == typeof(IResourceScope) || type == typeof(IServiceConsumerContext)))
             throw new ServiceAccessException(PluginFailureCode.Unauthorized);
     }
 
@@ -87,7 +87,7 @@ public sealed class ScopedServiceRegistry
         var version = declaration.ContractVersion;
         var entry = new Entry(instance, capability, version, typeof(T), context => factory(context), scope);
         var registration = new Registration(this, entry);
-        scope.Defer(() => new ValueTask(registration.ReleaseAsync(CancellationToken.None)));
+        entry.Cleanup = scope.TrackCleanup(() => new ValueTask(registration.ReleaseAsync(CancellationToken.None)));
         lock (_gate)
         {
             if (scope.State != ResourceScopeState.Active || entry.Released)
@@ -120,31 +120,45 @@ public sealed class ScopedServiceRegistry
                 throw new ServiceAccessException(PluginFailureCode.Incompatible);
             Interlocked.Increment(ref entry.Consumers);
         }
-        var lease = new Lease<T>(entry, scope);
+        var lease = new Lease<T>(entry, scope, binding => { lock (_gate) entry.Bindings.Remove(binding); });
+        lock (_gate) entry.Bindings.Add(lease);
         try
         {
-            scope.Defer(lease.DisposeAsync);
+            lease.AttachOwners();
             cancellationToken.ThrowIfCancellationRequested();
             lease.CheckActive();
-            lease.SetTarget((T)(entry.Factory(context) ?? throw new InvalidOperationException("Service factory returned null")));
+            using (lease.EnterCall())
+                lease.SetTarget((T)(entry.Factory(new BindingContext(context.PluginId, context.InstanceId, context.Business, lease.Resources))
+                    ?? throw new InvalidOperationException("Service factory returned null")));
+            cancellationToken.ThrowIfCancellationRequested();
             lease.CheckActive();
             return lease;
         }
-        catch { await lease.DisposeAsync().ConfigureAwait(false); throw; }
+        catch (Exception error)
+        {
+            try { await lease.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+            throw;
+        }
     }
 
     private Task ReleaseAsync(Entry entry)
     {
         lock (_gate)
         {
-            if (entry.Released) return Task.CompletedTask;
-            if (entry.Active == 1 && Volatile.Read(ref entry.Consumers) > 0)
+            if (entry.Release != null) return entry.Release;
+            if (entry.Active == 1 && entry.Scope.State == ResourceScopeState.Active && Volatile.Read(ref entry.Consumers) > 0)
                 return Task.FromException(new InvalidOperationException("Healthy consumers still use this provider"));
             entry.Released = true;
             Volatile.Write(ref entry.Active, 0);
-            _entries.Remove(entry);
+            var bindings = entry.Bindings.ToArray();
+            return entry.Release = Task.Run(async () =>
+            {
+                await Task.WhenAll(bindings.Select(binding => binding.ReleaseAsync().AsTask())).ConfigureAwait(false);
+                lock (_gate) _entries.Remove(entry);
+                entry.Cleanup?.Dispose();
+            });
         }
-        return Task.CompletedTask;
     }
 
     private sealed class Entry(PluginInstanceId provider, CapabilityId capability, string version, Type contract,
@@ -158,8 +172,14 @@ public sealed class ScopedServiceRegistry
         internal OwnedResourceScope Scope { get; } = scope;
         internal int Active, Consumers;
         internal bool Released;
+        internal Task? Release;
+        internal IDisposable? Cleanup;
+        internal HashSet<IBinding> Bindings { get; } = [];
     }
+    private interface IBinding { ValueTask ReleaseAsync(); }
     private sealed record ConsumerContext(PluginId PluginId, PluginInstanceId InstanceId, BusinessInstanceRequest? Business) : IServiceConsumerContext;
+    private sealed record BindingContext(PluginId PluginId, PluginInstanceId InstanceId, BusinessInstanceRequest? Business,
+        IResourceScope Resources) : IServiceBindingContext;
     private sealed class Publisher(ScopedServiceRegistry registry, PluginManifest manifest, PluginInstanceId instance, OwnedResourceScope resources) : IServicePublisher
     {
         public IServiceRegistration Publish<T>(CapabilityId capability, Func<IServiceConsumerContext, T> factory) where T : class =>
@@ -178,26 +198,71 @@ public sealed class ScopedServiceRegistry
             return registry.ReleaseAsync(entry);
         }
     }
-    private sealed class Lease<T>(Entry entry, OwnedResourceScope consumer) : IServiceLease<T> where T : class
+    private sealed class Lease<T>(Entry entry, OwnedResourceScope consumer, Action<IBinding> removed) : IServiceLease<T>, IBinding where T : class
     {
+        private readonly object _gate = new();
         private int _released;
+        private int _calls;
+        private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Task? _release;
+        private IDisposable? _consumerCleanup, _providerCleanup;
+        internal OwnedResourceScope Resources { get; } = CreateBindingResources(consumer);
+        private static OwnedResourceScope CreateBindingResources(OwnedResourceScope consumer)
+        {
+            var scope = new OwnedResourceScope();
+            scope.WorkFaulted += consumer.ReportChildWorkFailure;
+            return scope;
+        }
         private T? _facade;
         internal void CheckActive()
         {
             if (Volatile.Read(ref _released) != 0 || Volatile.Read(ref entry.Active) != 1 ||
-                consumer.State != ResourceScopeState.Active || entry.Scope.State != ResourceScopeState.Active)
+                consumer.State != ResourceScopeState.Active || entry.Scope.State != ResourceScopeState.Active || Resources.State != ResourceScopeState.Active)
                 throw new ServiceAccessException(PluginFailureCode.Unavailable);
+        }
+        internal void AttachOwners()
+        {
+            lock (_gate)
+            {
+                CheckActive();
+                _consumerCleanup = consumer.TrackCleanup(DisposeAsync, Resources);
+                _providerCleanup = entry.Scope.TrackCleanup(DisposeAsync, Resources);
+            }
+        }
+        internal IDisposable EnterCall()
+        {
+            lock (_gate) { CheckActive(); _calls++; return new Call(this); }
         }
         internal void SetTarget(T target)
         {
             _facade = DispatchProxy.Create<T, ScopeCheckedServiceProxy>();
-            ((ScopeCheckedServiceProxy)(object)_facade).Configure(target, CheckActive);
+            ((ScopeCheckedServiceProxy)(object)_facade).Configure(target, EnterCall);
         }
         public T Service { get { CheckActive(); return _facade ?? throw new ServiceAccessException(PluginFailureCode.Unavailable); } }
         public ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _released, 1) == 0) Interlocked.Decrement(ref entry.Consumers);
-            return ValueTask.CompletedTask;
+            lock (_gate)
+            {
+                Volatile.Write(ref _released, 1);
+                if (_calls == 0) _drained.TrySetResult();
+                return new ValueTask(_release ??= Task.Run(async () =>
+                {
+                    await _drained.Task.ConfigureAwait(false);
+                    await Resources.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                    _consumerCleanup?.Dispose(); _providerCleanup?.Dispose();
+                    Interlocked.Decrement(ref entry.Consumers); removed(this);
+                }));
+            }
+        }
+        public ValueTask ReleaseAsync() => DisposeAsync();
+        private sealed class Call(Lease<T> owner) : IDisposable
+        {
+            private int _returned;
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _returned, 1) != 0) return;
+                lock (owner._gate) if (--owner._calls == 0 && owner._released != 0) owner._drained.TrySetResult();
+            }
         }
     }
 }
@@ -206,11 +271,11 @@ public sealed class ScopedServiceRegistry
 public class ScopeCheckedServiceProxy : DispatchProxy
 {
     private object _target = null!;
-    private Action _check = null!;
-    internal void Configure(object target, Action check) { _target = target; _check = check; }
+    private Func<IDisposable> _enter = null!;
+    internal void Configure(object target, Func<IDisposable> enter) { _target = target; _enter = enter; }
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
-        _check();
+        using var call = _enter();
         try { return targetMethod!.Invoke(_target, args); }
         catch (TargetInvocationException error) when (error.InnerException != null)
         { ExceptionDispatchInfo.Capture(error.InnerException).Throw(); throw; }

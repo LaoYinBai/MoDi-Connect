@@ -10,5 +10,7 @@ interface IServiceConsumerContext {
     val instanceId: PluginInstanceId
     val business: BusinessInstanceRequest?
 }
+/** Optional factory context; this scope belongs to one service lease, never the whole provider/consumer. */
+interface IServiceBindingContext : IServiceConsumerContext { val resources: IResourceScope }
 // Unchecked on JVM so guarded interface calls retain the typed failure (not UndeclaredThrowableException).
 class ServiceAccessException(val code: PluginFailureCode) : RuntimeException("Service access rejected: $code")

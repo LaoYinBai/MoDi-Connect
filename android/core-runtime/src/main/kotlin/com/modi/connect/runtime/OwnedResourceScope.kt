@@ -17,6 +17,7 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
     private val workScope = CoroutineScope(workRoot + Dispatchers.Default)
     private val work = mutableListOf<OwnedWork>()
     private val cleanups = mutableListOf<suspend () -> Unit>()
+    private val children = mutableSetOf<OwnedResourceScope>()
     private val recordedWorkFailures = mutableListOf<Throwable>()
     val workFailures: List<Throwable> get() = synchronized(gate) { recordedWorkFailures.toList() }
     val pendingCleanupCount: Int get() = synchronized(gate) { cleanups.size }
@@ -32,8 +33,7 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
                 work.add(item)
                 item.completion.invokeOnCompletion { cause ->
                     if (cause != null && cause !is CancellationException) {
-                        synchronized(gate) { recordedWorkFailures.add(cause) }
-                        workFaulted?.invoke(cause)
+                        reportChildWorkFailure(cause)
                     }
                 }
             }
@@ -42,14 +42,22 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
         return owned
     }
 
-    override fun defer(cleanup: suspend () -> Unit) = synchronized(gate) {
-        ensureActive()
-        cleanups.add(cleanup)
-        Unit
+    override fun defer(cleanup: suspend () -> Unit) { trackCleanup(cleanup) }
+    internal fun reportChildWorkFailure(error: Throwable) {
+        synchronized(gate) { recordedWorkFailures.add(error) }
+        workFaulted?.invoke(error)
+    }
+    internal fun trackCleanup(cleanup: suspend () -> Unit, child: OwnedResourceScope? = null): AutoCloseable {
+        val slot: suspend () -> Unit = { cleanup() }
+        synchronized(gate) { ensureActive(); cleanups.add(slot); if (child != null) children.add(child) }
+        return AutoCloseable {
+            synchronized(gate) { if (state == ResourceScopeState.Active) { cleanups.remove(slot); if (child != null) children.remove(child) } }
+        }
     }
 
     fun requestStop() {
-        synchronized(gate) { if (state == ResourceScopeState.Active) state = ResourceScopeState.Stopping }
+        val nested = synchronized(gate) { if (state == ResourceScopeState.Active) state = ResourceScopeState.Stopping; children.toList() }
+        nested.forEach { it.requestStop() }
         // Never run cancellation callbacks under the registration lock.
         workRoot.cancel()
     }
@@ -87,6 +95,7 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
             work.clear()
             cleanups.clear()
             cleanups.addAll(failedCleanups.asReversed())
+            if (errors.isEmpty()) children.clear()
             state = if (errors.isEmpty()) ResourceScopeState.Stopped else ResourceScopeState.Failed
         }
         if (errors.isNotEmpty()) throw OwnedCleanupException(errors.toList())
