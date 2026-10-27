@@ -39,6 +39,7 @@ rootProject.name = "MoDi"
 include(":app")
 include(":core-contracts")
 include(":core-runtime")
+include(":core-peers")
 include(":plugin-hosting")
 include(":plugin-fixtures:local-probe")
 include(":plugin-fixtures:private-probe")

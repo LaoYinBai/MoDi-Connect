@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MoDi.Runtime/MoDi.Runtime.csproj" />
+    <ProjectReference Include="../MoDi.Peers/MoDi.Peers.csproj" />
     <ProjectReference Include="../PluginFixtures/LocalProbe/LocalProbe.csproj" ReferenceOutputAssembly="false" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
     <PackageReference Include="xunit" Version="2.9.3" />

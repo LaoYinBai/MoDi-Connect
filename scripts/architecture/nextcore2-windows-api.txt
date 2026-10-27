@@ -10,6 +10,122 @@ MoDi.App.Contracts.Channels.IChannelLease
   Property MoDi.App.Contracts.Connectivity.SessionId SessionId
   Property MoDi.App.Contracts.Plugins.BusinessInstanceId OwnerId
   Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+MoDi.App.Contracts.Peers.ConfirmedPeerTarget
+  Constructor Void .ctor(System.Guid, MoDi.App.Contracts.Plugins.PluginInstanceId, System.Guid, MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Connectivity.TransportEndpoint, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId], MoDi.App.Contracts.Plugins.ExecutionGeneration, MoDi.App.Contracts.Peers.TargetAvailability)
+  Method Boolean Equals(MoDi.App.Contracts.Peers.ConfirmedPeerTarget)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.ConfirmedPeerTarget, MoDi.App.Contracts.Peers.ConfirmedPeerTarget)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.ConfirmedPeerTarget, MoDi.App.Contracts.Peers.ConfirmedPeerTarget)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.TransportEndpoint get_Endpoint()
+  Method MoDi.App.Contracts.Peers.ConfirmedPeerTarget <Clone>$()
+  Method MoDi.App.Contracts.Peers.TargetAvailability get_Availability()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
+  Method MoDi.App.Contracts.Plugins.PluginInstanceId get_OwnerId()
+  Method MoDi.App.Contracts.Plugins.TransportProviderId get_Provider()
+  Method System.Guid get_ConfirmationId()
+  Method System.Guid get_ObservationId()
+  Method System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] get_ExpectedPeer()
+  Method System.String ToString()
+  Method Void Deconstruct(System.Guid ByRef, MoDi.App.Contracts.Plugins.PluginInstanceId ByRef, System.Guid ByRef, MoDi.App.Contracts.Plugins.TransportProviderId ByRef, MoDi.App.Contracts.Connectivity.TransportEndpoint ByRef, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef, MoDi.App.Contracts.Peers.TargetAvailability ByRef)
+  Method Void set_Availability(MoDi.App.Contracts.Peers.TargetAvailability)
+  Method Void set_ConfirmationId(System.Guid)
+  Method Void set_Endpoint(MoDi.App.Contracts.Connectivity.TransportEndpoint)
+  Method Void set_ExpectedPeer(System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_Generation(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_ObservationId(System.Guid)
+  Method Void set_OwnerId(MoDi.App.Contracts.Plugins.PluginInstanceId)
+  Method Void set_Provider(MoDi.App.Contracts.Plugins.TransportProviderId)
+  Property MoDi.App.Contracts.Connectivity.TransportEndpoint Endpoint
+  Property MoDi.App.Contracts.Peers.TargetAvailability Availability
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+  Property MoDi.App.Contracts.Plugins.PluginInstanceId OwnerId
+  Property MoDi.App.Contracts.Plugins.TransportProviderId Provider
+  Property System.Guid ConfirmationId
+  Property System.Guid ObservationId
+  Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ExpectedPeer
+MoDi.App.Contracts.Peers.IPeerDirectory
+  Method MoDi.App.Contracts.Peers.PeerDirectorySnapshot GetSnapshot()
+MoDi.App.Contracts.Peers.KnownPeerSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, System.String, MoDi.App.Contracts.Peers.PeerTrustState)
+  Method Boolean Equals(MoDi.App.Contracts.Peers.KnownPeerSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.KnownPeerSnapshot, MoDi.App.Contracts.Peers.KnownPeerSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.KnownPeerSnapshot, MoDi.App.Contracts.Peers.KnownPeerSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_Id()
+  Method MoDi.App.Contracts.Peers.KnownPeerSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Peers.PeerTrustState get_Trust()
+  Method System.String ToString()
+  Method System.String get_Alias()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, System.String ByRef, MoDi.App.Contracts.Peers.PeerTrustState ByRef)
+  Method Void set_Alias(System.String)
+  Method Void set_Id(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_Trust(MoDi.App.Contracts.Peers.PeerTrustState)
+  Property MoDi.App.Contracts.Connectivity.PeerId Id
+  Property MoDi.App.Contracts.Peers.PeerTrustState Trust
+  Property System.String Alias
+MoDi.App.Contracts.Peers.PeerDirectorySnapshot
+  Constructor Void .ctor(Int64, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.KnownPeerSnapshot], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PeerObservationSnapshot], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.ConfirmedPeerTarget])
+  Method Boolean Equals(MoDi.App.Contracts.Peers.PeerDirectorySnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.PeerDirectorySnapshot, MoDi.App.Contracts.Peers.PeerDirectorySnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.PeerDirectorySnapshot, MoDi.App.Contracts.Peers.PeerDirectorySnapshot)
+  Method Int32 GetHashCode()
+  Method Int64 get_Revision()
+  Method MoDi.App.Contracts.Peers.PeerDirectorySnapshot <Clone>$()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.ConfirmedPeerTarget] get_Targets()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.KnownPeerSnapshot] get_Peers()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PeerObservationSnapshot] get_Observations()
+  Method System.String ToString()
+  Method Void Deconstruct(Int64 ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.KnownPeerSnapshot] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PeerObservationSnapshot] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.ConfirmedPeerTarget] ByRef)
+  Method Void set_Observations(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PeerObservationSnapshot])
+  Method Void set_Peers(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.KnownPeerSnapshot])
+  Method Void set_Revision(Int64)
+  Method Void set_Targets(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.ConfirmedPeerTarget])
+  Property Int64 Revision
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.ConfirmedPeerTarget] Targets
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.KnownPeerSnapshot] Peers
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PeerObservationSnapshot] Observations
+MoDi.App.Contracts.Peers.PeerObservationSnapshot
+  Constructor Void .ctor(System.Guid, MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Connectivity.TransportEndpoint, System.String, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId], MoDi.App.Contracts.Plugins.ExecutionGeneration, System.DateTimeOffset)
+  Method Boolean Equals(MoDi.App.Contracts.Peers.PeerObservationSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.PeerObservationSnapshot, MoDi.App.Contracts.Peers.PeerObservationSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.PeerObservationSnapshot, MoDi.App.Contracts.Peers.PeerObservationSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.TransportEndpoint get_Endpoint()
+  Method MoDi.App.Contracts.Peers.PeerObservationSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
+  Method MoDi.App.Contracts.Plugins.TransportProviderId get_Provider()
+  Method System.DateTimeOffset get_ExpiresAt()
+  Method System.Guid get_Id()
+  Method System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] get_ClaimedPeer()
+  Method System.String ToString()
+  Method System.String get_AdvertisedName()
+  Method Void Deconstruct(System.Guid ByRef, MoDi.App.Contracts.Plugins.TransportProviderId ByRef, MoDi.App.Contracts.Connectivity.TransportEndpoint ByRef, System.String ByRef, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef, System.DateTimeOffset ByRef)
+  Method Void set_AdvertisedName(System.String)
+  Method Void set_ClaimedPeer(System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_Endpoint(MoDi.App.Contracts.Connectivity.TransportEndpoint)
+  Method Void set_ExpiresAt(System.DateTimeOffset)
+  Method Void set_Generation(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_Id(System.Guid)
+  Method Void set_Provider(MoDi.App.Contracts.Plugins.TransportProviderId)
+  Property MoDi.App.Contracts.Connectivity.TransportEndpoint Endpoint
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+  Property MoDi.App.Contracts.Plugins.TransportProviderId Provider
+  Property System.DateTimeOffset ExpiresAt
+  Property System.Guid Id
+  Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ClaimedPeer
+  Property System.String AdvertisedName
+MoDi.App.Contracts.Peers.PeerTrustState
+  Field Int32 value__
+  Field MoDi.App.Contracts.Peers.PeerTrustState Remembered
+  Field MoDi.App.Contracts.Peers.PeerTrustState Revoked
+MoDi.App.Contracts.Peers.TargetAvailability
+  Field Int32 value__
+  Field MoDi.App.Contracts.Peers.TargetAvailability Available
+  Field MoDi.App.Contracts.Peers.TargetAvailability Unavailable
 MoDi.App.Contracts.Plugins.BusinessInstanceId
   Constructor Void .ctor(System.Guid)
   Method Boolean Equals(MoDi.App.Contracts.Plugins.BusinessInstanceId)

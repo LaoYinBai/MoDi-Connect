@@ -5,6 +5,7 @@ dependencies {
     api(project(":core-contracts"))
     implementation("org.semver4j:semver4j:5.7.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation(project(":core-peers"))
 }
 tasks.test {
     inputs.file(rootProject.file("../scripts/architecture/nextcore2-version-range-vectors.tsv"))
