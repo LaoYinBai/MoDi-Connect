@@ -13,10 +13,15 @@ public sealed class NextCoreBoundaryTests
     [InlineData("Runtime", "import com.modi.connect.sessions.SessionRegistry")]
     [InlineData("Runtime", "using MoDi.State; class Kernel { }")]
     [InlineData("Runtime", "import com.modi.connect.state.NextCoreStateStore")]
+    [InlineData("Runtime", "using MoDi.Transports.Lan; class Kernel { }")]
+    [InlineData("Runtime", "import com.modi.connect.transports.lan.LanUdpConnector")]
     [InlineData("Lan", "using MoDi.Transports.P2p; class LanConnection { }")]
     [InlineData("P2p", "import com.modi.connect.transports.lan.LanUdp")]
     [InlineData("Lan", "using MoDi.Transports.Shared.Udp; class LanConnection { }")]
     [InlineData("P2p", "using MoDi.Transports.Shared.Udp; class P2pConnection { }")]
+    [InlineData("Lan", "using MoDi.Protocol; class LanConnection { }")]
+    [InlineData("Lan", "import com.modi.connect.core.factory.PlatformFactory")]
+    [InlineData("P2p", "import com.modi.protocol.ITransport")]
     public void Illegal_dependency_fixture_is_rejected(string role, string source)
     {
         Assert.NotEmpty(NextCoreDependencyPolicy.Violations(role, source));
@@ -54,5 +59,14 @@ public sealed class NextCoreBoundaryTests
         foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Runtime"), "*.cs", SearchOption.AllDirectories)
             .Where(file => !file.Contains("/obj/") && !file.Contains("\\obj\\") && !file.Contains("/bin/") && !file.Contains("\\bin\\")))
             Assert.Empty(NextCoreDependencyPolicy.Violations("Runtime", File.ReadAllText(file)));
+    }
+    [Fact]
+    public void Independent_lan_adapter_has_only_the_sdk_dependency_and_no_legacy_or_P2P_imports()
+    {
+        var project = ProjectFile.Load("windows/MoDi.Transports.Lan/MoDi.Transports.Lan.csproj");
+        Assert.Empty(project.PackageReferences);
+        Assert.Equal(["../MoDi.App.Contracts/MoDi.App.Contracts.csproj"], project.ProjectReferences.Select(reference => reference.Include));
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Transports.Lan"), "*.cs", SearchOption.TopDirectoryOnly))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("Lan", File.ReadAllText(path)));
     }
 }
