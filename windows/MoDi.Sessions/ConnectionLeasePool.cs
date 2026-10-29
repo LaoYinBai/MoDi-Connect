@@ -12,6 +12,32 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
     private readonly SessionRegistry _sessions = sessions;
     private readonly object _gate = new();
     private readonly Dictionary<ConnectionId, ConnectionOwner> _owners = [];
+    private Task? _shutdown;
+    public Task CloseAsync(CancellationToken cancellationToken)
+    {
+        Task shutdown;
+        lock (_gate)
+        {
+            if (_shutdown == null)
+            {
+                var owners = _owners.Values.ToArray();
+                _shutdown = Task.Run(async () =>
+                {
+                    var failures = new List<Exception>();
+                    var operations = owners.Select(owner => Task.Run(() => owner.RevokeAsync(
+                        new(PluginFailureCode.Unavailable, "Connection resource host stopped"), CancellationToken.None))).ToArray();
+                    foreach (var operation in operations)
+                    {
+                        try { await operation.ConfigureAwait(false); }
+                        catch (Exception error) { failures.Add(error); }
+                    }
+                    if (failures.Count > 0) throw new AggregateException("Connection pool cleanup incomplete", failures);
+                });
+            }
+            shutdown = _shutdown;
+        }
+        return cancellationToken.CanBeCanceled ? shutdown.WaitAsync(cancellationToken) : shutdown;
+    }
     public ConnectionOwner Register(PeerId peer, ITransportConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -20,7 +46,7 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
             throw new InvalidOperationException("Only a live, explicitly obtained transport may be registered");
         lock (_gate)
         {
-            if (_owners.Count >= 128 || _owners.ContainsKey(id)) throw new InvalidOperationException("Duplicate/unresolved connection or budget exceeded");
+            if (_shutdown != null || _owners.Count >= 128 || _owners.ContainsKey(id)) throw new InvalidOperationException("Stopped pool, duplicate/unresolved connection or budget exceeded");
             var owner = new ConnectionOwner(this, peer, connection, id, descriptor); _owners.Add(id, owner); return owner;
         }
     }
@@ -57,7 +83,7 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
             lock (_pool._gate)
             {
                 var snapshot = session.GetSnapshot();
-                if (_phase != ConnectionOwnerPhase.Active || _wire.State != TransportConnectionState.Connected || !_pool._sessions.Owns(session) ||
+                if (_pool._shutdown != null || _phase != ConnectionOwnerPhase.Active || _wire.State != TransportConnectionState.Connected || !_pool._sessions.Owns(session) ||
                     !_pool._owners.TryGetValue(_id, out var current) || current != this || snapshot.RemotePeer != _peer ||
                     snapshot.Phase is not PeerSessionPhase.Created and not PeerSessionPhase.TransportBound || owner.Value == Guid.Empty ||
                     request.Id.Value == Guid.Empty || request.Generation.Value <= 0 || request.Scope is not BusinessScope.PeerScope scope || scope.PeerId != _peer ||

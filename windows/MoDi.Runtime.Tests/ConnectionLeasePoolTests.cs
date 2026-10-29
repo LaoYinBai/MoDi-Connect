@@ -12,6 +12,82 @@ public sealed class ConnectionLeasePoolTests
 {
     private static BusinessInstanceRequest Request(PeerId peer) => new(BusinessInstanceId.New(), BusinessScope.ForPeer(peer), ExecutionGeneration.From(1));
     [Fact]
+    public async Task Acquire_racing_last_release_never_reuses_a_closing_connection()
+    {
+        for (var index = 0; index < 32; index++)
+        {
+            var peer = PeerId.Parse("remote"); var sessions = new SessionRegistry(PeerId.Parse("local")); var session = sessions.Open(peer, PluginInstanceId.New());
+            var wire = new FakeConnection(); var owner = new ConnectionLeasePool(sessions).Register(peer, wire); var a = new OwnedResourceScope(); var b = new OwnedResourceScope();
+            var first = await owner.AcquireAsync(a, session, PluginInstanceId.New(), Request(peer), CapabilityId.Parse("audio"));
+            var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = Task.Run(async () => { await start.Task; await first.ReleaseAsync(CancellationToken.None); });
+            var acquire = Task.Run(async () => { await start.Task; try { return await owner.AcquireAsync(b, session, PluginInstanceId.New(), Request(peer), CapabilityId.Parse("file")); } catch (InvalidOperationException) { return null; } });
+            start.SetResult(); var second = await acquire; await release;
+            if (second != null) { Assert.Equal(0, wire.CloseCalls); await second.ReleaseAsync(CancellationToken.None); }
+            Assert.Equal(1, wire.CloseCalls); Assert.Empty(session.GetSnapshot().Connections); await a.StopAsync(CancellationToken.None); await b.StopAsync(CancellationToken.None);
+        }
+    }
+    [Fact]
+    public async Task Pool_shutdown_starts_other_cleanup_even_when_one_connection_is_stuck()
+    {
+        var peer = PeerId.Parse("remote"); var pool = new ConnectionLeasePool(new SessionRegistry(PeerId.Parse("local")));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var otherClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pool.Register(peer, new FakeConnection(async () => { entered.TrySetResult(); await finish.Task; }));
+        pool.Register(peer, new FakeConnection(() => { otherClosed.TrySetResult(); return Task.CompletedTask; }));
+        var closing = pool.CloseAsync(CancellationToken.None);
+        try { await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)); await otherClosed.Task.WaitAsync(TimeSpan.FromSeconds(2)); Assert.False(closing.IsCompleted); }
+        finally { finish.TrySetResult(); await closing; }
+    }
+    [Fact]
+    public async Task Registration_and_rollback_errors_are_both_retained()
+    {
+        var peer = PeerId.Parse("remote"); var sessions = new SessionRegistry(PeerId.Parse("local")); var session = sessions.Open(peer, PluginInstanceId.New());
+        var scope = new OwnedResourceScope(); await scope.StopAsync(CancellationToken.None);
+        var pool = new ConnectionLeasePool(sessions); var owner = pool.Register(peer, new FakeConnection(() => Task.FromException(new IOException("rollback failed"))));
+        var error = await Assert.ThrowsAsync<AggregateException>(() => owner.AcquireAsync(scope, session, PluginInstanceId.New(), Request(peer), CapabilityId.Parse("audio")));
+        Assert.Contains(error.InnerExceptions, e => e is InvalidOperationException); Assert.Contains(error.InnerExceptions, e => e is IOException);
+        Assert.Single(session.GetSnapshot().Connections); await Assert.ThrowsAsync<AggregateException>(() => pool.CloseAsync(CancellationToken.None));
+    }
+    [Fact]
+    public async Task Pool_shutdown_closes_unused_and_shared_connections_and_rejects_new_registration()
+    {
+        var peer = PeerId.Parse("remote"); var sessions = new SessionRegistry(PeerId.Parse("local")); var pool = new ConnectionLeasePool(sessions);
+        var unused = new FakeConnection(); var used = new FakeConnection(); pool.Register(peer, unused);
+        var session = sessions.Open(peer, PluginInstanceId.New()); var scope = new OwnedResourceScope();
+        var lease = await pool.Register(peer, used).AcquireAsync(scope, session, PluginInstanceId.New(), Request(peer), CapabilityId.Parse("audio"));
+        await pool.CloseAsync(CancellationToken.None); await pool.CloseAsync(CancellationToken.None);
+        Assert.Equal(1, unused.CloseCalls); Assert.Equal(1, used.CloseCalls); Assert.Empty(session.GetSnapshot().Connections);
+        Assert.Equal(ConnectionUsePhase.Revoked, lease.GetSnapshot().Phase);
+        Assert.Throws<InvalidOperationException>(() => pool.Register(peer, new FakeConnection()));
+        await scope.StopAsync(CancellationToken.None);
+    }
+    [Fact]
+    public async Task Cancelled_wait_keeps_close_owned_and_does_not_free_binding_early()
+    {
+        var peer = PeerId.Parse("remote"); var sessions = new SessionRegistry(PeerId.Parse("local")); var session = sessions.Open(peer, PluginInstanceId.New());
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wire = new FakeConnection(async () => { entered.TrySetResult(); await finish.Task; }); var pool = new ConnectionLeasePool(sessions);
+        var owner = pool.Register(peer, wire); var scope = new OwnedResourceScope();
+        var lease = await owner.AcquireAsync(scope, session, PluginInstanceId.New(), Request(peer), CapabilityId.Parse("audio"));
+        using var cancelled = new CancellationTokenSource(); var release = lease.ReleaseAsync(cancelled.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)); cancelled.Cancel();
+        try { await Assert.ThrowsAnyAsync<OperationCanceledException>(() => release); Assert.Single(session.GetSnapshot().Connections); }
+        finally { finish.TrySetResult(); }
+        Assert.Equal(ConnectionUsePhase.Released, (await lease.ReleaseAsync(CancellationToken.None)).Phase);
+        Assert.Equal(1, wire.CloseCalls); await scope.StopAsync(CancellationToken.None);
+    }
+    [Fact]
+    public async Task Close_return_without_closed_state_is_quarantined()
+    {
+        var peer = PeerId.Parse("remote"); var sessions = new SessionRegistry(PeerId.Parse("local")); var session = sessions.Open(peer, PluginInstanceId.New());
+        var scope = new OwnedResourceScope(); var wire = new FakeConnection(confirmClosed: false);
+        var lease = await new ConnectionLeasePool(sessions).Register(peer, wire).AcquireAsync(scope, session, PluginInstanceId.New(), Request(peer), CapabilityId.Parse("audio"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => lease.ReleaseAsync(CancellationToken.None));
+        Assert.Equal(ConnectionUsePhase.ReleaseFailed, lease.GetSnapshot().Phase); Assert.Single(session.GetSnapshot().Connections);
+        await Assert.ThrowsAsync<AggregateException>(() => scope.StopAsync(CancellationToken.None));
+    }
+    [Fact]
     public async Task Scope_stop_releases_only_its_usage_and_failed_registration_rolls_back()
     {
         var peer = PeerId.Parse("remote"); var sessions = new SessionRegistry(PeerId.Parse("local"));
@@ -104,13 +180,13 @@ public sealed class ConnectionLeasePoolTests
         await second.ReleaseAsync(CancellationToken.None);
         await firstScope.StopAsync(CancellationToken.None); await secondScope.StopAsync(CancellationToken.None);
     }
-    private sealed class FakeConnection(Func<Task>? close = null) : ITransportConnection
+    private sealed class FakeConnection(Func<Task>? close = null, bool confirmClosed = true) : ITransportConnection
     {
         public ConnectionId Id { get; } = ConnectionId.New();
         public TransportProviderDescriptor Descriptor { get; } = new(TransportProviderId.Parse("test.transport"), TransportDeliveryMode.Message, 1024);
         public TransportConnectionState State { get; private set; } = TransportConnectionState.Connected;
         public int CloseCalls;
-        public async Task CloseAsync(CancellationToken cancellationToken) { Interlocked.Increment(ref CloseCalls); State = TransportConnectionState.Closing; if (close != null) await close(); State = TransportConnectionState.Closed; }
+        public async Task CloseAsync(CancellationToken cancellationToken) { Interlocked.Increment(ref CloseCalls); State = TransportConnectionState.Closing; if (close != null) await close(); if (confirmClosed) State = TransportConnectionState.Closed; }
         public Task<TransportSendReceipt> SendAsync(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken) => throw new NotSupportedException("Lifecycle-only fixture");
         public IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken cancellationToken) => throw new NotSupportedException("Lifecycle-only fixture");
     }

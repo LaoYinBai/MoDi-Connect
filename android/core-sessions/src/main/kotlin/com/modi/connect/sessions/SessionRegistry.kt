@@ -29,6 +29,7 @@ class SessionRegistry(private val local: PeerId) : ISessionDirectory {
                 businesses = Collections.unmodifiableList(session.businesses.filter { it.ownerId == caller })) }))
         }
     }
+    internal fun owns(session: SessionHandle): Boolean = synchronized(gate) { sessions[session.getSnapshot().id] === session }
     private fun validatePeer(peer: PeerId) { require(PeerId.tryParse(peer.value) != null && peer.value.none(Char::isISOControl)) }
     class SessionHandle internal constructor(private val registry: SessionRegistry, private val id: SessionId,
         private val local: PeerId, private val remote: PeerId, private val owner: PluginInstanceId) {
