@@ -11,6 +11,37 @@ namespace MoDi.Transports.Lan.Windows.Tests;
 public sealed class LanDnsSdDiscoveryTests(ITestOutputHelper output)
 {
     [Fact]
+    public async Task Lost_service_cancels_owned_lookup_and_rediscovery_waits_for_its_terminal_before_resolving_again()
+    {
+        var first = new TaskCompletionSource<LanDnsSdEndpoint?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<LanDnsSdEndpoint?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken firstToken = default; var calls = 0;
+        var api = new FakeApi { ResolveOperation = (_, token) => { if (Interlocked.Increment(ref calls) == 1) { firstToken = token; entered.SetResult(); return first.Task; } enteredAgain.SetResult(); return second.Task; } };
+        var discovery = new LanDnsSdDiscovery(api); await discovery.StartAsync();
+        try
+        {
+            api.Found(new("one._modi._udp.local", TimeSpan.FromMinutes(1))); await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            api.Found(new("one._modi._udp.local", TimeSpan.Zero)); Assert.True(firstToken.IsCancellationRequested);
+            api.Found(new("one._modi._udp.local", TimeSpan.FromMinutes(1))); Assert.Equal(1, discovery.OwnedResolutionCount);
+            first.SetResult(new(IPAddress.Loopback, 1111)); await enteredAgain.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Empty(await discovery.DiscoverAsync(default)); second.SetResult(new(IPAddress.Loopback, 2222));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while ((await discovery.DiscoverAsync(deadline.Token)).Count == 0) await Task.Delay(1, deadline.Token);
+            Assert.Equal("udp://127.0.0.1:2222", Assert.Single(await discovery.DiscoverAsync(default)).Endpoint.Value);
+        }
+        finally { first.TrySetResult(null); second.TrySetResult(null); api.BrowseClosed.TrySetResult(); await discovery.DisposeAsync(); }
+    }
+    [Fact]
+    public async Task Duplicate_service_announcements_do_not_consume_multiple_native_resolution_slots()
+    {
+        var api = new FakeApi(); var discovery = new LanDnsSdDiscovery(api); await discovery.StartAsync();
+        for (var i = 0; i < 32; i++) api.Found(new(i % 2 == 0 ? "one._modi._udp.local" : "ONE._MODI._UDP.LOCAL", TimeSpan.FromMinutes(1)));
+        try { Assert.Equal(1, discovery.OwnedResolutionCount); }
+        finally { api.Resolution.TrySetResult(null); api.BrowseClosed.TrySetResult(); await discovery.DisposeAsync(); }
+    }
+    [Fact]
     public async Task Configured_host_advertises_only_its_actual_bound_listener_and_releases_registration()
     {
         var nic = NetworkInterface.GetAllNetworkInterfaces().First(n => n.OperationalStatus == OperationalStatus.Up &&
@@ -162,11 +193,12 @@ public sealed class LanDnsSdDiscoveryTests(ITestOutputHelper output)
         public TaskCompletionSource BrowseClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<LanDnsSdEndpoint?> Resolution = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int ResolveCount;
+        public Func<string, CancellationToken, Task<LanDnsSdEndpoint?>>? ResolveOperation;
         public bool BlockBrowse;
         public readonly ManualResetEventSlim AllowBrowse = new();
         public readonly TaskCompletionSource BrowseEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IAsyncDisposable Browse(Action<LanDnsSdService> found, Action<Exception> failed) { Found = found; BrowseEntered.TrySetResult(); if (BlockBrowse) Assert.True(AllowBrowse.Wait(TimeSpan.FromSeconds(5))); return new Lease(BrowseClosed.Task); }
-        public Task<LanDnsSdEndpoint?> ResolveAsync(string name, CancellationToken cancellationToken = default) { Interlocked.Increment(ref ResolveCount); Resolving.TrySetResult(); return Resolution.Task; }
+        public Task<LanDnsSdEndpoint?> ResolveAsync(string name, CancellationToken cancellationToken = default) { Interlocked.Increment(ref ResolveCount); Resolving.TrySetResult(); return ResolveOperation?.Invoke(name, cancellationToken) ?? Resolution.Task; }
         private sealed class Lease(Task closed) : IAsyncDisposable { public ValueTask DisposeAsync() => new(closed); }
     }
 }

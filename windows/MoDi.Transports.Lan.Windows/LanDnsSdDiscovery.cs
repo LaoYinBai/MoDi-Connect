@@ -10,7 +10,7 @@ public sealed class LanDnsSdDiscovery(ILanDnsSdOperations native) : ITransportDi
 {
     private readonly object _gate = new();
     private readonly LanServiceObservations _observations = new();
-    private readonly HashSet<Task> _resolving = [];
+    private readonly Dictionary<string, Resolution> _resolving = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _stopResolutions = new();
     private LanServiceObservations.Epoch? _epoch;
     private IAsyncDisposable? _browse;
@@ -20,6 +20,7 @@ public sealed class LanDnsSdDiscovery(ILanDnsSdOperations native) : ITransportDi
     private LanDnsSdState _state;
     public LanDnsSdState State { get { lock (_gate) return _state; } }
     public long ResolutionFailures => Interlocked.Read(ref _resolutionFailures);
+    internal int OwnedResolutionCount { get { lock (_gate) return _resolving.Count; } }
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -49,35 +50,56 @@ public sealed class LanDnsSdDiscovery(ILanDnsSdOperations native) : ITransportDi
     private void Found(LanDnsSdService service)
     {
         if (!ValidName(service.Name)) return;
-        TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        LanServiceObservations.Epoch.Lookup lookup;
+        var key = service.Name.ToLowerInvariant(); // DNS names are case-insensitive; display text remains original.
+        Resolution? operation = null, cancel = null;
         lock (_gate)
         {
             if (_state is not (LanDnsSdState.Starting or LanDnsSdState.Active)) return;
-            var key = service.Name.ToLowerInvariant(); // DNS names are case-insensitive; display text remains original.
-            if (service.TimeToLive <= TimeSpan.Zero) { _epoch!.Lost(key); return; }
-            if (_resolving.Count >= 16) return;
-            try { lookup = _epoch!.BeginLookup(key); } catch (InvalidOperationException) { return; }
-            _resolving.Add(finished.Task);
+            if (service.TimeToLive <= TimeSpan.Zero)
+            {
+                _epoch!.Lost(key);
+                if (_resolving.TryGetValue(key, out cancel)) { cancel.Invalidated = true; cancel.Next = null; }
+            }
+            else if (_resolving.TryGetValue(key, out var current))
+            {
+                if (current.Invalidated) current.Next = service; // replace only after the old native operation terminates
+                return;
+            }
+            else
+            {
+                if (_resolving.Count >= 16) return;
+                LanServiceObservations.Epoch.Lookup lookup;
+                try { lookup = _epoch!.BeginLookup(key); } catch (InvalidOperationException) { return; }
+                operation = new(lookup, _stopResolutions.Token); _resolving.Add(key, operation);
+            }
         }
+        cancel?.RequestCancel();
+        if (operation == null) return;
+        var owned = operation;
         _ = Task.Run(async () =>
         {
             try
             {
                 bool active; lock (_gate) active = _state is LanDnsSdState.Starting or LanDnsSdState.Active;
-                if (!active) { lookup.Cancel(); return; }
-                var endpoint = await native.ResolveAsync(service.Name, _stopResolutions.Token).ConfigureAwait(false);
-                if (endpoint == null) { lookup.Cancel(); return; }
-                lookup.Resolve(TransportEndpoint.Parse($"udp://{endpoint.Address}:{endpoint.Port}"),
+                if (!active) { owned.Lookup.Cancel(); return; }
+                var endpoint = await native.ResolveAsync(service.Name, owned.Token).ConfigureAwait(false);
+                if (endpoint == null) { owned.Lookup.Cancel(); return; }
+                owned.Lookup.Resolve(TransportEndpoint.Parse($"udp://{endpoint.Address}:{endpoint.Port}"),
                     service.Name[..^"._modi._udp.local".Length], service.TimeToLive > TimeSpan.FromMinutes(10) ? TimeSpan.FromMinutes(10) : service.TimeToLive);
             }
-            catch (OperationCanceledException) when (_stopResolutions.IsCancellationRequested) { lookup.Cancel(); }
+            catch (OperationCanceledException) when (owned.Token.IsCancellationRequested) { owned.Lookup.Cancel(); }
             catch (Exception error)
             {
-                lookup.Cancel(); Interlocked.Increment(ref _resolutionFailures);
+                owned.Lookup.Cancel(); Interlocked.Increment(ref _resolutionFailures);
                 System.Diagnostics.Trace.TraceWarning("LAN DNS-SD resolution failed ({0})", error.GetType().Name);
             } // one failed DNS resolution does not fail other candidates; never report it connected
-            finally { lock (_gate) _resolving.Remove(finished.Task); finished.TrySetResult(); }
+            finally
+            {
+                owned.Dispose(); LanDnsSdService? next;
+                lock (_gate) { _resolving.Remove(key); next = _state is LanDnsSdState.Starting or LanDnsSdState.Active ? owned.Next : null; }
+                owned.Finished.TrySetResult();
+                if (next != null) Found(next);
+            }
         });
     }
     internal static bool ValidName(string? name) => name is { Length: > 17 and <= 145 } &&
@@ -96,7 +118,7 @@ public sealed class LanDnsSdDiscovery(ILanDnsSdOperations native) : ITransportDi
                 if (starting != null) try { await starting.ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
                 IAsyncDisposable? browse; lock (_gate) browse = _browse;
                 if (browse != null) try { await browse.DisposeAsync().ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
-                Task[] pending; lock (_gate) pending = _resolving.ToArray();
+                Task[] pending; lock (_gate) pending = _resolving.Values.Select(item => item.Finished.Task).ToArray();
                 await Task.WhenAll(pending).ConfigureAwait(false);
                 _stopResolutions.Dispose();
                 lock (_gate)
@@ -107,5 +129,21 @@ public sealed class LanDnsSdDiscovery(ILanDnsSdOperations native) : ITransportDi
                 if (errors.Count != 0) throw new AggregateException("DNS-SD cleanup failed", errors);
             }));
         }
+    }
+    private sealed class Resolution : IDisposable
+    {
+        private readonly object _gate = new();
+        private readonly CancellationTokenSource _stop;
+        private bool _disposed;
+        internal CancellationToken Token { get; }
+        internal readonly LanServiceObservations.Epoch.Lookup Lookup;
+        internal readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool Invalidated;
+        internal LanDnsSdService? Next;
+        // Retain the token value: querying a disposed source's Token property is not permitted.
+        internal Resolution(LanServiceObservations.Epoch.Lookup lookup, CancellationToken stop)
+        { _stop = CancellationTokenSource.CreateLinkedTokenSource(stop); Token = _stop.Token; Lookup = lookup; }
+        internal void RequestCancel() { lock (_gate) if (!_disposed) _stop.Cancel(); }
+        public void Dispose() { lock (_gate) { if (_disposed) return; _disposed = true; _stop.Dispose(); } }
     }
 }
