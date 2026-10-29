@@ -20,4 +20,15 @@ public sealed class UsbMigrationBoundaryTests
         foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Transports.Usb"), "*.cs"))
             Assert.Empty(NextCoreDependencyPolicy.Violations("Usb", File.ReadAllText(path)));
     }
+
+    [Fact]
+    public void Independent_android_usb_is_a_portable_sdk_consumer_without_an_app_reference()
+    {
+        var build = File.ReadAllText(RepositoryLayout.Resolve("android/transport-usb/build.gradle.kts"));
+        Assert.Contains("api(project(\":core-contracts\"))", build);
+        Assert.DoesNotContain("com.android", build);
+        Assert.DoesNotContain("project(\":app\")", build);
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/transport-usb/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("Usb", File.ReadAllText(path)));
+    }
 }
