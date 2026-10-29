@@ -10,7 +10,7 @@ import java.util.Collections
 import java.util.UUID
 
 enum class RememberedPeerPolicy { Remembered, Revoked }
-enum class RecoveryPhase { Allowed, Attempting, Exhausted, Stopped, Revoked, Succeeded }
+enum class RecoveryPhase { Allowed, Attempting, Exhausted, Stopped, Revoked, Succeeded, CleanupBlocked }
 data class StoredPeer(val id: String, val alias: String?, val policy: RememberedPeerPolicy)
 data class StoredRecovery(val scope: String, val peer: String, val provider: String, val cycle: UUID, val attempts: Int,
     val phase: RecoveryPhase, val notificationClaimed: Boolean)
@@ -62,12 +62,13 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
     }
     fun revoke(peer: PeerId): Unit = synchronized(gate) {
         ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
-        commit(state.copy(peers = state.peers.filter { it.id != peer.value } + StoredPeer(peer.value, null, RememberedPeerPolicy.Revoked),
-            recoveries = state.recoveries.map { if (it.peer == peer.value) it.copy(phase = RecoveryPhase.Revoked) else it }))
+        commit(state.copy(peers = state.peers.filter { it.id != peer.value } + StoredPeer(peer.value, state.peers.singleOrNull { it.id == peer.value }?.alias, RememberedPeerPolicy.Revoked),
+            recoveries = state.recoveries.map { if (it.peer == peer.value && it.phase != RecoveryPhase.CleanupBlocked) it.copy(phase = RecoveryPhase.Revoked) else it }))
     }
     /** Only an independently authorized manual connection may reset a cycle; never a discovery callback. */
     fun beginManualRecovery(scope: String, peer: PeerId, provider: TransportProviderId): UUID = synchronized(gate) {
         ensureActive(); check(state.peers.any { it.id == peer.value && it.policy == RememberedPeerPolicy.Remembered }) { "No remembered peer policy" }
+        check(state.recoveries.none { it.scope == scope && it.phase == RecoveryPhase.CleanupBlocked }) { "Manual retry cannot bypass incomplete cleanup" }
         val record = StoredRecovery(scope, peer.value, provider.value, UUID.randomUUID(), 0, RecoveryPhase.Allowed, false)
         commit(state.copy(recoveries = state.recoveries.filter { it.scope != scope } + record)); record.cycle
     }
@@ -82,7 +83,10 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
         check(attempt.owner === this && current.cycle == attempt.record.cycle && current.attempts == attempt.record.attempts && current.phase == RecoveryPhase.Attempting) { "Late or foreign recovery result" }
         replace(current.copy(phase = if (succeeded) RecoveryPhase.Succeeded else if (current.attempts >= 5) RecoveryPhase.Exhausted else RecoveryPhase.Allowed))
     }
-    fun stopRecovery(scope: String): Unit = synchronized(gate) { ensureActive(); replace(find(scope).copy(phase = RecoveryPhase.Stopped)) }
+    fun stopRecovery(scope: String): Unit = synchronized(gate) {
+        ensureActive(); val current = find(scope); replace(current.copy(phase = if (current.phase == RecoveryPhase.CleanupBlocked) RecoveryPhase.CleanupBlocked else RecoveryPhase.Stopped))
+    }
+    fun blockRecoveryForCleanup(scope: String): Unit = synchronized(gate) { ensureActive(); replace(find(scope).copy(phase = RecoveryPhase.CleanupBlocked)) }
     fun tryClaimExhaustedNotification(scope: String): Boolean = synchronized(gate) {
         ensureActive(); val current = find(scope)
         if (current.phase != RecoveryPhase.Exhausted || current.notificationClaimed) return@synchronized false

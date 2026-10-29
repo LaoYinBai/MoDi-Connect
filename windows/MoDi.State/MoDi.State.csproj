@@ -1,4 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../MoDi.App.Contracts/MoDi.App.Contracts.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../MoDi.App.Contracts/MoDi.App.Contracts.csproj" /><ProjectReference Include="../MoDi.Peers/MoDi.Peers.csproj" /></ItemGroup>
 </Project>

@@ -12,13 +12,13 @@ public sealed class PeerDirectory : IPeerDirectory
     private readonly Func<DateTimeOffset> _clock;
     private readonly PeerUpdateHub _updates;
     private bool _closed;
-    private readonly Dictionary<PeerId, string?> _peers = [];
-    private readonly Dictionary<PeerId, PeerTrustState> _trust = [];
+    private readonly IPeerMemoryStore _memory;
     private readonly Dictionary<TransportProviderId, Source> _sources = [];
     private readonly Dictionary<(TransportProviderId, string), Observation> _observations = [];
     private long _revision;
     private readonly Dictionary<Guid, ConfirmedPeerTarget> _targets = [];
-    public PeerDirectory(Func<DateTimeOffset>? clock = null) { _clock = clock ?? (() => DateTimeOffset.UtcNow); _updates = new(_gate, GetSnapshot); }
+    public PeerDirectory(Func<DateTimeOffset>? clock = null, IPeerMemoryStore? memory = null)
+    { _clock = clock ?? (() => DateTimeOffset.UtcNow); _memory = memory ?? new InMemoryPeerMemoryStore(); _updates = new(_gate, GetSnapshot); }
 
     public Source OpenSource(TransportProviderId provider)
     {
@@ -42,8 +42,7 @@ public sealed class PeerDirectory : IPeerDirectory
         lock (_gate)
         {
             EnsureOpen();
-            if (_peers.Count >= 256 && !_peers.ContainsKey(id)) throw new InvalidOperationException("Peer budget exceeded");
-            _peers[id] = alias; _trust[id] = PeerTrustState.Remembered; Changed();
+            _memory.Remember(id, alias); Changed();
         }
     }
     public void RevokePeer(PeerId id)
@@ -52,8 +51,8 @@ public sealed class PeerDirectory : IPeerDirectory
         lock (_gate)
         {
             EnsureOpen();
-            if (!_peers.ContainsKey(id)) return;
-            _trust[id] = PeerTrustState.Revoked; Changed();
+            if (!_memory.GetPeers().Any(peer => peer.Id == id)) return;
+            _memory.Revoke(id); Changed();
         }
     }
     public Guid ConfirmTarget(PluginInstanceId owner, Guid observationId)
@@ -112,8 +111,7 @@ public sealed class PeerDirectory : IPeerDirectory
                 item.Id == target.ObservationId && item.Generation == target.Generation && item.Endpoint == target.Endpoint &&
                 item.ClaimedPeer == target.ExpectedPeer)
                 ? TargetAvailability.Available : TargetAvailability.Unavailable }).ToArray();
-            return new(_revision, Array.AsReadOnly(_peers.OrderBy(item => item.Key.Value, StringComparer.Ordinal)
-                    .Select(item => new KnownPeerSnapshot(item.Key, item.Value, _trust[item.Key])).ToArray()),
+            return new(_revision, _memory.GetPeers(),
                 Array.AsReadOnly(observations), Array.AsReadOnly(targets));
     }
     public IPeerUpdates CreateUpdatesView(PluginInstanceId caller, IResourceScope resources)
@@ -133,7 +131,7 @@ public sealed class PeerDirectory : IPeerDirectory
             if (_closed) return;
             _closed = true;
             foreach (var source in _sources.Values) source.Closed = true;
-            _observations.Clear(); Changed(); _updates.Close();
+            _observations.Clear(); try { Changed(); } finally { _updates.Close(); }
         }
     }
     private void Changed()

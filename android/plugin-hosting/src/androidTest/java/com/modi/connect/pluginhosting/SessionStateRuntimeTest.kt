@@ -9,6 +9,10 @@ import com.modi.connect.core.transports.*
 import com.modi.connect.runtime.*
 import com.modi.connect.sessions.*
 import com.modi.connect.state.NextCoreStateStore
+import com.modi.connect.state.StatePeerMemoryStore
+import com.modi.connect.peers.PeerDirectory
+import com.modi.connect.peers.PeerDirectoryPlugin
+import com.modi.connect.core.peers.PeerTrustState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import org.junit.Assert.*
@@ -20,6 +24,24 @@ import java.util.UUID
 /** Real ART and private test-app storage. Controlled connection lifecycle, not radio or dual-device I/O. */
 @RunWith(AndroidJUnit4::class)
 class SessionStateRuntimeTest {
+    @Test fun peerCoreUsesDurablePolicyWithoutRestoringDiscoveryOnART(): Unit = runBlocking {
+        val root = testRoot(); val peer = PeerId.parse("remote")
+        try {
+            NextCoreStateStore.open(root).use { store ->
+                val directory = PeerDirectory(StatePeerMemoryStore(store)); val core = PeerDirectoryPlugin(directory)
+                val host = PluginRuntimeHost(listOf(HostPluginDefinition(PeerDirectoryPlugin.declaration, { core })))
+                try {
+                    host.initialize(); directory.rememberPeer(peer, "Phone"); directory.revokePeer(peer)
+                    directory.openSource(TransportProviderId.parse("test.offline")).use { it.observe("one", 1, TransportEndpoint.parse("opaque:new"), "Phone", peer) }
+                    assertEquals(PeerTrustState.Revoked, directory.getSnapshot().peers.single().trust)
+                } finally { host.shutdown() }
+            }
+            NextCoreStateStore.open(root).use { store ->
+                val facts = PeerDirectory(StatePeerMemoryStore(store)).getSnapshot(); assertEquals(PeerTrustState.Revoked, facts.peers.single().trust)
+                assertTrue(facts.observations.isEmpty()); assertTrue(facts.targets.isEmpty())
+            }
+        } finally { root.deleteRecursively() }
+    }
     @Test fun sessionPluginAndTwoConsumersRespectIndependentOwnershipOnART(): Unit = runBlocking {
         assertEquals("0.1.5", PluginApiMetadata.version)
         val peer = PeerId.parse("remote"); val sessions = SessionRegistry(PeerId.parse("local")); val pool = ConnectionLeasePool(sessions)

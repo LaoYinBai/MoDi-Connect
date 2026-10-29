@@ -6,7 +6,7 @@ using MoDi.App.Contracts.Plugins;
 namespace MoDi.State;
 
 public enum RememberedPeerPolicy { Remembered, Revoked }
-public enum RecoveryPhase { Allowed, Attempting, Exhausted, Stopped, Revoked, Succeeded }
+public enum RecoveryPhase { Allowed, Attempting, Exhausted, Stopped, Revoked, Succeeded, CleanupBlocked }
 public sealed record StoredPeer([property: JsonRequired] string Id, [property: JsonRequired] string? Alias, [property: JsonRequired] RememberedPeerPolicy Policy);
 public sealed record StoredRecovery([property: JsonRequired] string Scope, [property: JsonRequired] string Peer, [property: JsonRequired] string Provider,
     [property: JsonRequired] Guid Cycle, [property: JsonRequired] int Attempts, [property: JsonRequired] RecoveryPhase Phase, [property: JsonRequired] bool NotificationClaimed);
@@ -85,8 +85,9 @@ public sealed class NextCoreStateStore : IDisposable
         {
             EnsureActive(); ValidatePeer(peer.Value); if (peer.Value == _state.LocalPeer) throw new ArgumentException("Local peer is not a remote");
             Commit(_state with {
-                Peers = _state.Peers.Where(item => item.Id != peer.Value).Append(new(peer.Value, null, RememberedPeerPolicy.Revoked)).ToArray(),
-                Recoveries = _state.Recoveries.Select(item => item.Peer == peer.Value ? item with { Phase = RecoveryPhase.Revoked } : item).ToArray() });
+                Peers = _state.Peers.Where(item => item.Id != peer.Value).Append(new(peer.Value,
+                    _state.Peers.SingleOrDefault(item => item.Id == peer.Value)?.Alias, RememberedPeerPolicy.Revoked)).ToArray(),
+                Recoveries = _state.Recoveries.Select(item => item.Peer == peer.Value && item.Phase != RecoveryPhase.CleanupBlocked ? item with { Phase = RecoveryPhase.Revoked } : item).ToArray() });
         }
     }
     /// <summary>Only an independently authorized manual connection command may create/reset a cycle. Discovery must not call this.</summary>
@@ -96,6 +97,8 @@ public sealed class NextCoreStateStore : IDisposable
         {
             EnsureActive(); if (!_state.Peers.Any(item => item.Id == peer.Value && item.Policy == RememberedPeerPolicy.Remembered))
                 throw new InvalidOperationException("No remembered peer policy for this recovery");
+            if (_state.Recoveries.Any(item => item.Scope == scope && item.Phase == RecoveryPhase.CleanupBlocked))
+                throw new InvalidOperationException("Manual retry cannot bypass incomplete cleanup");
             var record = new StoredRecovery(scope, peer.Value, provider.Value, Guid.NewGuid(), 0, RecoveryPhase.Allowed, false);
             Commit(_state with { Recoveries = _state.Recoveries.Where(item => item.Scope != scope).Append(record).ToArray() }); return record.Cycle;
         }
@@ -121,7 +124,11 @@ public sealed class NextCoreStateStore : IDisposable
             Replace(current with { Phase = succeeded ? RecoveryPhase.Succeeded : current.Attempts >= 5 ? RecoveryPhase.Exhausted : RecoveryPhase.Allowed });
         }
     }
-    public void StopRecovery(string scope) { lock (_gate) { EnsureActive(); Replace(Find(scope) with { Phase = RecoveryPhase.Stopped }); } }
+    public void StopRecovery(string scope)
+    {
+        lock (_gate) { EnsureActive(); var current = Find(scope); Replace(current with { Phase = current.Phase == RecoveryPhase.CleanupBlocked ? RecoveryPhase.CleanupBlocked : RecoveryPhase.Stopped }); }
+    }
+    public void BlockRecoveryForCleanup(string scope) { lock (_gate) { EnsureActive(); Replace(Find(scope) with { Phase = RecoveryPhase.CleanupBlocked }); } }
     public bool TryClaimExhaustedNotification(string scope)
     {
         lock (_gate)

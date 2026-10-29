@@ -1,12 +1,57 @@
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
 using MoDi.State;
+using MoDi.Peers;
+using MoDi.App.Contracts.Peers;
 using Xunit;
 
 namespace MoDi.Runtime.Tests;
 
 public sealed class NextCoreStateStoreTests
 {
+    [Fact]
+    public void Cleanup_block_survives_restart_and_does_not_consume_or_reset_another_scope()
+    {
+        using var root = new TestRoot(); var peer = PeerId.Parse("remote"); var provider = TransportProviderId.Parse("transport.lan");
+        using (var store = NextCoreStateStore.Open(root.Path))
+        {
+            store.Remember(peer, null); store.BeginManualRecovery("connection.audio", peer, provider); store.BeginManualRecovery("connection.file", peer, provider);
+            store.BlockRecoveryForCleanup("connection.audio"); Assert.Null(store.TryReserveAttempt("connection.audio")); Assert.NotNull(store.TryReserveAttempt("connection.file"));
+        }
+        using var reopened = NextCoreStateStore.Open(root.Path); Assert.Null(reopened.TryReserveAttempt("connection.audio"));
+        reopened.StopRecovery("connection.audio"); reopened.Revoke(peer); reopened.Remember(peer, null);
+        Assert.Throws<InvalidOperationException>(() => reopened.BeginManualRecovery("connection.audio", peer, provider));
+        Assert.Equal(RecoveryPhase.CleanupBlocked, reopened.GetSnapshot().Recoveries.Single(item => item.Scope == "connection.audio").Phase);
+        Assert.Equal(1, reopened.GetSnapshot().Recoveries.Single(item => item.Scope == "connection.file").Attempts);
+    }
+    [Fact]
+    public void Peer_commands_use_durable_policy_and_restart_does_not_restore_discovery_or_grant_trust()
+    {
+        using var root = new TestRoot(); var peer = PeerId.Parse("remote");
+        using (var store = NextCoreStateStore.Open(root.Path))
+        {
+            var directory = new PeerDirectory(memory: new StatePeerMemoryStore(store)); directory.RememberPeer(peer, "Phone");
+            store.BeginManualRecovery("connection.primary", peer, TransportProviderId.Parse("transport.lan")); directory.RevokePeer(peer);
+            Assert.Equal(RecoveryPhase.Revoked, Assert.Single(store.GetSnapshot().Recoveries).Phase);
+            Assert.Equal("Phone", Assert.Single(store.GetSnapshot().Peers).Alias);
+            using var source = directory.OpenSource(TransportProviderId.Parse("transport.lan"));
+            source.Observe("one", 1, TransportEndpoint.Parse("opaque:new-address"), "Phone", peer);
+            Assert.Equal(PeerTrustState.Revoked, Assert.Single(directory.GetSnapshot().Peers).Trust); directory.Close();
+        }
+        using (var store = NextCoreStateStore.Open(root.Path))
+        {
+            var directory = new PeerDirectory(memory: new StatePeerMemoryStore(store)); var facts = directory.GetSnapshot();
+            Assert.Equal(PeerTrustState.Revoked, Assert.Single(facts.Peers).Trust); Assert.Empty(facts.Observations); Assert.Empty(facts.Targets);
+        }
+    }
+    [Fact]
+    public void Failed_policy_commit_does_not_publish_false_in_memory_revocation()
+    {
+        using var root = new TestRoot(); using var store = NextCoreStateStore.Open(root.Path); var directory = new PeerDirectory(memory: new StatePeerMemoryStore(store));
+        var peer = PeerId.Parse("remote"); directory.RememberPeer(peer, "Phone"); Directory.CreateDirectory(Path.Combine(root.Path, "nextcore2", "state.json.new"));
+        Assert.Throws<UnauthorizedAccessException>(() => directory.RevokePeer(peer));
+        Assert.Throws<InvalidOperationException>(() => directory.GetSnapshot());
+    }
     [Fact]
     public void Successful_attempt_ends_cycle_and_old_process_token_has_no_authority()
     {

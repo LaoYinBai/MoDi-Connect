@@ -2,12 +2,50 @@ package com.modi.connect.state
 
 import com.modi.connect.core.connectivity.PeerId
 import com.modi.connect.core.plugins.TransportProviderId
+import com.modi.connect.peers.PeerDirectory
+import com.modi.connect.core.peers.PeerTrustState
+import com.modi.connect.core.connectivity.TransportEndpoint
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
 class NextCoreStateStoreTest {
+    @Test fun `cleanup block survives restart without consuming another scope`() = withRoot { root ->
+        val peer = PeerId.parse("remote"); val provider = TransportProviderId.parse("transport.lan")
+        NextCoreStateStore.open(root).use { store ->
+            store.remember(peer, null); store.beginManualRecovery("connection.audio", peer, provider); store.beginManualRecovery("connection.file", peer, provider)
+            store.blockRecoveryForCleanup("connection.audio"); assertNull(store.tryReserveAttempt("connection.audio")); assertNotNull(store.tryReserveAttempt("connection.file"))
+        }
+        NextCoreStateStore.open(root).use { store ->
+            assertNull(store.tryReserveAttempt("connection.audio")); assertEquals(RecoveryPhase.CleanupBlocked, store.getSnapshot().recoveries.single { it.scope == "connection.audio" }.phase)
+            store.stopRecovery("connection.audio"); store.revoke(peer); store.remember(peer, null)
+            assertThrows(IllegalStateException::class.java) { store.beginManualRecovery("connection.audio", peer, provider) }
+            assertEquals(1, store.getSnapshot().recoveries.single { it.scope == "connection.file" }.attempts)
+        }
+    }
+    @Test fun `peer commands persist and rediscovery never grants revoked trust`() = withRoot { root ->
+        val peer = PeerId.parse("remote")
+        NextCoreStateStore.open(root).use { store ->
+            val directory = PeerDirectory(StatePeerMemoryStore(store)); directory.rememberPeer(peer, "Phone")
+            store.beginManualRecovery("connection.primary", peer, TransportProviderId.parse("transport.lan")); directory.revokePeer(peer)
+            assertEquals(RecoveryPhase.Revoked, store.getSnapshot().recoveries.single().phase)
+            assertEquals("Phone", store.getSnapshot().peers.single().alias)
+            directory.openSource(TransportProviderId.parse("transport.lan")).use { source -> source.observe("one", 1, TransportEndpoint.parse("opaque:new-address"), "Phone", peer) }
+            assertEquals(PeerTrustState.Revoked, directory.getSnapshot().peers.single().trust); directory.close()
+        }
+        NextCoreStateStore.open(root).use { store ->
+            val facts = PeerDirectory(StatePeerMemoryStore(store)).getSnapshot(); assertEquals(PeerTrustState.Revoked, facts.peers.single().trust)
+            assertTrue(facts.observations.isEmpty()); assertTrue(facts.targets.isEmpty())
+        }
+    }
+    @Test fun `failed policy commit never publishes false in memory revocation`() = withRoot { root ->
+        NextCoreStateStore.open(root).use { store ->
+            val directory = PeerDirectory(StatePeerMemoryStore(store)); val peer = PeerId.parse("remote"); directory.rememberPeer(peer, "Phone")
+            check(File(root, "nextcore2/state.json.new").mkdir()); assertTrue(runCatching { directory.revokePeer(peer) }.isFailure)
+            assertThrows(IllegalStateException::class.java) { directory.getSnapshot() }
+        }
+    }
     @Test fun `success ends cycle and old process token has no authority`() = withRoot { root ->
         val peer = PeerId.parse("remote"); val provider = TransportProviderId.parse("transport.lan")
         val old = NextCoreStateStore.open(root).use { store -> store.remember(peer, "Phone"); store.beginManualRecovery("connection.primary", peer, provider); store.tryReserveAttempt("connection.primary")!! }
