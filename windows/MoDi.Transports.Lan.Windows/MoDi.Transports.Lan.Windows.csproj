@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../MoDi.Transports.Lan/MoDi.Transports.Lan.csproj" /></ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="MoDi.Transports.Lan.Windows.Tests" /></ItemGroup>
+</Project>

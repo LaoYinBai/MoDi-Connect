@@ -11,6 +11,8 @@
   <Project Path="MoDi.State/MoDi.State.csproj" />
   <Project Path="MoDi.Transports.Lan/MoDi.Transports.Lan.csproj" />
   <Project Path="MoDi.Transports.Lan.Tests/MoDi.Transports.Lan.Tests.csproj" />
+  <Project Path="MoDi.Transports.Lan.Windows/MoDi.Transports.Lan.Windows.csproj" />
+  <Project Path="MoDi.Transports.Lan.Windows.Tests/MoDi.Transports.Lan.Windows.Tests.csproj" />
   <Project Path="MoDi.Presentation.Tests/MoDi.Presentation.Tests.csproj" />
   <Project Path="MoDi.Presentation/MoDi.Presentation.csproj" />
   <Project Path="MoDi.Runtime.Tests/MoDi.Runtime.Tests.csproj" />
