@@ -8,6 +8,9 @@ import com.modi.connect.runtime.OwnedResourceScope
 import com.modi.connect.sessions.ConnectionLeasePool
 import com.modi.connect.sessions.SessionRegistry
 import com.modi.connect.transports.lan.LanUdpConnector
+import com.modi.connect.transports.lan.LanTransportPlugin
+import com.modi.connect.runtime.PluginRuntimeHost
+import com.modi.connect.runtime.HostPluginDefinition
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
@@ -18,6 +21,21 @@ import java.net.*
 /** Actual Android UDP sockets, confined to device loopback. Not cross-device LAN or authenticated protocol. */
 @RunWith(AndroidJUnit4::class)
 class LanRawRuntimeTest {
+    @Test fun transportPluginHostOwnsRealSocketAndRejectsHotUnloadOnART(): Unit = runBlocking {
+        server().use { server ->
+            val plugin = LanTransportPlugin(); val host = PluginRuntimeHost(emptyList())
+            host.registerExternal(HostPluginDefinition(LanTransportPlugin.declaration, { plugin }))
+            try {
+                host.initialize(); val wire = plugin.connect(request(server))
+                assertTrue(runCatching { host.deactivateExternal(LanTransportPlugin.declaration.id) }.isFailure)
+                assertEquals(TransportConnectionState.Connected, wire.state)
+                wire.send(byteArrayOf(1, 2)); val (data, address) = receive(server); assertArrayEquals(byteArrayOf(1, 2), data)
+                server.send(DatagramPacket(byteArrayOf(3), 1, address)); assertArrayEquals(byteArrayOf(3), withTimeout(5000) { wire.receive().first() })
+                host.shutdown(); assertEquals(TransportConnectionState.Closed, wire.state); DatagramSocket(address).close()
+                assertTrue(runCatching { plugin.connect(request(server)) }.isFailure)
+            } finally { host.shutdown() }
+        }
+    }
     @Test fun sharedPhysicalSocketSurvivesOneUsageReleaseOnART(): Unit = runBlocking {
         server().use { server ->
             val wire = LanUdpConnector().connect(request(server)); val firstScope = OwnedResourceScope(); val secondScope = OwnedResourceScope()

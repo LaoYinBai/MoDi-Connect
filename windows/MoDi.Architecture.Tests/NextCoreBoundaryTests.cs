@@ -22,6 +22,8 @@ public sealed class NextCoreBoundaryTests
     [InlineData("Lan", "using MoDi.Protocol; class LanConnection { }")]
     [InlineData("Lan", "import com.modi.connect.core.factory.PlatformFactory")]
     [InlineData("P2p", "import com.modi.protocol.ITransport")]
+    [InlineData("Lan", "namespace MoDi.Core { class WrongLayer {} }")]
+    [InlineData("Lan", "class WrongLayer { MoDi.Core.LegacyFactory value; }")]
     public void Illegal_dependency_fixture_is_rejected(string role, string source)
     {
         Assert.NotEmpty(NextCoreDependencyPolicy.Violations(role, source));
@@ -31,6 +33,7 @@ public sealed class NextCoreBoundaryTests
     [InlineData("Business", "using MoDi.App.Contracts.Channels; class AudioPlugin { }")]
     [InlineData("Lan", "using System.Net.Sockets; class LanConnection { }")]
     [InlineData("P2p", "using System.Net.Sockets; class P2pConnection { }")]
+    [InlineData("Lan", "var publisher = \"modi.core\";")]
     [InlineData("Contract", "// No Avalonia.Controls or android.content.Context may escape.\ninterface IPlugin {}")]
     public void Allowed_dependency_fixture_passes(string role, string source) =>
         Assert.Empty(NextCoreDependencyPolicy.Violations(role, source));
