@@ -73,6 +73,8 @@ public sealed class NextCoreBoundaryTests
             Assert.Empty(NextCoreDependencyPolicy.Violations("Lan", File.ReadAllText(path)));
         foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/transport-lan/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
             Assert.Empty(NextCoreDependencyPolicy.Violations("Lan", File.ReadAllText(path)));
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/transport-lan-android/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("Lan", File.ReadAllText(path)));
         foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/core-runtime/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
             Assert.Empty(NextCoreDependencyPolicy.Violations("Runtime", File.ReadAllText(path)));
     }
