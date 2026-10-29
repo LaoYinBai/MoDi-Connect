@@ -9,18 +9,31 @@ import kotlinx.coroutines.flow.Flow
 
 /** Android composition only. Portable LAN sockets never import Android NSD or legacy application code. */
 class AndroidLanTransportPlugin private constructor(private val transport: LanTransportPlugin,
-    private val discovery: AndroidLanDiscovery) : IPlugin, ITransport, ITransportConnector, ITransportListener, ITransportDiscovery {
+    private val discovery: AndroidLanDiscovery, private val registration: ILanNsdRegistrationOperations? = null,
+    private val advertiseName: String? = null) : IPlugin, ITransport, ITransportConnector, ITransportListener, ITransportDiscovery {
     constructor(context: Context) : this(LanTransportPlugin(), AndroidLanDiscovery(context))
     constructor(context: Context, listenAddress: String, listenPort: Int) : this(LanTransportPlugin(listenAddress, listenPort), AndroidLanDiscovery(context))
+    constructor(context: Context, listenAddress: String, listenPort: Int, serviceName: String) : this(LanTransportPlugin(listenAddress, listenPort),
+        AndroidLanDiscovery(context), AndroidNsdOperations(context.applicationContext), serviceName)
     private val gate = Any()
     private var stopping: Deferred<Unit>? = null
+    private var advertisement: AndroidLanAdvertisement? = null
     override val descriptor get() = transport.descriptor
     val listeningPort get() = transport.listeningPort
     val discoveryState get() = discovery.state
+    val advertisementState get() = synchronized(gate) { advertisement?.state }
+    val advertisedName get() = synchronized(gate) { advertisement?.registeredName }
     override suspend fun initialize(context: IPluginContext) {
         currentCoroutineContext().ensureActive()
         context.resources.defer { release() }
         transport.initialize(context)
+        if (advertiseName != null) {
+            val owned = synchronized(gate) {
+                check(stopping == null) { "LAN provider stopping" }
+                AndroidLanAdvertisement(checkNotNull(registration), advertiseName, checkNotNull(listeningPort)).also { advertisement = it }
+            }
+            owned.start()
+        }
         discovery.start()
     }
     override suspend fun connect(request: TransportConnectRequest): ITransportConnection {
@@ -37,7 +50,8 @@ class AndroidLanTransportPlugin private constructor(private val transport: LanTr
                     try {
                         supervisorScope {
                             // Begin both: a pending NSD callback must not prevent socket teardown from starting.
-                            val operations = listOf(async { discovery.close() }, async { transport.release() })
+                            val owned = synchronized(gate) { advertisement }
+                            val operations = listOf(async { discovery.close() }, async { transport.release() }, async { owned?.close(); Unit })
                             val failures = mutableListOf<Exception>()
                             operations.forEach { try { it.await() } catch (error: Exception) { failures.add(error) } }
                             if (failures.isNotEmpty()) throw IllegalStateException("Android LAN cleanup did not converge", failures.first())

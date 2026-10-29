@@ -16,6 +16,46 @@ import java.net.InetAddress
 
 @RunWith(AndroidJUnit4::class)
 class LanNsdRuntimeTest {
+    @Test fun nativeResolvedServiceTypeWithLeadingDotMatchesItsOriginalDiscoveryTicket(): Unit = runBlocking {
+        val api = FakeNsd(); val discovery = AndroidLanDiscovery(api)
+        val start = async(start = CoroutineStart.UNDISPATCHED) { discovery.start() }; api.events.onDiscoveryStarted("_modi._udp."); start.await()
+        api.events.onServiceFound(service("one", 1))
+        api.resolves.single().second.onServiceResolved(service("one", 2222).apply { serviceType = "._modi._udp" })
+        try { assertEquals("udp://127.0.0.1:2222", discovery.discover().single().endpoint.value) }
+        finally { val close = async(start = CoroutineStart.UNDISPATCHED) { discovery.close() }; api.events.onDiscoveryStopped("_modi._udp."); close.await() }
+    }
+    @Test fun advertisementWaitsForRegistrationThenUnregistersBeforeReportingClosed(): Unit = runBlocking {
+        val api = FakeRegistration(); val ad = AndroidLanAdvertisement(api, "modi-nc2-ad", 31234)
+        val start = async(start = CoroutineStart.UNDISPATCHED) { runCatching { ad.start() } }
+        val stop = async(start = CoroutineStart.UNDISPATCHED) { ad.close() }
+        assertEquals(0, api.unregistrations); assertFalse(stop.isCompleted)
+        api.events.onServiceRegistered(service("modi-nc2-ad-renamed", 31234)); assertEquals(1, api.unregistrations)
+        assertFalse(stop.isCompleted); api.events.onServiceUnregistered(service("modi-nc2-ad-renamed", 31234))
+        stop.await(); assertTrue(start.await().isFailure); assertEquals(LanAdvertisementState.Closed, ad.state)
+    }
+    @Test fun failedAdvertisementUnregisterIsNotReportedReleased(): Unit = runBlocking {
+        val api = FakeRegistration(); val ad = AndroidLanAdvertisement(api, "modi-nc2-ad", 31234)
+        val start = async(start = CoroutineStart.UNDISPATCHED) { ad.start() }; api.events.onServiceRegistered(service("modi-nc2-ad", 31234)); start.await()
+        val stop = async(start = CoroutineStart.UNDISPATCHED) { runCatching { ad.close() } }
+        api.events.onUnregistrationFailed(service("modi-nc2-ad", 31234), 0)
+        assertTrue(stop.await().isFailure); assertEquals(LanAdvertisementState.ReleaseFailed, ad.state)
+    }
+    @Test fun actualAndroidRegistrationCanBeDiscoveredAndResolvedWithoutConnecting(): Unit = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "modi-nc2-" + java.util.UUID.randomUUID().toString().take(12)
+        val plugin = AndroidLanTransportPlugin(context, "0.0.0.0", 0, name); val host = PluginRuntimeHost(emptyList())
+        host.registerExternal(HostPluginDefinition(LanTransportPlugin.declaration, { plugin }))
+        try {
+            withTimeout(10000) { host.initialize() }
+            val observation = withTimeout(10000) {
+                var found = plugin.discover().firstOrNull { it.displayName == plugin.advertisedName }
+                while (found == null) { delay(20); found = plugin.discover().firstOrNull { it.displayName == plugin.advertisedName } }
+                found
+            }
+            assertTrue(observation.endpoint.value.endsWith(":${plugin.listeningPort}"))
+        } finally { withTimeout(10000) { host.shutdown() } }
+        assertEquals(LanAdvertisementState.Closed, plugin.advertisementState)
+    }
     @Test fun actualHostOwnsAndroidDiscoveryAndTransportAndCannotHotUnloadThem(): Unit = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val plugin = AndroidLanTransportPlugin(context, "127.0.0.1", 0); val host = PluginRuntimeHost(emptyList())
@@ -94,5 +134,11 @@ class LanNsdRuntimeTest {
         override fun discover(events: NsdManager.DiscoveryListener) { this.events = events; starts++ }
         override fun stop(events: NsdManager.DiscoveryListener) { assertSame(this.events, events); stops++ }
         override fun resolve(service: NsdServiceInfo, result: NsdManager.ResolveListener) { resolves.add(service to result) }
+    }
+    private class FakeRegistration : ILanNsdRegistrationOperations {
+        lateinit var events: NsdManager.RegistrationListener
+        var unregistrations = 0
+        override fun register(service: NsdServiceInfo, events: NsdManager.RegistrationListener) { this.events = events }
+        override fun unregister(events: NsdManager.RegistrationListener) { assertSame(this.events, events); unregistrations++ }
     }
 }

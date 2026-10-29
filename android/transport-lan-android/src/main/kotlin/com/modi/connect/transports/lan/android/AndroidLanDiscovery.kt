@@ -130,7 +130,9 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations) : ITransportDis
     }
     private fun key(info: NsdServiceInfo): String? {
         val name = info.serviceName ?: return null; val type = info.serviceType ?: return null
-        if (name.isBlank() || name.length > 128 || name.any(Char::isISOControl) || type.trimEnd('.') != "_modi._udp") return null
+        // Android 12 discovery reports "_modi._udp." while resolution reports "._modi._udp".
+        // Normalize only the optional boundary dots, never accept another service namespace.
+        if (name.isBlank() || name.length > 128 || name.any(Char::isISOControl) || type.removePrefix(".").removeSuffix(".") != "_modi._udp") return null
         return "$name|_modi._udp"
     }
 }
