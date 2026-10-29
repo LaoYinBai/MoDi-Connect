@@ -11,6 +11,7 @@ public sealed class LanDnsSdDiscovery(ILanDnsSdOperations native) : ITransportDi
     private readonly object _gate = new();
     private readonly LanServiceObservations _observations = new();
     private readonly HashSet<Task> _resolving = [];
+    private readonly CancellationTokenSource _stopResolutions = new();
     private LanServiceObservations.Epoch? _epoch;
     private IAsyncDisposable? _browse;
     private Task? _starting, _closing;
@@ -65,11 +66,12 @@ public sealed class LanDnsSdDiscovery(ILanDnsSdOperations native) : ITransportDi
             {
                 bool active; lock (_gate) active = _state is LanDnsSdState.Starting or LanDnsSdState.Active;
                 if (!active) { lookup.Cancel(); return; }
-                var endpoint = await native.ResolveAsync(service.Name).ConfigureAwait(false);
+                var endpoint = await native.ResolveAsync(service.Name, _stopResolutions.Token).ConfigureAwait(false);
                 if (endpoint == null) { lookup.Cancel(); return; }
                 lookup.Resolve(TransportEndpoint.Parse($"udp://{endpoint.Address}:{endpoint.Port}"),
                     service.Name[..^"._modi._udp.local".Length], service.TimeToLive > TimeSpan.FromMinutes(10) ? TimeSpan.FromMinutes(10) : service.TimeToLive);
             }
+            catch (OperationCanceledException) when (_stopResolutions.IsCancellationRequested) { lookup.Cancel(); }
             catch (Exception error)
             {
                 lookup.Cancel(); Interlocked.Increment(ref _resolutionFailures);
@@ -90,11 +92,13 @@ public sealed class LanDnsSdDiscovery(ILanDnsSdOperations native) : ITransportDi
             return new(_closing = Task.Run(async () =>
             {
                 var errors = new List<Exception>();
+                _stopResolutions.Cancel();
                 if (starting != null) try { await starting.ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
                 IAsyncDisposable? browse; lock (_gate) browse = _browse;
                 if (browse != null) try { await browse.DisposeAsync().ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
                 Task[] pending; lock (_gate) pending = _resolving.ToArray();
                 await Task.WhenAll(pending).ConfigureAwait(false);
+                _stopResolutions.Dispose();
                 lock (_gate)
                 {
                     if (_fault != null && !errors.Contains(_fault)) errors.Add(_fault);

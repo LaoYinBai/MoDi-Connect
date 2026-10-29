@@ -9,5 +9,5 @@ public sealed record LanDnsSdEndpoint(IPAddress Address, int Port);
 public interface ILanDnsSdOperations
 {
     IAsyncDisposable Browse(Action<LanDnsSdService> found, Action<Exception> failed);
-    Task<LanDnsSdEndpoint?> ResolveAsync(string name);
+    Task<LanDnsSdEndpoint?> ResolveAsync(string name, CancellationToken cancellationToken = default);
 }

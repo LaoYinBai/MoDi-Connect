@@ -2,12 +2,70 @@ using System.Net;
 using MoDi.Transports.Lan.Windows;
 using MoDi.Runtime;
 using System.Net.Sockets;
+using System.Net.NetworkInformation;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace MoDi.Transports.Lan.Windows.Tests;
 
-public sealed class LanDnsSdDiscoveryTests
+public sealed class LanDnsSdDiscoveryTests(ITestOutputHelper output)
 {
+    [Fact]
+    public async Task Configured_host_advertises_only_its_actual_bound_listener_and_releases_registration()
+    {
+        var nic = NetworkInterface.GetAllNetworkInterfaces().First(n => n.OperationalStatus == OperationalStatus.Up &&
+            n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)));
+        var address = nic.GetIPProperties().UnicastAddresses.First(a => a.Address.AddressFamily == AddressFamily.InterNetwork).Address;
+        var index = (uint)nic.GetIPProperties().GetIPv4Properties().Index; var name = "modi-nc2-" + Guid.NewGuid().ToString("N")[..12];
+        var plugin = new WindowsLanTransportPlugin(address.ToString(), 0, name, address, index); var host = new PluginRuntimeHost([]);
+        host.RegisterExternal(new(LanTransportPlugin.Declaration, () => plugin)); using var stop = new CancellationTokenSource();
+        try
+        {
+            await host.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            var endpoint = await new WindowsDnsSdOperations(index).ResolveAsync(name + "._modi._udp.local", stop.Token).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.NotNull(endpoint); Assert.Equal(plugin.ListeningPort, endpoint.Port); Assert.Equal(address, endpoint.Address);
+        }
+        finally { stop.Cancel(); await host.ShutdownAsync(default).WaitAsync(TimeSpan.FromSeconds(10)); }
+        Assert.Equal(0, WindowsLanAdvertisement.ActiveNativeRegistrations);
+    }
+    [Fact]
+    public async Task Cancelled_actual_resolution_waits_for_native_terminal_and_releases_its_buffers()
+    {
+        using var cancellation = new CancellationTokenSource(); var api = new WindowsDnsSdOperations();
+        var query = api.ResolveAsync("missing-" + Guid.NewGuid().ToString("N") + "._modi._udp.local", cancellation.Token);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => query.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, WindowsDnsSdOperations.ActiveNativeOperations);
+    }
+    [Fact]
+    public async Task Actual_registration_is_resolved_as_metadata_and_deregisters_its_own_name_only()
+    {
+        var name = "modi-nc2-" + Guid.NewGuid().ToString("N")[..12];
+        var nic = NetworkInterface.GetAllNetworkInterfaces().First(n => n.OperationalStatus == OperationalStatus.Up &&
+            n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)));
+        var address = nic.GetIPProperties().UnicastAddresses.First(a => a.Address.AddressFamily == AddressFamily.InterNetwork).Address;
+        var index = (uint)nic.GetIPProperties().GetIPv4Properties().Index;
+        using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp); listener.Bind(new IPEndPoint(address, 0));
+        var port = ((IPEndPoint)listener.LocalEndPoint!).Port;
+        var advertisement = new WindowsLanAdvertisement(name, address, port, index);
+        var api = new WindowsDnsSdOperations(index); var discovery = new LanDnsSdDiscovery(api);
+        using var resolveStop = new CancellationTokenSource(); Task<LanDnsSdEndpoint?>? resolve = null;
+        try
+        {
+            await discovery.StartAsync(); await advertisement.StartAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            resolve = api.ResolveAsync(name + "._modi._udp.local", resolveStop.Token);
+            var endpoint = await resolve.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.NotNull(endpoint); Assert.Equal(address, endpoint.Address); Assert.Equal(port, endpoint.Port);
+        }
+        finally
+        {
+            output.WriteLine($"Before cleanup: advertisement={advertisement.State}, discovery={discovery.State}, DNS operations={WindowsDnsSdOperations.ActiveNativeOperations}");
+            resolveStop.Cancel(); if (resolve != null) try { await resolve; } catch (OperationCanceledException) { }
+            await advertisement.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            await discovery.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        Assert.Equal(LanAdvertisementState.Closed, advertisement.State); Assert.Equal(0, WindowsLanAdvertisement.ActiveNativeRegistrations);
+    }
     [Fact]
     public async Task Actual_host_owns_native_discovery_and_listener_without_connecting_or_hot_unloading()
     {
@@ -108,7 +166,7 @@ public sealed class LanDnsSdDiscoveryTests
         public readonly ManualResetEventSlim AllowBrowse = new();
         public readonly TaskCompletionSource BrowseEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IAsyncDisposable Browse(Action<LanDnsSdService> found, Action<Exception> failed) { Found = found; BrowseEntered.TrySetResult(); if (BlockBrowse) Assert.True(AllowBrowse.Wait(TimeSpan.FromSeconds(5))); return new Lease(BrowseClosed.Task); }
-        public Task<LanDnsSdEndpoint?> ResolveAsync(string name) { Interlocked.Increment(ref ResolveCount); Resolving.TrySetResult(); return Resolution.Task; }
+        public Task<LanDnsSdEndpoint?> ResolveAsync(string name, CancellationToken cancellationToken = default) { Interlocked.Increment(ref ResolveCount); Resolving.TrySetResult(); return Resolution.Task; }
         private sealed class Lease(Task closed) : IAsyncDisposable { public ValueTask DisposeAsync() => new(closed); }
     }
 }
