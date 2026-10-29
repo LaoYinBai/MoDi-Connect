@@ -1,0 +1,120 @@
+package com.modi.connect.state
+
+import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.plugins.*
+import java.io.*
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.file.*
+import java.util.Collections
+import java.util.UUID
+
+enum class RememberedPeerPolicy { Remembered, Revoked }
+enum class RecoveryPhase { Allowed, Attempting, Exhausted, Stopped, Revoked, Succeeded }
+data class StoredPeer(val id: String, val alias: String?, val policy: RememberedPeerPolicy)
+data class StoredRecovery(val scope: String, val peer: String, val provider: String, val cycle: UUID, val attempts: Int,
+    val phase: RecoveryPhase, val notificationClaimed: Boolean)
+data class NextCoreStateSnapshot(val schemaVersion: Int, val revision: Long, val localPeer: String, val peers: List<StoredPeer>, val recoveries: List<StoredRecovery>)
+class RecoveryAttempt internal constructor(internal val owner: NextCoreStateStore, internal val record: StoredRecovery)
+
+/** Host-only metadata, no automatic connection authority, credentials or serialized live activity.
+ * Atomic move support is mandatory; failure never falls back to an in-place write. Not a security sandbox. */
+class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable {
+    private val gate = Any()
+    private val path: File
+    private val writer: FileChannel
+    private val writerLock: FileLock
+    private var state: NextCoreStateSnapshot
+    private var closed = false
+    private var poisoned = false
+    companion object {
+        fun open(profileRoot: File) = NextCoreStateStore(profileRoot)
+        private fun checkNoLinks(path: File) {
+            generateSequence(path.toPath().toAbsolutePath()) { it.parent }.forEach { check(!Files.isSymbolicLink(it)) { "Linked state paths are not admitted" } }
+        }
+    }
+    init {
+        require(profileRoot.isAbsolute) { "Absolute owned profile root required" }
+        val root = profileRoot.toPath().normalize().resolve("nextcore2").toFile(); checkNoLinks(root)
+        val existed = root.exists(); Files.createDirectories(root.toPath()); checkNoLinks(root)
+        path = File(root, "state.json"); val lockPath = File(root, "state.json.lock"); checkNoLinks(lockPath)
+        writer = FileChannel.open(lockPath.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        try {
+            writerLock = writer.tryLock() ?: throw IOException("Another owner holds the state store")
+            checkNoLinks(path); val temporary = File(path.path + ".new"); checkNoLinks(temporary)
+            state = when {
+                path.isFile -> NextCoreStateCodec.read(path).also { if (temporary.isFile) Files.delete(temporary.toPath()) }
+                temporary.isFile -> NextCoreStateCodec.read(temporary).also { Files.move(temporary.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE) }
+                !existed -> NextCoreStateSnapshot(1, 1, UUID.randomUUID().toString(), emptyList(), emptyList()).also { write(it) }
+                else -> throw IOException("Existing NextCore identity is missing; explicit recovery required")
+            }
+            if (state.recoveries.any { it.phase == RecoveryPhase.Attempting }) commit(state.copy(recoveries = state.recoveries.map {
+                if (it.phase == RecoveryPhase.Attempting) it.copy(phase = if (it.attempts >= 5) RecoveryPhase.Exhausted else RecoveryPhase.Allowed) else it
+            }))
+        } catch (error: Throwable) { writer.close(); throw error }
+    }
+    fun getSnapshot(): NextCoreStateSnapshot = synchronized(gate) {
+        ensureActive(); state.copy(peers = Collections.unmodifiableList(state.peers.toList()), recoveries = Collections.unmodifiableList(state.recoveries.toList()))
+    }
+    fun remember(peer: PeerId, alias: String?): Unit = synchronized(gate) {
+        ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
+        commit(state.copy(peers = state.peers.filter { it.id != peer.value } + StoredPeer(peer.value, alias, RememberedPeerPolicy.Remembered)))
+    }
+    fun revoke(peer: PeerId): Unit = synchronized(gate) {
+        ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
+        commit(state.copy(peers = state.peers.filter { it.id != peer.value } + StoredPeer(peer.value, null, RememberedPeerPolicy.Revoked),
+            recoveries = state.recoveries.map { if (it.peer == peer.value) it.copy(phase = RecoveryPhase.Revoked) else it }))
+    }
+    /** Only an independently authorized manual connection may reset a cycle; never a discovery callback. */
+    fun beginManualRecovery(scope: String, peer: PeerId, provider: TransportProviderId): UUID = synchronized(gate) {
+        ensureActive(); check(state.peers.any { it.id == peer.value && it.policy == RememberedPeerPolicy.Remembered }) { "No remembered peer policy" }
+        val record = StoredRecovery(scope, peer.value, provider.value, UUID.randomUUID(), 0, RecoveryPhase.Allowed, false)
+        commit(state.copy(recoveries = state.recoveries.filter { it.scope != scope } + record)); record.cycle
+    }
+    fun tryReserveAttempt(scope: String): RecoveryAttempt? = synchronized(gate) {
+        ensureActive(); val current = find(scope)
+        if (current.phase != RecoveryPhase.Allowed || current.attempts >= 5 || state.peers.none { it.id == current.peer && it.policy == RememberedPeerPolicy.Remembered }) return@synchronized null
+        val next = current.copy(attempts = current.attempts + 1, phase = RecoveryPhase.Attempting)
+        replace(next); RecoveryAttempt(this, next)
+    }
+    fun completeAttempt(attempt: RecoveryAttempt, succeeded: Boolean): Unit = synchronized(gate) {
+        ensureActive(); val current = find(attempt.record.scope)
+        check(attempt.owner === this && current.cycle == attempt.record.cycle && current.attempts == attempt.record.attempts && current.phase == RecoveryPhase.Attempting) { "Late or foreign recovery result" }
+        replace(current.copy(phase = if (succeeded) RecoveryPhase.Succeeded else if (current.attempts >= 5) RecoveryPhase.Exhausted else RecoveryPhase.Allowed))
+    }
+    fun stopRecovery(scope: String): Unit = synchronized(gate) { ensureActive(); replace(find(scope).copy(phase = RecoveryPhase.Stopped)) }
+    fun tryClaimExhaustedNotification(scope: String): Boolean = synchronized(gate) {
+        ensureActive(); val current = find(scope)
+        if (current.phase != RecoveryPhase.Exhausted || current.notificationClaimed) return@synchronized false
+        replace(current.copy(notificationClaimed = true)); true
+    }
+    private fun find(scope: String) = state.recoveries.singleOrNull { it.scope == scope } ?: error("Unknown recovery scope")
+    private fun replace(record: StoredRecovery) = commit(state.copy(recoveries = state.recoveries.map { if (it.scope == record.scope) record else it }))
+    private fun commit(candidate: NextCoreStateSnapshot) {
+        val next = candidate.copy(revision = Math.addExact(state.revision, 1)); validate(next)
+        try { write(next); state = next } catch (error: Exception) { poisoned = true; throw error }
+    }
+    private fun write(snapshot: NextCoreStateSnapshot) {
+        validate(snapshot); val bytes = NextCoreStateCodec.encode(snapshot); check(bytes.size <= 262144)
+        val temporary = File(path.path + ".new"); checkNoLinks(path); checkNoLinks(temporary)
+        FileChannel.open(temporary.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
+            val buffer = java.nio.ByteBuffer.wrap(bytes); while (buffer.hasRemaining()) output.write(buffer); output.force(true)
+        }
+        Files.move(temporary.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+    private fun ensureActive() { check(!closed) { "State owner closed" }; check(!poisoned) { "State write outcome requires reopening and validation" } }
+    override fun close(): Unit = synchronized(gate) { if (!closed) { closed = true; try { writerLock.release() } finally { writer.close() } } }
+}
+
+internal fun validatePeer(value: String) { require(PeerId.tryParse(value) != null && value.none(Char::isISOControl)) { "Invalid peer identity" } }
+internal fun validate(state: NextCoreStateSnapshot) {
+    require(state.schemaVersion == 1 && state.revision > 0 && state.peers.size <= 256 && state.recoveries.size <= 256) { "Unknown schema or invalid budget" }
+    validatePeer(state.localPeer)
+    require(state.peers.map { it.id }.distinct().size == state.peers.size && state.recoveries.map { it.scope }.distinct().size == state.recoveries.size)
+    state.peers.forEach { peer -> validatePeer(peer.id); require(peer.id != state.localPeer && (peer.alias == null || peer.alias.length <= 128 && peer.alias.none(Char::isISOControl))) }
+    state.recoveries.forEach { record ->
+        require(CapabilityId.tryParse(record.scope) != null && TransportProviderId.tryParse(record.provider) != null && record.cycle != UUID(0, 0) && record.attempts in 0..5)
+        require(state.peers.any { it.id == record.peer } && (record.phase != RecoveryPhase.Exhausted || record.attempts == 5) && (record.phase != RecoveryPhase.Attempting || record.attempts > 0))
+        if (record.phase in listOf(RecoveryPhase.Allowed, RecoveryPhase.Attempting)) require(state.peers.single { it.id == record.peer }.policy == RememberedPeerPolicy.Remembered)
+    }
+}

@@ -13,7 +13,7 @@ data class SessionDirectorySnapshot(val sessions: List<PeerSessionSnapshot>)
 interface ISessionDirectory { fun getSnapshot(): SessionDirectorySnapshot }
 enum class SessionSubscriptionState { None, Active, Stopped, Failed }
 data class SessionSubscriptionSnapshot(val state: SessionSubscriptionState, val failure: PluginFailure? = null)
-interface ISessionSnapshotObserver { fun onSnapshot(snapshot: SessionDirectorySnapshot) }
+fun interface ISessionSnapshotObserver { fun onSnapshot(snapshot: SessionDirectorySnapshot) }
 interface ISessionUpdates {
     fun subscribe(observer: ISessionSnapshotObserver)
     fun getStatus(): SessionSubscriptionSnapshot

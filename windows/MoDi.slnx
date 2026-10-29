@@ -8,6 +8,7 @@
   <Project Path="MoDi.Plugin.Hosting/MoDi.Plugin.Hosting.csproj" />
   <Project Path="MoDi.Peers/MoDi.Peers.csproj" />
   <Project Path="MoDi.Sessions/MoDi.Sessions.csproj" />
+  <Project Path="MoDi.State/MoDi.State.csproj" />
   <Project Path="MoDi.Presentation.Tests/MoDi.Presentation.Tests.csproj" />
   <Project Path="MoDi.Presentation/MoDi.Presentation.csproj" />
   <Project Path="MoDi.Runtime.Tests/MoDi.Runtime.Tests.csproj" />

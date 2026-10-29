@@ -11,6 +11,8 @@ public sealed class NextCoreBoundaryTests
     [InlineData("Runtime", "import com.modi.connect.peers.PeerDirectory")]
     [InlineData("Runtime", "using MoDi.Sessions; class Kernel { }")]
     [InlineData("Runtime", "import com.modi.connect.sessions.SessionRegistry")]
+    [InlineData("Runtime", "using MoDi.State; class Kernel { }")]
+    [InlineData("Runtime", "import com.modi.connect.state.NextCoreStateStore")]
     [InlineData("Lan", "using MoDi.Transports.P2p; class LanConnection { }")]
     [InlineData("P2p", "import com.modi.connect.transports.lan.LanUdp")]
     [InlineData("Lan", "using MoDi.Transports.Shared.Udp; class LanConnection { }")]

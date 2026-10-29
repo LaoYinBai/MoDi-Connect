@@ -1,0 +1,84 @@
+package com.modi.connect.state
+
+import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.plugins.TransportProviderId
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class NextCoreStateStoreTest {
+    @Test fun `success ends cycle and old process token has no authority`() = withRoot { root ->
+        val peer = PeerId.parse("remote"); val provider = TransportProviderId.parse("transport.lan")
+        val old = NextCoreStateStore.open(root).use { store -> store.remember(peer, "Phone"); store.beginManualRecovery("connection.primary", peer, provider); store.tryReserveAttempt("connection.primary")!! }
+        NextCoreStateStore.open(root).use { store ->
+            val current = store.tryReserveAttempt("connection.primary")!!; assertThrows(IllegalStateException::class.java) { store.completeAttempt(old, true) }
+            store.completeAttempt(current, true); assertNull(store.tryReserveAttempt("connection.primary")); assertFalse(store.tryClaimExhaustedNotification("connection.primary"))
+        }
+    }
+    @Test fun `interrupted initial commit preserves identity and committed file wins later stage`() = withRoot { root ->
+        val original = NextCoreStateStore.open(root).use { it.getSnapshot().localPeer }
+        val file = File(root, "nextcore2/state.json"); val temporary = File(file.path + ".new")
+        Files.move(file.toPath(), temporary.toPath()); NextCoreStateStore.open(root).use { assertEquals(original, it.getSnapshot().localPeer) }
+        val valid = file.readText(); temporary.writeText(valid.replace(original, "uncommitted-other-identity"))
+        NextCoreStateStore.open(root).use { assertEquals(original, it.getSnapshot().localPeer) }; assertFalse(temporary.exists())
+    }
+    @Test fun `malformed fields cannot default to trust or reset notification state`() = withRoot { root ->
+        NextCoreStateStore.open(root).use { it.remember(PeerId.parse("remote"), "Phone") }
+        val file = File(root, "nextcore2/state.json"); val valid = file.readText()
+        val invalid = listOf(valid.replace("\"policy\":\"Remembered\"", "\"unknown\":\"Remembered\""),
+            valid.replace("\"revision\":2", "\"revision\":2,\"revision\":2"), valid.replace("\"revision\":2", "\"revision\":2.0"),
+            valid.replace("\"peers\":[{", "\"peers\":[null,{"), valid.replace("\"policy\":\"Remembered\"", "\"policy\":0"))
+        invalid.forEach { raw -> assertNotEquals(valid, raw); file.writeText(raw); assertTrue(runCatching { NextCoreStateStore.open(root) }.isFailure); assertEquals(raw, file.readText()) }
+        file.writeText(valid); NextCoreStateStore.open(root).use { assertEquals(1, it.getSnapshot().peers.size) }
+    }
+    @Test fun `identity persists without importing legacy or live activity`() = withRoot { root ->
+        File(root, "paired-device.json").writeText("legacy remains untouched")
+        val identity = NextCoreStateStore.open(root).use { assertTrue(it.getSnapshot().peers.isEmpty()); it.getSnapshot().localPeer }
+        NextCoreStateStore.open(root).use { assertEquals(identity, it.getSnapshot().localPeer) }
+        assertEquals("legacy remains untouched", File(root, "paired-device.json").readText())
+        val raw = File(root, "nextcore2/state.json").readText().lowercase(); assertFalse(raw.contains("session")); assertFalse(raw.contains("running"))
+    }
+    @Test fun `corrupt unknown or missing existing identity never silently regenerates`() = withRoot { root ->
+        NextCoreStateStore.open(root).close(); val file = File(root, "nextcore2/state.json"); val valid = file.readText()
+        file.writeText("{bad json"); assertTrue(runCatching { NextCoreStateStore.open(root) }.isFailure); assertEquals("{bad json", file.readText())
+        file.writeText(valid.replace("\"schemaVersion\":1", "\"schemaVersion\":99")); assertTrue(runCatching { NextCoreStateStore.open(root) }.isFailure)
+        check(file.delete()); assertTrue(runCatching { NextCoreStateStore.open(root) }.isFailure); assertFalse(file.exists())
+    }
+    @Test fun `attempt budget committed before work survives process restart and notification claim`() = withRoot { root ->
+        for (attempt in 1..5) NextCoreStateStore.open(root).use { store ->
+            if (attempt == 1) { store.remember(PeerId.parse("remote"), "Phone"); store.beginManualRecovery("connection.primary", PeerId.parse("remote"), TransportProviderId.parse("transport.lan")) }
+            assertNotNull(store.tryReserveAttempt("connection.primary")); assertEquals(attempt, store.getSnapshot().recoveries.single().attempts)
+        }
+        NextCoreStateStore.open(root).use { store ->
+            assertNull(store.tryReserveAttempt("connection.primary")); assertTrue(store.tryClaimExhaustedNotification("connection.primary")); assertFalse(store.tryClaimExhaustedNotification("connection.primary"))
+        }
+        NextCoreStateStore.open(root).use { assertFalse(it.tryClaimExhaustedNotification("connection.primary")) }
+    }
+    @Test fun `stop revocation and stale attempt cannot restart or complete another cycle`() = withRoot { root ->
+        NextCoreStateStore.open(root).use { store ->
+            val peer = PeerId.parse("remote"); val provider = TransportProviderId.parse("community.wan"); store.remember(peer, "Phone")
+            store.beginManualRecovery("connection.primary", peer, provider); val old = store.tryReserveAttempt("connection.primary")!!
+            store.stopRecovery("connection.primary"); assertNull(store.tryReserveAttempt("connection.primary"))
+            store.beginManualRecovery("connection.primary", peer, provider); val current = store.tryReserveAttempt("connection.primary")!!
+            assertThrows(IllegalStateException::class.java) { store.completeAttempt(old, true) }; store.revoke(peer)
+            assertThrows(IllegalStateException::class.java) { store.completeAttempt(current, true) }; assertNull(store.tryReserveAttempt("connection.primary"))
+            assertThrows(IllegalStateException::class.java) { store.beginManualRecovery("connection.primary", peer, provider) }
+            store.remember(peer, "Phone"); assertNull(store.tryReserveAttempt("connection.primary"))
+        }
+    }
+    @Test fun `exclusive owner and failed write preserve committed state`() = withRoot { root ->
+        val revision = NextCoreStateStore.open(root).use { store ->
+            val revision = store.getSnapshot().revision; assertTrue(runCatching { NextCoreStateStore.open(root) }.isFailure)
+            val staging = File(root, "nextcore2/state.json.new"); check(staging.mkdir())
+            assertTrue(runCatching { store.remember(PeerId.parse("remote"), "Phone") }.isFailure)
+            assertThrows(IllegalStateException::class.java) { store.getSnapshot() }; revision
+        }
+        check(File(root, "nextcore2/state.json.new").delete())
+        NextCoreStateStore.open(root).use { assertEquals(revision, it.getSnapshot().revision); assertTrue(it.getSnapshot().peers.isEmpty()) }
+    }
+    private fun withRoot(block: (File) -> Unit) {
+        val root = Files.createTempDirectory("modi-nc2-state-").toFile()
+        try { block(root) } finally { root.deleteRecursively() }
+    }
+}

@@ -25,6 +25,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     androidTestImplementation(project(":core-runtime"))
     androidTestImplementation(project(":core-peers"))
+    androidTestImplementation(project(":core-sessions"))
+    androidTestImplementation(project(":core-state"))
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
