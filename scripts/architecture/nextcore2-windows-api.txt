@@ -619,6 +619,11 @@ MoDi.App.Contracts.Sessions.IConnectionUsageLease
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Sessions.ConnectionUseSnapshot] ReleaseAsync(System.Threading.CancellationToken)
 MoDi.App.Contracts.Sessions.ISessionDirectory
   Method MoDi.App.Contracts.Sessions.SessionDirectorySnapshot GetSnapshot()
+MoDi.App.Contracts.Sessions.ISessionSnapshotObserver
+  Method Void OnSnapshot(MoDi.App.Contracts.Sessions.SessionDirectorySnapshot)
+MoDi.App.Contracts.Sessions.ISessionUpdates
+  Method MoDi.App.Contracts.Sessions.SessionSubscriptionSnapshot GetStatus()
+  Method Void Subscribe(MoDi.App.Contracts.Sessions.ISessionSnapshotObserver)
 MoDi.App.Contracts.Sessions.PeerSessionPhase
   Field Int32 value__
   Field MoDi.App.Contracts.Sessions.PeerSessionPhase Closed
@@ -714,6 +719,28 @@ MoDi.App.Contracts.Sessions.SessionDirectorySnapshot
   Method Void Deconstruct(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.PeerSessionSnapshot] ByRef)
   Method Void set_Sessions(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.PeerSessionSnapshot])
   Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Sessions.PeerSessionSnapshot] Sessions
+MoDi.App.Contracts.Sessions.SessionSubscriptionSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Sessions.SessionSubscriptionState, MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Boolean Equals(MoDi.App.Contracts.Sessions.SessionSubscriptionSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Sessions.SessionSubscriptionSnapshot, MoDi.App.Contracts.Sessions.SessionSubscriptionSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Sessions.SessionSubscriptionSnapshot, MoDi.App.Contracts.Sessions.SessionSubscriptionSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.PluginFailure get_Failure()
+  Method MoDi.App.Contracts.Sessions.SessionSubscriptionSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Sessions.SessionSubscriptionState get_State()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Sessions.SessionSubscriptionState ByRef, MoDi.App.Contracts.Plugins.PluginFailure ByRef)
+  Method Void set_Failure(MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Void set_State(MoDi.App.Contracts.Sessions.SessionSubscriptionState)
+  Property MoDi.App.Contracts.Plugins.PluginFailure Failure
+  Property MoDi.App.Contracts.Sessions.SessionSubscriptionState State
+MoDi.App.Contracts.Sessions.SessionSubscriptionState
+  Field Int32 value__
+  Field MoDi.App.Contracts.Sessions.SessionSubscriptionState Active
+  Field MoDi.App.Contracts.Sessions.SessionSubscriptionState Failed
+  Field MoDi.App.Contracts.Sessions.SessionSubscriptionState None
+  Field MoDi.App.Contracts.Sessions.SessionSubscriptionState Stopped
 MoDi.App.Contracts.Transports.ConnectionIntent
   Field Int32 value__
   Field MoDi.App.Contracts.Transports.ConnectionIntent ExplicitTarget

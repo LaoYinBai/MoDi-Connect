@@ -12,6 +12,14 @@ public sealed record PeerSessionSnapshot(SessionId Id, PeerId LocalPeer, PeerId 
     PluginFailure? Failure = null);
 public sealed record SessionDirectorySnapshot(IReadOnlyList<PeerSessionSnapshot> Sessions);
 public interface ISessionDirectory { SessionDirectorySnapshot GetSnapshot(); }
+public enum SessionSubscriptionState { None, Active, Stopped, Failed }
+public sealed record SessionSubscriptionSnapshot(SessionSubscriptionState State, PluginFailure? Failure = null);
+public interface ISessionSnapshotObserver { void OnSnapshot(SessionDirectorySnapshot snapshot); }
+public interface ISessionUpdates
+{
+    void Subscribe(ISessionSnapshotObserver observer);
+    SessionSubscriptionSnapshot GetStatus();
+}
 
 public enum ConnectionUsePhase { Active, Releasing, Released, Revoked, ReleaseFailed }
 public enum ConnectionOwnerPhase { Active, Closing, Closed, CloseFailed }

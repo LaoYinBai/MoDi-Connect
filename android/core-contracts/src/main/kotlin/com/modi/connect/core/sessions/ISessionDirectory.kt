@@ -11,6 +11,13 @@ data class PeerSessionSnapshot(val id: SessionId, val localPeer: PeerId, val rem
     val phase: PeerSessionPhase, val connections: List<SessionConnectionSnapshot>, val businesses: List<SessionBusinessSnapshot>, val failure: PluginFailure? = null)
 data class SessionDirectorySnapshot(val sessions: List<PeerSessionSnapshot>)
 interface ISessionDirectory { fun getSnapshot(): SessionDirectorySnapshot }
+enum class SessionSubscriptionState { None, Active, Stopped, Failed }
+data class SessionSubscriptionSnapshot(val state: SessionSubscriptionState, val failure: PluginFailure? = null)
+interface ISessionSnapshotObserver { fun onSnapshot(snapshot: SessionDirectorySnapshot) }
+interface ISessionUpdates {
+    fun subscribe(observer: ISessionSnapshotObserver)
+    fun getStatus(): SessionSubscriptionSnapshot
+}
 
 enum class ConnectionUsePhase { Active, Releasing, Released, Revoked, ReleaseFailed }
 enum class ConnectionOwnerPhase { Active, Closing, Closed, CloseFailed }

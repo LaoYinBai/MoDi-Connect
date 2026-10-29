@@ -464,6 +464,11 @@ com.modi.connect.core.sessions.IConnectionUsageLease
   public abstract java.lang.Object com.modi.connect.core.sessions.IConnectionUsageLease.release(kotlin.coroutines.Continuation<? super com.modi.connect.core.sessions.ConnectionUseSnapshot>)
 com.modi.connect.core.sessions.ISessionDirectory
   public abstract com.modi.connect.core.sessions.SessionDirectorySnapshot com.modi.connect.core.sessions.ISessionDirectory.getSnapshot()
+com.modi.connect.core.sessions.ISessionSnapshotObserver
+  public abstract void com.modi.connect.core.sessions.ISessionSnapshotObserver.onSnapshot(com.modi.connect.core.sessions.SessionDirectorySnapshot)
+com.modi.connect.core.sessions.ISessionUpdates
+  public abstract com.modi.connect.core.sessions.SessionSubscriptionSnapshot com.modi.connect.core.sessions.ISessionUpdates.getStatus()
+  public abstract void com.modi.connect.core.sessions.ISessionUpdates.subscribe(com.modi.connect.core.sessions.ISessionSnapshotObserver)
 com.modi.connect.core.sessions.PeerSessionPhase
   public static com.modi.connect.core.sessions.PeerSessionPhase com.modi.connect.core.sessions.PeerSessionPhase.valueOf(java.lang.String)
   public static com.modi.connect.core.sessions.PeerSessionPhase[] com.modi.connect.core.sessions.PeerSessionPhase.values()
@@ -526,6 +531,24 @@ com.modi.connect.core.sessions.SessionDirectorySnapshot
   public final java.util.List<com.modi.connect.core.sessions.PeerSessionSnapshot> com.modi.connect.core.sessions.SessionDirectorySnapshot.getSessions()
   public int com.modi.connect.core.sessions.SessionDirectorySnapshot.hashCode()
   public java.lang.String com.modi.connect.core.sessions.SessionDirectorySnapshot.toString()
+com.modi.connect.core.sessions.SessionSubscriptionSnapshot
+  public boolean com.modi.connect.core.sessions.SessionSubscriptionSnapshot.equals(java.lang.Object)
+  public com.modi.connect.core.sessions.SessionSubscriptionSnapshot(com.modi.connect.core.sessions.SessionSubscriptionState,com.modi.connect.core.plugins.PluginFailure)
+  public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.sessions.SessionSubscriptionSnapshot.component2()
+  public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.sessions.SessionSubscriptionSnapshot.getFailure()
+  public final com.modi.connect.core.sessions.SessionSubscriptionSnapshot com.modi.connect.core.sessions.SessionSubscriptionSnapshot.copy(com.modi.connect.core.sessions.SessionSubscriptionState,com.modi.connect.core.plugins.PluginFailure)
+  public final com.modi.connect.core.sessions.SessionSubscriptionState com.modi.connect.core.sessions.SessionSubscriptionSnapshot.component1()
+  public final com.modi.connect.core.sessions.SessionSubscriptionState com.modi.connect.core.sessions.SessionSubscriptionSnapshot.getState()
+  public int com.modi.connect.core.sessions.SessionSubscriptionSnapshot.hashCode()
+  public java.lang.String com.modi.connect.core.sessions.SessionSubscriptionSnapshot.toString()
+com.modi.connect.core.sessions.SessionSubscriptionState
+  public static com.modi.connect.core.sessions.SessionSubscriptionState com.modi.connect.core.sessions.SessionSubscriptionState.valueOf(java.lang.String)
+  public static com.modi.connect.core.sessions.SessionSubscriptionState[] com.modi.connect.core.sessions.SessionSubscriptionState.values()
+  public static final com.modi.connect.core.sessions.SessionSubscriptionState com.modi.connect.core.sessions.SessionSubscriptionState.Active
+  public static final com.modi.connect.core.sessions.SessionSubscriptionState com.modi.connect.core.sessions.SessionSubscriptionState.Failed
+  public static final com.modi.connect.core.sessions.SessionSubscriptionState com.modi.connect.core.sessions.SessionSubscriptionState.None
+  public static final com.modi.connect.core.sessions.SessionSubscriptionState com.modi.connect.core.sessions.SessionSubscriptionState.Stopped
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.sessions.SessionSubscriptionState> com.modi.connect.core.sessions.SessionSubscriptionState.getEntries()
 com.modi.connect.core.transports.ConnectionIntent
   public static com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.ConnectionIntent.valueOf(java.lang.String)
   public static com.modi.connect.core.transports.ConnectionIntent[] com.modi.connect.core.transports.ConnectionIntent.values()

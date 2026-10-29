@@ -10,23 +10,34 @@ import java.util.UUID
 class SessionRegistry(private val local: PeerId) : ISessionDirectory {
     private val gate = Any()
     private val sessions = linkedMapOf<SessionId, SessionHandle>()
+    private var stopping = false
+    private val updates = SessionUpdateHub(gate, ::getSnapshot)
+    fun createUpdatesView(caller: PluginInstanceId, resources: IResourceScope): ISessionUpdates = updates.createView(caller, resources)
+    private fun changed() { if (updates.hasSubscribers) updates.publish(getSnapshot()) }
+    companion object {
+        internal fun filter(all: SessionDirectorySnapshot, caller: PluginInstanceId) = SessionDirectorySnapshot(
+            Collections.unmodifiableList(all.sessions.filter { session -> session.ownerId == caller || session.businesses.any { it.ownerId == caller } }
+                .map { session -> if (session.ownerId == caller) session else session.copy(businesses = Collections.unmodifiableList(session.businesses.filter { it.ownerId == caller })) }))
+    }
+    fun requestStop(): Unit = synchronized(gate) { stopping = true; sessions.values.forEach { it.requestClose() } }
+    fun completeStop(): Unit = synchronized(gate) {
+        check(stopping && sessions.values.none { it.snapshotCore().connections.isNotEmpty() || it.snapshotCore().businesses.isNotEmpty() }) { "Session resource cleanup has not converged" }
+        sessions.values.toList().forEach { it.completeClose() }
+        updates.close()
+    }
     init { validatePeer(local) }
     fun open(remote: PeerId, owner: PluginInstanceId): SessionHandle = synchronized(gate) {
         validatePeer(remote); require(remote != local && owner.value != UUID(0, 0))
-        check(sessions.size < 128) { "Active session budget exceeded" }
+        check(!stopping && sessions.size < 128) { "Stopped registry or active session budget exceeded" }
         val id = SessionId.parse(UUID.randomUUID().toString())
-        SessionHandle(this, id, local, remote, owner).also { sessions[id] = it }
+        SessionHandle(this, id, local, remote, owner).also { sessions[id] = it; changed() }
     }
     override fun getSnapshot(): SessionDirectorySnapshot = synchronized(gate) {
         SessionDirectorySnapshot(Collections.unmodifiableList(sessions.values.map { it.snapshotCore() }))
     }
     fun createView(caller: PluginInstanceId): ISessionDirectory = object : ISessionDirectory {
         override fun getSnapshot(): SessionDirectorySnapshot {
-            val all = this@SessionRegistry.getSnapshot()
-            return SessionDirectorySnapshot(Collections.unmodifiableList(all.sessions.filter { session ->
-                session.ownerId == caller || session.businesses.any { it.ownerId == caller }
-            }.map { session -> if (session.ownerId == caller) session else session.copy(
-                businesses = Collections.unmodifiableList(session.businesses.filter { it.ownerId == caller })) }))
+            return filter(this@SessionRegistry.getSnapshot(), caller)
         }
     }
     internal fun owns(session: SessionHandle): Boolean = synchronized(gate) { sessions[session.getSnapshot().id] === session }
@@ -48,7 +59,7 @@ class SessionRegistry(private val local: PeerId) : ISessionDirectory {
             check(connections.size < 32 && connection !in connections && (connectionGenerations.size < 256 || connection in connectionGenerations)) { "Connection already bound or budget exceeded" }
             val generation = connectionGenerations[connection]?.next() ?: ExecutionGeneration.from(1)
             ConnectionBinding(this, SessionConnectionSnapshot(connection, provider, generation)).also {
-                connections[connection] = it; connectionGenerations[connection] = generation; phase = PeerSessionPhase.TransportBound
+                connections[connection] = it; connectionGenerations[connection] = generation; phase = PeerSessionPhase.TransportBound; registry.changed()
             }
         }
         fun unbindConnection(binding: ConnectionBinding): Unit = synchronized(registry.gate) {
@@ -59,6 +70,7 @@ class SessionRegistry(private val local: PeerId) : ISessionDirectory {
             check(current === binding) { "Stale binding cannot remove replacement" }
             connections.remove(binding.snapshot.id)
             if (phase == PeerSessionPhase.TransportBound && connections.isEmpty()) phase = PeerSessionPhase.Created
+            registry.changed()
         }
         fun attachBusiness(owner: PluginInstanceId, request: BusinessInstanceRequest, channel: ChannelId): Unit = synchronized(registry.gate) {
             ensureAccepting()
@@ -70,18 +82,19 @@ class SessionRegistry(private val local: PeerId) : ISessionDirectory {
             check(businesses.size < 128 && (generations.size < 256 || request.id in generations)) { "Business budget exceeded" }
             val key = request.id to channel; check(key !in businesses) { "Business channel already bound" }
             businesses[key] = SessionBusinessSnapshot(owner, request.id, request.generation, channel); generations[request.id] = owner to request.generation
+            registry.changed()
         }
         fun detachBusiness(owner: PluginInstanceId, id: BusinessInstanceId, generation: ExecutionGeneration, channel: ChannelId): Unit = synchronized(registry.gate) {
             ensureCurrent(); val binding = businesses[id to channel] ?: return@synchronized
             check(binding.ownerId == owner && binding.generation == generation) { "Stale release cannot affect replacement" }
-            businesses.remove(id to channel); Unit
+            businesses.remove(id to channel); registry.changed()
         }
-        fun requestClose(): Unit = synchronized(registry.gate) { if (phase != PeerSessionPhase.Closed) { ensureCurrent(); phase = PeerSessionPhase.Closing } }
-        fun markFailed(reason: PluginFailure): Unit = synchronized(registry.gate) { ensureCurrent(); failure = reason; phase = PeerSessionPhase.Failed }
+        fun requestClose(): Unit = synchronized(registry.gate) { if (phase != PeerSessionPhase.Closed) { ensureCurrent(); phase = PeerSessionPhase.Closing; registry.changed() } }
+        fun markFailed(reason: PluginFailure): Unit = synchronized(registry.gate) { ensureCurrent(); failure = reason; phase = PeerSessionPhase.Failed; registry.changed() }
         fun completeClose(): Unit = synchronized(registry.gate) {
             if (phase == PeerSessionPhase.Closed) return@synchronized
             ensureCurrent(); check(phase == PeerSessionPhase.Closing && connections.isEmpty() && businesses.isEmpty()) { "Owned cleanup has not converged" }
-            phase = PeerSessionPhase.Closed; registry.sessions.remove(id); Unit
+            phase = PeerSessionPhase.Closed; registry.sessions.remove(id); registry.changed()
         }
         private fun ensureCurrent() { check(registry.sessions[id] === this) { "Session owner is no longer current" } }
         private fun ensureAccepting() { ensureCurrent(); check(phase !in listOf(PeerSessionPhase.Closing, PeerSessionPhase.Closed, PeerSessionPhase.Failed)) { "Session no longer accepts bindings" } }
