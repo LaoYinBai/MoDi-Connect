@@ -10,6 +10,19 @@ namespace MoDi.Transports.Lan.Tests;
 public sealed class LanUdpConnectorTests
 {
     [Fact]
+    public void Endpoint_validation_matches_shared_vectors_without_DNS_or_socket_side_effects()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "version.json"))) root = root.Parent;
+        Assert.NotNull(root);
+        foreach (var line in File.ReadLines(Path.Combine(root.FullName, "scripts/architecture/nextcore2-lan-endpoints.tsv")).Where(line => !line.StartsWith('#') && line.Length != 0))
+        {
+            var fields = line.Split('\t'); var accepted = bool.Parse(fields[2]);
+            if (accepted) Assert.InRange(LanEndpoint.Parse(fields[1]).Port, 1, 65535);
+            else Assert.Throws<ArgumentException>(() => LanEndpoint.Parse(fields[1]));
+        }
+    }
+    [Fact]
     public async Task Oversized_receive_is_observable_and_does_not_affect_another_connection()
     {
         using var server = Server(); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)); var token = deadline.Token;

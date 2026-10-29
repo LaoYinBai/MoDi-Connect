@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Sockets;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
@@ -22,7 +21,7 @@ public sealed class LanUdpConnector : ITransport, ITransportConnector
         ArgumentNullException.ThrowIfNull(request); cancellationToken.ThrowIfCancellationRequested();
         if (!PeerId.TryParse(request.ExpectedPeer.Value, out _) || request.ExpectedPeer.Value.Any(char.IsControl) ||
             request.Generation.Value <= 0 || !Enum.IsDefined(request.Intent)) throw new ArgumentException("Invalid target request");
-        var endpoint = ParseEndpoint(request.Endpoint);
+        var endpoint = LanEndpoint.Parse(request.Endpoint.Value);
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         try
         {
@@ -30,13 +29,5 @@ public sealed class LanUdpConnector : ITransport, ITransportConnector
             return Task.FromResult<ITransportConnection>(new LanUdpConnection(socket, Descriptor, _queueCapacity));
         }
         catch { socket.Dispose(); throw; }
-    }
-    private static IPEndPoint ParseEndpoint(TransportEndpoint endpoint)
-    {
-        if (!Uri.TryCreate(endpoint.Value, UriKind.Absolute, out var uri) || uri.Scheme != "udp" || uri.Port is <= 0 or > 65535 ||
-            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.AbsolutePath is not "" and not "/" ||
-            !IPAddress.TryParse(uri.Host, out var address) || address.AddressFamily != AddressFamily.InterNetwork)
-            throw new ArgumentException("LAN currently requires an exact udp://IPv4:port endpoint");
-        return new(address, uri.Port);
     }
 }

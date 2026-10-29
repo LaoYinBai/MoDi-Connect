@@ -18,7 +18,7 @@ class LanUdpConnector internal constructor(private val maximumSendBytes: Int, pr
         try {
             return withContext(Dispatchers.IO) {
                 ensureActive(); require(PeerId.tryParse(request.expectedPeer.value) != null && request.expectedPeer.value.none(Char::isISOControl) && request.generation.value > 0)
-                val endpoint = parseEndpoint(request.endpoint.value); val socket = createSocket()
+                val endpoint = LanEndpoint.parse(request.endpoint.value); val socket = createSocket()
                 try {
                     socket.connect(endpoint)
                     LanUdpConnection(socket, descriptor, receiveQueueCapacity).also(produced::set)
@@ -31,13 +31,5 @@ class LanUdpConnector internal constructor(private val maximumSendBytes: Int, pr
             }
             throw error
         }
-    }
-    private fun parseEndpoint(value: String): InetSocketAddress {
-        val uri = try { URI(value) } catch (error: URISyntaxException) { throw IllegalArgumentException("Invalid LAN endpoint", error) }
-        require(uri.scheme == "udp" && uri.port in 1..65535 && uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && uri.path in listOf("", "/"))
-        val host = uri.host ?: throw IllegalArgumentException("Literal IPv4 required")
-        require(Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}").matches(host)) { "Current LAN adapter requires literal IPv4" }
-        val parts = host.split('.').map { it.toInt() }; require(parts.all { it in 0..255 })
-        return InetSocketAddress(InetAddress.getByAddress(parts.map { it.toByte() }.toByteArray()), uri.port)
     }
 }

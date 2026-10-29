@@ -15,6 +15,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 class LanUdpConnectorTest {
+    @Test fun `endpoint validation matches shared vectors without network effects`() {
+        val root = generateSequence(java.io.File(System.getProperty("user.dir"))) { it.parentFile }.first { java.io.File(it, "version.json").isFile }
+        java.io.File(root, "scripts/architecture/nextcore2-lan-endpoints.tsv").readLines().filter { !it.startsWith('#') && it.isNotEmpty() }.forEach { line ->
+            val fields = line.split('\t'); if (fields[2].toBooleanStrict()) assertTrue(LanEndpoint.parse(fields[1]).port in 1..65535)
+            else assertThrows(fields[0], IllegalArgumentException::class.java) { LanEndpoint.parse(fields[1]) }
+        }
+    }
     @Test fun `cancellation before created connection reaches caller closes the undelivered socket`(): Unit = runBlocking {
         server().use { server ->
             val dispatcher = QueuedDispatcher(); val owner = SupervisorJob(); val socket = AtomicReference<DatagramSocket>()
