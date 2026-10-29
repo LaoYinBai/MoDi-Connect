@@ -47,7 +47,7 @@ class SessionRegistry(private val local: PeerId) : ISessionDirectory {
         private var phase = PeerSessionPhase.Created
         private var failure: PluginFailure? = null
         private val connections = linkedMapOf<ConnectionId, ConnectionBinding>()
-        private val connectionGenerations = mutableMapOf<ConnectionId, ExecutionGeneration>()
+        private var lastConnectionGeneration = 0L
         private val businesses = linkedMapOf<Pair<BusinessInstanceId, ChannelId>, SessionBusinessSnapshot>()
         private val generations = mutableMapOf<BusinessInstanceId, Pair<PluginInstanceId, ExecutionGeneration>>()
         fun getSnapshot(): PeerSessionSnapshot = synchronized(registry.gate) { snapshotCore() }
@@ -56,10 +56,10 @@ class SessionRegistry(private val local: PeerId) : ISessionDirectory {
         fun bindConnection(peer: PeerId, connection: ConnectionId, provider: TransportProviderId): ConnectionBinding = synchronized(registry.gate) {
             ensureAccepting()
             check(peer == remote && connection.value != UUID(0, 0) && TransportProviderId.tryParse(provider.value) != null) { "Invalid connection or third peer" }
-            check(connections.size < 32 && connection !in connections && (connectionGenerations.size < 256 || connection in connectionGenerations)) { "Connection already bound or budget exceeded" }
-            val generation = connectionGenerations[connection]?.next() ?: ExecutionGeneration.from(1)
+            check(connections.size < 32 && connection !in connections) { "Connection already bound or budget exceeded" }
+            val generation = ExecutionGeneration.from(Math.addExact(lastConnectionGeneration, 1L))
             ConnectionBinding(this, SessionConnectionSnapshot(connection, provider, generation)).also {
-                connections[connection] = it; connectionGenerations[connection] = generation; phase = PeerSessionPhase.TransportBound; registry.changed()
+                connections[connection] = it; lastConnectionGeneration = generation.value; phase = PeerSessionPhase.TransportBound; registry.changed()
             }
         }
         fun unbindConnection(binding: ConnectionBinding): Unit = synchronized(registry.gate) {

@@ -71,7 +71,7 @@ public sealed class SessionRegistry : ISessionDirectory
         private readonly PluginInstanceId _owner;
         private PeerSessionPhase _phase;
         private readonly Dictionary<ConnectionId, ConnectionBinding> _connections = [];
-        private readonly Dictionary<ConnectionId, ExecutionGeneration> _connectionGenerations = [];
+        private long _lastConnectionGeneration;
         private readonly Dictionary<(BusinessInstanceId, ChannelId), SessionBusinessSnapshot> _businesses = [];
         private readonly Dictionary<BusinessInstanceId, (PluginInstanceId Owner, ExecutionGeneration Generation)> _generations = [];
         private PluginFailure? _failure;
@@ -87,11 +87,11 @@ public sealed class SessionRegistry : ISessionDirectory
                 EnsureAccepting();
                 if (remote != _remote || id.Value == Guid.Empty || !TransportProviderId.TryParse(provider.Value, out _))
                     throw new InvalidOperationException("Connection belongs to another peer or invalid owner");
-                if (_connections.Count >= 32 || _connections.ContainsKey(id) || (_connectionGenerations.Count >= 256 && !_connectionGenerations.ContainsKey(id)))
+                if (_connections.Count >= 32 || _connections.ContainsKey(id))
                     throw new InvalidOperationException("Connection already bound or budget exceeded");
-                var generation = _connectionGenerations.TryGetValue(id, out var old) ? old.Next() : ExecutionGeneration.From(1);
+                var generation = ExecutionGeneration.From(checked(_lastConnectionGeneration + 1));
                 var binding = new ConnectionBinding(this, new(id, provider, generation));
-                _connections.Add(id, binding); _connectionGenerations[id] = generation;
+                _connections.Add(id, binding); _lastConnectionGeneration = generation.Value;
                 _phase = PeerSessionPhase.TransportBound;
                 _registry.Changed();
                 return binding;

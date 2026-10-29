@@ -7,6 +7,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectivityModelTest {
+    @Test fun `channel identity rejects trailing line breaks`() {
+        assertTrue(ChannelId.tryParse("audio/primary\n") == null)
+        assertTrue(ChannelId.tryParse("audio/primary\r\n") == null)
+    }
     private val vectors = findVectors().readText()
 
     @Test

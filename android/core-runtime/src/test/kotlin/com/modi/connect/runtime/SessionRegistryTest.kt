@@ -8,6 +8,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionRegistryTest {
+    @Test fun `replacing connections does not accumulate historical connection keys`() {
+        val session = SessionRegistry(PeerId.parse("local")).open(PeerId.parse("remote"), PluginInstanceId.new())
+        repeat(1024) {
+            val binding = session.bindConnection(PeerId.parse("remote"), ConnectionId.new(), TransportProviderId.parse("transport.lan"))
+            session.unbindConnection(binding)
+        }
+        assertTrue(session.getSnapshot().connections.isEmpty())
+    }
     private val local = PeerId.parse("local")
     private val remote = PeerId.parse("remote")
     @Test fun `two party session rejects third peer and never claims wire Ready`() {

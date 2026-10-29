@@ -5,6 +5,10 @@ namespace MoDi.App.Contracts.Tests.Connectivity;
 
 public sealed class ConnectivityModelTests
 {
+    [Theory]
+    [InlineData("audio/primary\n")]
+    [InlineData("audio/primary\r\n")]
+    public void Channel_identity_rejects_trailing_line_breaks(string value) => Assert.False(ChannelId.TryParse(value, out _));
     private static readonly JsonDocument Vectors = JsonDocument.Parse(File.ReadAllText(FindVectors()));
 
     [Fact]

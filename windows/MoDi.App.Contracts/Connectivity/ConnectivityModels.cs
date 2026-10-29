@@ -50,7 +50,7 @@ public readonly record struct SessionId
 
 public readonly record struct ChannelId
 {
-    private static readonly Regex Pattern = new("^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$", RegexOptions.CultureInvariant);
+    private static readonly Regex Pattern = new("\\A[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*\\z", RegexOptions.CultureInvariant);
     private const int MaximumLength = 128;
     private ChannelId(string value) => Value = value;
     public string Value { get; }

@@ -9,6 +9,17 @@ namespace MoDi.Runtime.Tests;
 public sealed class SessionRegistryTests
 {
     [Fact]
+    public void Repeated_connection_replacement_does_not_accumulate_historical_connection_keys()
+    {
+        var session = new SessionRegistry(PeerId.Parse("local")).Open(PeerId.Parse("remote"), PluginInstanceId.New());
+        for (var index = 0; index < 1024; index++)
+        {
+            var binding = session.BindConnection(PeerId.Parse("remote"), ConnectionId.New(), TransportProviderId.Parse("transport.lan"));
+            session.UnbindConnection(binding);
+        }
+        Assert.Empty(session.GetSnapshot().Connections);
+    }
+    [Fact]
     public void Sessions_are_two_party_and_reject_third_peer_connection_binding()
     {
         var registry = new SessionRegistry(PeerId.Parse("local"));
