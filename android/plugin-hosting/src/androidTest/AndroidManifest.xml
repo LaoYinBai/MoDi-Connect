@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Standalone loopback I/O probe only; does not change the product manifest. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>

@@ -68,5 +68,9 @@ public sealed class NextCoreBoundaryTests
         Assert.Equal(["../MoDi.App.Contracts/MoDi.App.Contracts.csproj"], project.ProjectReferences.Select(reference => reference.Include));
         foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Transports.Lan"), "*.cs", SearchOption.TopDirectoryOnly))
             Assert.Empty(NextCoreDependencyPolicy.Violations("Lan", File.ReadAllText(path)));
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/transport-lan/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("Lan", File.ReadAllText(path)));
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/core-runtime/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("Runtime", File.ReadAllText(path)));
     }
 }
