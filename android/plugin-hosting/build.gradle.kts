@@ -29,6 +29,7 @@ dependencies {
     androidTestImplementation(project(":core-state"))
     androidTestImplementation(project(":transport-lan"))
     androidTestImplementation(project(":transport-lan-android"))
+    androidTestImplementation(project(":transport-p2p"))
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

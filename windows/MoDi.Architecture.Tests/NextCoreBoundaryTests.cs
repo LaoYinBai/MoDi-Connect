@@ -83,4 +83,15 @@ public sealed class NextCoreBoundaryTests
         foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/core-runtime/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
             Assert.Empty(NextCoreDependencyPolicy.Violations("Runtime", File.ReadAllText(path)));
     }
+    [Fact]
+    public void Independent_P2p_adapter_has_only_the_sdk_and_no_LAN_or_shared_UDP_implementation()
+    {
+        var project = ProjectFile.Load("windows/MoDi.Transports.P2p/MoDi.Transports.P2p.csproj");
+        Assert.Empty(project.PackageReferences);
+        Assert.Equal(["../MoDi.App.Contracts/MoDi.App.Contracts.csproj"], project.ProjectReferences.Select(reference => reference.Include));
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Transports.P2p"), "*.cs", SearchOption.TopDirectoryOnly))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("P2p", File.ReadAllText(path)));
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/transport-p2p/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("P2p", File.ReadAllText(path)));
+    }
 }
