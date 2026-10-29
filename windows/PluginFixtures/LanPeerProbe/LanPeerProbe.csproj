@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><UseAppHost>false</UseAppHost><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../MoDi.Transports.Lan.Windows/MoDi.Transports.Lan.Windows.csproj" />
+    <ProjectReference Include="../../MoDi.Runtime/MoDi.Runtime.csproj" />
+  </ItemGroup>
+</Project>

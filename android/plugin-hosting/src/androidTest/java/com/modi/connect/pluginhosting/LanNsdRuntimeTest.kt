@@ -9,6 +9,12 @@ import com.modi.connect.transports.lan.LanTransportPlugin
 import com.modi.connect.runtime.PluginRuntimeHost
 import com.modi.connect.runtime.HostPluginDefinition
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.connectivity.TransportEndpoint
+import com.modi.connect.core.plugins.ExecutionGeneration
+import com.modi.connect.core.transports.TransportConnectRequest
+import com.modi.connect.core.transports.ConnectionIntent
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,7 +46,7 @@ class LanNsdRuntimeTest {
         api.events.onUnregistrationFailed(service("modi-nc2-ad", 31234), 0)
         assertTrue(stop.await().isFailure); assertEquals(LanAdvertisementState.ReleaseFailed, ad.state)
     }
-    @Test fun actualAndroidRegistrationCanBeDiscoveredAndResolvedWithoutConnecting(): Unit = runBlocking {
+    @Test fun actualAndroidRegistrationResolvesMetadataAndExplicitPeerFixtureCanExchangeRawBytes(): Unit = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "modi-nc2-" + java.util.UUID.randomUUID().toString().take(12)
         val plugin = AndroidLanTransportPlugin(context, "0.0.0.0", 0, name); val host = PluginRuntimeHost(emptyList())
@@ -53,6 +59,31 @@ class LanNsdRuntimeTest {
                 found
             }
             assertTrue(observation.endpoint.value.endsWith(":${plugin.listeningPort}"))
+            android.util.Log.i("MoDiLanPeer", "Self metadata resolved")
+            // Optional physical-PC integration. The runner explicitly supplies BOTH the known name and endpoint;
+            // discovering arbitrary services never authorizes connection and this is not a MoDi handshake.
+            val args = InstrumentationRegistry.getArguments()
+            val fixtureName = args.getString("lanFixtureName"); val fixtureEndpoint = args.getString("lanFixtureEndpoint")
+            if (fixtureName != null || fixtureEndpoint != null) {
+                require(fixtureName != null && fixtureEndpoint != null)
+                android.util.Log.i("MoDiLanPeer", "Explicit PC fixture lookup begins")
+                val target = withTimeout(10000) {
+                    var found = plugin.discover().firstOrNull { it.displayName == fixtureName }
+                    while (found == null) { delay(20); found = plugin.discover().firstOrNull { it.displayName == fixtureName } }
+                    found
+                }
+                assertEquals(fixtureEndpoint, target.endpoint.value)
+                android.util.Log.i("MoDiLanPeer", "Explicit PC fixture endpoint matched")
+                val wire = plugin.connect(TransportConnectRequest(PeerId.parse("fixture.desktop"), TransportEndpoint.parse(fixtureEndpoint),
+                    ConnectionIntent.ExplicitTarget, ExecutionGeneration.from(1)))
+                android.util.Log.i("MoDiLanPeer", "Explicit PC fixture raw socket created")
+                try {
+                    wire.send(byteArrayOf(1, 2, 3, 4, 5, 6))
+                    android.util.Log.i("MoDiLanPeer", "Explicit PC fixture raw TX local completion")
+                    assertArrayEquals(byteArrayOf(6, 5, 4, 3, 2, 1), withTimeout(10000) { wire.receive().first() })
+                    android.util.Log.i("MoDiLanPeer", "Explicit PC fixture: raw LAN TX/RX passed; no protocol authentication claimed")
+                } finally { wire.close() }
+            }
         } finally { withTimeout(10000) { host.shutdown() } }
         assertEquals(LanAdvertisementState.Closed, plugin.advertisementState)
     }
