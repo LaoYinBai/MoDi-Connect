@@ -93,5 +93,7 @@ public sealed class NextCoreBoundaryTests
             Assert.Empty(NextCoreDependencyPolicy.Violations("P2p", File.ReadAllText(path)));
         foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/transport-p2p/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
             Assert.Empty(NextCoreDependencyPolicy.Violations("P2p", File.ReadAllText(path)));
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/transport-p2p-android/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("P2p", File.ReadAllText(path)));
     }
 }

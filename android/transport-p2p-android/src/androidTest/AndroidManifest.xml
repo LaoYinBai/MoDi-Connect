@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="NextCore P2P 探针">
+        <activity android:name="com.modi.connect.transports.p2p.android.P2pPermissionProbeActivity" android:exported="true" />
+    </application>
+</manifest>
