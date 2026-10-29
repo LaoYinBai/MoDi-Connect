@@ -3,11 +3,24 @@ using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Transports;
 using MoDi.Runtime;
 using Xunit;
+using System.Net;
+using System.Net.Sockets;
 
 namespace MoDi.Transports.Lan.Tests;
 
 public sealed class LanTransportPluginTests
 {
+    [Fact]
+    public async Task Explicit_passive_listener_and_accepted_connections_belong_to_the_plugin_lifetime()
+    {
+        var plugin = new LanTransportPlugin("127.0.0.1", 0); var host = await Start(plugin);
+        Assert.NotNull(plugin.ListeningPort); var port = plugin.ListeningPort.Value; using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var sender = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp); sender.Connect(IPAddress.Loopback, port);
+        await using var accepted = plugin.AcceptAsync(deadline.Token).GetAsyncEnumerator(deadline.Token);
+        await sender.SendAsync(new byte[] { 1 }, SocketFlags.None, deadline.Token); Assert.True(await accepted.MoveNextAsync()); var wire = accepted.Current;
+        await host.ShutdownAsync(CancellationToken.None); Assert.Equal(TransportConnectionState.Closed, wire.State);
+        using var reuse = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp); reuse.Bind(new IPEndPoint(IPAddress.Loopback, port));
+    }
     [Fact]
     public async Task A_pending_creation_does_not_delay_cleanup_of_existing_connections()
     {

@@ -1,11 +1,12 @@
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Transports;
+using System.Runtime.CompilerServices;
 
 namespace MoDi.Transports.Lan;
 
 /// <summary>Restart-only transport root. Initialization registers cleanup, never probes/connects.
 /// Owns in-flight creations and returned connections until their actual close completes.</summary>
-public sealed class LanTransportPlugin : IPlugin, ITransport, ITransportConnector
+public sealed class LanTransportPlugin : IPlugin, ITransport, ITransportConnector, ITransportListener
 {
     private readonly object _gate = new();
     private readonly ITransportConnector _connector;
@@ -14,9 +15,14 @@ public sealed class LanTransportPlugin : IPlugin, ITransport, ITransportConnecto
     private readonly HashSet<TaskCompletionSource> _pending = [];
     private bool _initialized;
     private Task? _stop;
+    private readonly (string Address, int Port)? _listen;
+    private LanUdpListener? _listener;
+    public int? ListeningPort { get { lock (_gate) return _listener?.Port; } }
     public TransportProviderDescriptor Descriptor { get; }
-    internal int OwnedConnectionCount { get { lock (_gate) return _owned.Count; } }
+    internal int OwnedConnectionCount { get { lock (_gate) return _owned.Count + (_listener?.OwnedConnectionCount ?? 0); } }
     public LanTransportPlugin() : this(new LanUdpConnector()) { }
+    public LanTransportPlugin(string listenAddress, int listenPort) : this(new LanUdpConnector())
+    { _listen = (listenAddress, listenPort); }
     private LanTransportPlugin(LanUdpConnector connector) : this(connector, connector) { }
     internal LanTransportPlugin(ITransport transport, ITransportConnector connector, int maximumConnections = 128)
     {
@@ -35,7 +41,9 @@ public sealed class LanTransportPlugin : IPlugin, ITransport, ITransportConnecto
         lock (_gate)
         {
             if (_initialized || _stop != null) throw new InvalidOperationException("LAN provider cannot be reinitialized");
-            context.Resources.Defer(() => new ValueTask(Stop())); _initialized = true;
+            context.Resources.Defer(() => new ValueTask(Stop()));
+            if (_listen is { } listen) _listener = new LanUdpListener(listen.Address, listen.Port, Descriptor.MaximumSendBytes);
+            _initialized = true;
         }
         return Task.CompletedTask;
     }
@@ -70,17 +78,30 @@ public sealed class LanTransportPlugin : IPlugin, ITransport, ITransportConnecto
             if (_stop != null) return _stop;
             var pending = _pending.Select(item => item.Task).ToArray();
             var existing = _owned.ToArray();
+            var listener = _listener;
             return _stop = Task.Run(async () =>
             {
                 var operations = existing.ToDictionary(child => child, child => child.CloseAsync(CancellationToken.None));
+                var listening = listener?.DisposeAsync().AsTask();
                 await Task.WhenAll(pending).ConfigureAwait(false);
                 OwnedConnection[] children; lock (_gate) children = _owned.ToArray();
                 foreach (var child in children) if (!operations.ContainsKey(child)) operations.Add(child, child.CloseAsync(CancellationToken.None));
                 var failures = new List<Exception>();
                 foreach (var operation in operations.Values) { try { await operation.ConfigureAwait(false); } catch (Exception error) { failures.Add(error); } }
+                if (listening != null) try { await listening.ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
                 if (failures.Count > 0) throw new AggregateException("LAN provider cleanup did not converge", failures);
             });
         }
+    }
+    public async IAsyncEnumerable<ITransportConnection> AcceptAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        LanUdpListener listener;
+        lock (_gate)
+        {
+            if (!_initialized || _stop != null || _listener == null) throw new InvalidOperationException("LAN listener is not configured/active");
+            listener = _listener;
+        }
+        await foreach (var connection in listener.AcceptAsync(cancellationToken).ConfigureAwait(false)) yield return connection;
     }
     private sealed class OwnedConnection(LanTransportPlugin owner, ITransportConnection connection) : ITransportConnection
     {

@@ -9,8 +9,18 @@ import kotlinx.coroutines.flow.Flow
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
+import java.net.*
+import kotlinx.coroutines.flow.first
 
 class LanTransportPluginTest {
+    @Test fun `explicit passive listener and accepted connection close with plugin lifetime`(): Unit = runBlocking {
+        val plugin = LanTransportPlugin("127.0.0.1", 0); val host = start(plugin); val port = plugin.listeningPort!!
+        DatagramSocket().use { sender ->
+            sender.connect(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port); sender.send(DatagramPacket(byteArrayOf(1), 1))
+            val connection = withTimeout(5000) { plugin.accept().first() }; host.shutdown(); assertEquals(TransportConnectionState.Closed, connection.state)
+        }
+        DatagramSocket(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port)).close()
+    }
     @Test fun `pending creation cannot delay cleanup of existing connections`(): Unit = runBlocking {
         val entered = CompletableDeferred<Unit>(); val finish = CompletableDeferred<Unit>(); var calls = 0
         val factory = Factory(creating = { calls++; if (calls == 2) { entered.complete(Unit); finish.await() } })

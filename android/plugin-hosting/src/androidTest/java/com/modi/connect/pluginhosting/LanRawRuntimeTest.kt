@@ -13,6 +13,8 @@ import com.modi.connect.runtime.PluginRuntimeHost
 import com.modi.connect.runtime.HostPluginDefinition
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.channels.Channel
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +23,24 @@ import java.net.*
 /** Actual Android UDP sockets, confined to device loopback. Not cross-device LAN or authenticated protocol. */
 @RunWith(AndroidJUnit4::class)
 class LanRawRuntimeTest {
+    @Test fun passiveListenerSourcesStayIndependentAndPluginOwnsBoundSocketOnART(): Unit = runBlocking {
+        val plugin = LanTransportPlugin("127.0.0.1", 0); val host = PluginRuntimeHost(emptyList())
+        host.registerExternal(HostPluginDefinition(LanTransportPlugin.declaration, { plugin })); host.initialize()
+        val port = plugin.listeningPort!!; val admitted = Channel<ITransportConnection>(4)
+        val collector = launch { plugin.accept().collect { admitted.send(it) } }
+        try {
+            DatagramSocket().use { a -> DatagramSocket().use { b ->
+                val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)); a.connect(loopback, port); b.connect(loopback, port); b.soTimeout = 5000
+                a.send(DatagramPacket(byteArrayOf(1), 1)); val one = withTimeout(5000) { admitted.receive() }
+                b.send(DatagramPacket(byteArrayOf(2), 1)); val two = withTimeout(5000) { admitted.receive() }
+                assertNotEquals(one.id, two.id); assertArrayEquals(byteArrayOf(1), one.receive().first()); assertArrayEquals(byteArrayOf(2), two.receive().first())
+                one.close(); assertEquals(TransportConnectionState.Connected, two.state); two.send(byteArrayOf(3)); assertArrayEquals(byteArrayOf(3), receive(b).first)
+                b.send(DatagramPacket(byteArrayOf(4), 1)); assertArrayEquals(byteArrayOf(4), withTimeout(5000) { two.receive().first() })
+                host.shutdown(); assertEquals(TransportConnectionState.Closed, two.state)
+            } }
+            DatagramSocket(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port)).close()
+        } finally { host.shutdown(); collector.cancelAndJoin() }
+    }
     @Test fun transportPluginHostOwnsRealSocketAndRejectsHotUnloadOnART(): Unit = runBlocking {
         server().use { server ->
             val plugin = LanTransportPlugin(); val host = PluginRuntimeHost(emptyList())
