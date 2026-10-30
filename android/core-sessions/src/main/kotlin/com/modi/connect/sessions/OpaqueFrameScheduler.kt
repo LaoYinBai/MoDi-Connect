@@ -38,6 +38,14 @@ class OpaqueFrameScheduler(private val connection: ITransportConnection, private
         }
         Lane(key).also { lanes[key] = it; order.add(it); generations[history] = key.generation.value }
     }
+    suspend fun openOwnedLane(resources: IResourceScope, key: FrameLaneKey): Lane {
+        val lane = openLane(key)
+        try { resources.defer { lane.close() }; return lane }
+        catch (registration: Exception) {
+            withContext(NonCancellable) { try { lane.close() } catch (cleanup: Exception) { registration.addSuppressed(cleanup) } }
+            throw registration
+        }
+    }
     internal data class FrameResult(val receipt: TransportSendReceipt?, val error: Exception?)
     internal class Frame(val bytes: ByteArray, val caller: Job?) { val completion = CompletableDeferred<FrameResult>() }
     inner class Lane internal constructor(val key: FrameLaneKey) {
@@ -106,7 +114,7 @@ class OpaqueFrameScheduler(private val connection: ITransportConnection, private
             }
         }
     }
-    suspend fun close() {
+    internal fun beginClose(): Deferred<Unit> {
         val operation = synchronized(gate) {
             closing ?: run {
                 stopping = true; order.toList().forEach(::stopLane); signal.trySend(Unit)
@@ -117,6 +125,7 @@ class OpaqueFrameScheduler(private val connection: ITransportConnection, private
                 }.also { closing = it }
             }
         }
-        operation.start(); operation.await()
+        operation.start(); return operation
     }
+    suspend fun close() { beginClose().await() }
 }

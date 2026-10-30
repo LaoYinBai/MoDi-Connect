@@ -62,9 +62,29 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
         private readonly HashSet<Usage> _pending = [];
         private readonly Dictionary<SessionRegistry.SessionHandle, SessionRegistry.ConnectionBinding> _bindings = [];
         private Task? _close;
+        private OpaqueFrameScheduler? _scheduler;
+        private Task? _schedulerClose;
+        private int _schedulerTotal, _schedulerLaneBudget;
         private PluginFailure? _revocation, _cleanupFailure;
         internal ConnectionOwner(ConnectionLeasePool pool, PeerId peer, ITransportConnection wire, ConnectionId id, TransportProviderDescriptor descriptor)
         { _pool = pool; _peer = peer; _wire = wire; _id = id; _descriptor = descriptor; }
+        /// <summary>Core composition only; no Channel/authentication grant. One sender per owned physical connection.</summary>
+        public OpaqueFrameScheduler GetOrCreateFrameScheduler(int totalBudgetBytes, int perLaneBudgetBytes)
+        {
+            lock (_pool._gate)
+            {
+                if (_pool._shutdown != null || _phase != ConnectionOwnerPhase.Active || _wire.State != TransportConnectionState.Connected)
+                    throw new InvalidOperationException("Connection resource owner is unavailable");
+                if (_scheduler != null)
+                {
+                    if (_schedulerTotal != totalBudgetBytes || _schedulerLaneBudget != perLaneBudgetBytes) throw new InvalidOperationException("Shared connection scheduler policy conflict");
+                    return _scheduler;
+                }
+                var scheduler = new OpaqueFrameScheduler(_wire, totalBudgetBytes, perLaneBudgetBytes);
+                _schedulerTotal = totalBudgetBytes; _schedulerLaneBudget = perLaneBudgetBytes;
+                return _scheduler = scheduler;
+            }
+        }
         public async Task<IConnectionUsageLease> AcquireAsync(IResourceScope resources, SessionRegistry.SessionHandle session,
             PluginInstanceId owner, BusinessInstanceRequest request, CapabilityId purpose)
         {
@@ -108,6 +128,7 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
         {
             if (_close != null) return _close;
             _phase = ConnectionOwnerPhase.Closing;
+            _schedulerClose = _scheduler?.CloseAsync(); // Reject new frames before native close starts.
             return _close = Task.Run(CloseCoreAsync);
         }
         private async Task CloseCoreAsync()
@@ -115,6 +136,7 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
             try
             {
                 await _wire.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+                if (_schedulerClose != null) await _schedulerClose.ConfigureAwait(false);
                 if (_wire.State != TransportConnectionState.Closed) throw new InvalidOperationException("Transport did not confirm Closed after cleanup");
                 lock (_pool._gate)
                 {

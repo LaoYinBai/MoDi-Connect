@@ -48,6 +48,17 @@ public sealed class OpaqueFrameScheduler
             var lane = new Lane(this, key); _generations[history] = key.Generation.Value; _lanes.Add(key, lane); _order.Add(lane); return lane;
         }
     }
+    public async Task<Lane> OpenOwnedLaneAsync(IResourceScope resources, FrameLaneKey key)
+    {
+        ArgumentNullException.ThrowIfNull(resources); var lane = OpenLane(key);
+        try { resources.Defer(() => new ValueTask(lane.CloseAsync())); return lane; }
+        catch (Exception registration)
+        {
+            try { await lane.CloseAsync().ConfigureAwait(false); }
+            catch (Exception cleanup) { throw new AggregateException(registration, cleanup); }
+            throw;
+        }
+    }
     internal sealed record FrameResult(TransportSendReceipt? Receipt, Exception? Error);
     internal sealed record Frame(byte[] Bytes, CancellationToken Token)
     { internal readonly TaskCompletionSource<FrameResult> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously); }

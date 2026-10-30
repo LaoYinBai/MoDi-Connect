@@ -52,7 +52,23 @@ class ConnectionLeasePool(private val sessions: SessionRegistry) {
         private val pending = mutableSetOf<Usage>()
         private val bindings = mutableMapOf<SessionRegistry.SessionHandle, SessionRegistry.ConnectionBinding>()
         private var close: Deferred<Unit>? = null
+        private var scheduler: OpaqueFrameScheduler? = null
+        private var schedulerClose: Deferred<Unit>? = null
+        private var schedulerTotal = 0
+        private var schedulerLaneBudget = 0
         private var revocation: PluginFailure? = null
+
+        /** Core composition only. Not a Channel/authorization grant; one sender per physical owner. */
+        fun getOrCreateFrameScheduler(totalBudgetBytes: Int, perLaneBudgetBytes: Int): OpaqueFrameScheduler = synchronized(pool.gate) {
+            check(pool.shutdown == null && phase == ConnectionOwnerPhase.Active && wire.state == TransportConnectionState.Connected) { "Connection resource owner unavailable" }
+            scheduler?.let {
+                check(schedulerTotal == totalBudgetBytes && schedulerLaneBudget == perLaneBudgetBytes) { "Shared connection scheduler policy conflict" }
+                return@synchronized it
+            }
+            OpaqueFrameScheduler(wire, totalBudgetBytes, perLaneBudgetBytes).also {
+                scheduler = it; schedulerTotal = totalBudgetBytes; schedulerLaneBudget = perLaneBudgetBytes
+            }
+        }
 
         suspend fun acquire(resources: IResourceScope, session: SessionRegistry.SessionHandle, owner: PluginInstanceId,
             request: BusinessInstanceRequest, purpose: CapabilityId): IConnectionUsageLease {
@@ -90,6 +106,7 @@ class ConnectionLeasePool(private val sessions: SessionRegistry) {
         private fun beginClose(): Deferred<Unit> {
             close?.let { return it }
             phase = ConnectionOwnerPhase.Closing
+            schedulerClose = scheduler?.beginClose()
             val root = SupervisorJob()
             return CoroutineScope(root + Dispatchers.Default).async(start = CoroutineStart.LAZY) {
                 try { closeCore() } finally { root.complete() }
@@ -98,6 +115,7 @@ class ConnectionLeasePool(private val sessions: SessionRegistry) {
         private suspend fun closeCore() {
             try {
                 wire.close()
+                schedulerClose?.await()
                 check(wire.state == TransportConnectionState.Closed) { "Transport did not confirm Closed after cleanup" }
                 synchronized(pool.gate) {
                     bindings.forEach { (session, binding) -> session.unbindConnection(binding) }
