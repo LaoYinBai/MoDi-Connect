@@ -18,25 +18,28 @@
 package com.modi.connect.core.adapters
 
 import com.modi.connect.audio.AudioConfig
-import com.modi.connect.audio.MicrophoneCapturer
+import com.modi.connect.audio.platform.AndroidAudioCaptureInput
 import com.modi.connect.core.enums.CapturerType
 import com.modi.connect.core.interfaces.IAudioCapturer
+import com.modi.connect.core.infrastructure.Log
 
 /**
  * MicCapturerAdapter — 麦克风采集适配器
  *
- * 包裹 [MicrophoneCapturer]，实现 [IAudioCapturer]。
+ * 包裹音频插件平台输入，实现 [IAudioCapturer]。
  * 高通滤波器、音量控制等逻辑保持在 MicrophoneCapturer 内部。
  */
 class MicCapturerAdapter : IAudioCapturer {
 
-    private var capturer: MicrophoneCapturer? = null
+    private var capturer: AndroidAudioCaptureInput? = null
 
     override val sourceType: CapturerType = CapturerType.Microphone
 
     override fun prepare(config: AudioConfig): Boolean {
         if (capturer != null) return true
-        capturer = MicrophoneCapturer(config)
+        capturer = AndroidAudioCaptureInput.microphone(config.micBufferMultiplier) { level, message ->
+            if (level == "error") Log.e("MicrophoneCapturer", message) else Log.w("MicrophoneCapturer", message)
+        }
         return capturer?.prepare() ?: false
     }
 
@@ -46,10 +49,7 @@ class MicCapturerAdapter : IAudioCapturer {
     }
 
     override fun readFrame(buffer: ByteArray, offset: Int, count: Int): Int {
-        val pcm = capturer?.readFrame() ?: return 0
-        val n = minOf(pcm.size, count)
-        System.arraycopy(pcm, 0, buffer, offset, n)
-        return n
+        return capturer?.readFrame(buffer, offset, count) ?: 0
     }
 
     override fun stop() {

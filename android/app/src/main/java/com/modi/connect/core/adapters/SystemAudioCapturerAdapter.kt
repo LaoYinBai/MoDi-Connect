@@ -20,14 +20,15 @@ package com.modi.connect.core.adapters
 import android.content.Context
 import android.media.projection.MediaProjection
 import com.modi.connect.audio.AudioConfig
-import com.modi.connect.audio.SystemAudioCapturer
+import com.modi.connect.audio.platform.AndroidAudioCaptureInput
 import com.modi.connect.core.enums.CapturerType
 import com.modi.connect.core.interfaces.IAudioCapturer
+import com.modi.connect.core.infrastructure.Log
 
 /**
  * SystemAudioCapturerAdapter — 系统音频采集适配器
  *
- * 包裹 [SystemAudioCapturer]，实现 [IAudioCapturer]。
+ * 包裹音频插件平台输入，实现 [IAudioCapturer]。
  * MediaProjection 通过构造函数传入（Android 特有类型，不污染接口定义）。
  */
 class SystemAudioCapturerAdapter(
@@ -35,14 +36,20 @@ class SystemAudioCapturerAdapter(
     private val context: Context? = null
 ) : IAudioCapturer {
 
-    private var capturer: SystemAudioCapturer? = null
+    private var capturer: AndroidAudioCaptureInput? = null
 
     override val sourceType: CapturerType = CapturerType.SystemAudio
 
     override fun prepare(config: AudioConfig): Boolean {
         if (capturer != null) return true
-        capturer = SystemAudioCapturer(config)
-        return capturer?.prepare(projection, context) ?: false
+        capturer = AndroidAudioCaptureInput.system(projection, context, config.sysAudioBufferMultiplier) { level, message ->
+            when (level) {
+                "error" -> Log.e("SystemAudioCapturer", message)
+                "warning" -> Log.w("SystemAudioCapturer", message)
+                else -> Log.i("SystemAudioCapturer", message)
+            }
+        }
+        return capturer?.prepare() ?: false
     }
 
     override fun start(): Boolean {
@@ -51,10 +58,7 @@ class SystemAudioCapturerAdapter(
     }
 
     override fun readFrame(buffer: ByteArray, offset: Int, count: Int): Int {
-        val pcm = capturer?.readFrame() ?: return 0
-        val n = minOf(pcm.size, count)
-        System.arraycopy(pcm, 0, buffer, offset, n)
-        return n
+        return capturer?.readFrame(buffer, offset, count) ?: 0
     }
 
     override fun stop() {

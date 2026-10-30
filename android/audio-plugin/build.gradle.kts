@@ -3,7 +3,7 @@ java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaV
 kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 dependencies {
     api(project(":core-contracts"))
-    implementation(project(":audio-pipeline"))
+    api(project(":audio-pipeline"))
     testImplementation(project(":core-runtime"))
     testImplementation("junit:junit:4.13.2")
 }

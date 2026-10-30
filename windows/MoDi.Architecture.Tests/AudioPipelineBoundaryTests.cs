@@ -52,6 +52,21 @@ public sealed class AudioPipelineBoundaryTests
         Assert.Contains("com.modi.connect.audio.pipeline.AudioMixer.mix", mixer); Assert.DoesNotContain("for (i in", mixer);
     }
     [Fact]
+    public void Android_capture_services_and_existing_adapters_use_the_same_owned_native_input()
+    {
+        var factory = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin/com/modi/connect/audio/platform/AndroidPcmSourceFactory.kt"));
+        Assert.Contains("CapturePcmSourceLease", factory);
+        foreach (var name in new[] { "Mic", "SystemAudio" })
+        {
+            var source = File.ReadAllText(RepositoryLayout.Resolve($"android/app/src/main/java/com/modi/connect/core/adapters/{name}CapturerAdapter.kt"));
+            Assert.Contains("AndroidAudioCaptureInput", source);
+            Assert.DoesNotContain("System.arraycopy", source);
+        }
+        var input = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin/com/modi/connect/audio/platform/AndroidAudioCaptureInput.kt"));
+        Assert.DoesNotContain("import com.modi.connect.runtime", input); Assert.DoesNotContain("import com.modi.protocol", input);
+        Assert.DoesNotContain("projection.stop", input);
+    }
+    [Fact]
     public void System_capture_and_durable_volume_recovery_are_owned_by_the_audio_platform_module()
     {
         var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/SystemAudioCapturer.kt"));
@@ -90,7 +105,7 @@ public sealed class AudioPipelineBoundaryTests
     {
         var build = File.ReadAllText(RepositoryLayout.Resolve("android/audio-plugin/build.gradle.kts"));
         Assert.Contains("api(project(\":core-contracts\"))", build);
-        Assert.Contains("implementation(project(\":audio-pipeline\"))", build);
+        Assert.Contains("api(project(\":audio-pipeline\"))", build);
         Assert.DoesNotContain("implementation(project(\":core-runtime\"))", build);
         foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/audio-plugin/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
         {

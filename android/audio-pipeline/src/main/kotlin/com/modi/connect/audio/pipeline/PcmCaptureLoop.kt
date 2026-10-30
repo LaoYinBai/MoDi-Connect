@@ -1,6 +1,7 @@
 package com.modi.connect.audio.pipeline
 
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.CompletableFuture
 import kotlin.concurrent.withLock
 
 /** Instance-bound input. Stop must unblock read/warmup without closing another usage. */
@@ -33,6 +34,9 @@ class PcmCaptureLoop(private val onPcmFrame: (ByteArray) -> Unit, private val di
     private var stopFailure: Throwable? = null
     private var inputsStopRequested = false
     private var inputStopErrors = emptyList<Throwable>()
+    @Volatile private var workCompletion = CompletableFuture.completedFuture(Unit)
+    /** Worker termination only; native cleanup still requires stop/release by its owner. */
+    val completion: java.util.concurrent.CompletionStage<Unit> get() = workCompletion
     val streaming get() = state == PcmCaptureState.Running
     val canStart get() = state == PcmCaptureState.Idle || state == PcmCaptureState.Stopped
 
@@ -44,6 +48,7 @@ class PcmCaptureLoop(private val onPcmFrame: (ByteArray) -> Unit, private val di
             if (!canStart || thread != null) return@withLock false
             inputs = sources.toList(); failure = null; inputsStopRequested = false; inputStopErrors = emptyList()
             runRequested = true; state = PcmCaptureState.Running
+            val completed = CompletableFuture<Unit>(); workCompletion = completed
             val worker = Thread({
                 try {
                     sources.forEach { it.warmup() }
@@ -53,11 +58,14 @@ class PcmCaptureLoop(private val onPcmFrame: (ByteArray) -> Unit, private val di
                     if (state == PcmCaptureState.Running) state = PcmCaptureState.Faulted
                     try { diagnostic("error", "AUDIO_CAPTURE_WORK_FAILED: ${error.javaClass.simpleName}") }
                     catch (logError: Exception) { error.addSuppressed(logError) }
+                } finally {
+                    val error = failure
+                    if (error == null) completed.complete(Unit) else completed.completeExceptionally(error)
                 }
             }, if (sources.size == 1) "audio-capture" else "audio-mix")
             thread = worker
             try { worker.start() }
-            catch (error: Exception) { thread = null; runRequested = false; state = PcmCaptureState.Faulted; failure = error; throw error }
+            catch (error: Exception) { thread = null; runRequested = false; state = PcmCaptureState.Faulted; failure = error; completed.completeExceptionally(error); throw error }
             true
         }
     }

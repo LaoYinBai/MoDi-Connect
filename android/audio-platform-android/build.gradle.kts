@@ -7,4 +7,5 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies { api(project(":core-contracts")) }
+dependencies { api(project(":audio-plugin")) }
 dependencies { testImplementation("junit:junit:4.13.2") }
