@@ -27,6 +27,7 @@ public sealed class AudioRouter : IDisposable
 {
     public enum RouteMode { SpeakerOnly, MicOnly, Both, MicOnlySys }
     private readonly MoDi.Plugins.Audio.Pipeline.AudioRouter _owner;
+    internal MoDi.Plugins.Audio.Pipeline.AudioRouter Pipeline => _owner;
     public Action<bool>? OnMicOutputChanged;
     public Action<string>? OnError;
     public AudioRouter(IAudioRenderer speaker, IAudioRenderer cable, AudioConfig? config = null)

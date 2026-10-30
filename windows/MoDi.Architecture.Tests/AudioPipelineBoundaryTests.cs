@@ -3,6 +3,15 @@ namespace MoDi.Architecture.Tests;
 public sealed class AudioPipelineBoundaryTests
 {
     [Fact]
+    public void Legacy_audio_entry_only_adapts_packets_to_the_transport_independent_business_pipeline()
+    {
+        var entry = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/AudioEngine.cs"));
+        Assert.Contains("AudioPlaybackPipeline", entry);
+        Assert.DoesNotContain("_decoder.TrackSequence", entry); Assert.DoesNotContain("new JitterBuffer", entry);
+        Assert.DoesNotContain("new PlaybackScheduler", entry); Assert.DoesNotContain("new AudioWatchdog", entry);
+        Assert.Contains("data => OnPacketReceived(data, generation)", entry);
+    }
+    [Fact]
     public void Windows_native_audio_outputs_are_platform_owned_without_host_or_wire_dependencies()
     {
         var native = ProjectFile.Load("windows/MoDi.Plugins.Audio.Windows/MoDi.Plugins.Audio.Windows.csproj");

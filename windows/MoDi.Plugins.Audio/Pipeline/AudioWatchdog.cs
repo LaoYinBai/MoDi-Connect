@@ -29,6 +29,14 @@ public sealed class AudioWatchdog : IDisposable, IAsyncDisposable
         }
     }
     public void NotifyAudioReceived() => Reset();
+    internal void NotifyAudioReceivedIf(Func<bool> stillCurrent)
+    {
+        lock (_clockGate)
+        {
+            if (!stillCurrent()) return;
+            _fired = false; _lastAudioTicks = _clock.GetUtcNow().UtcDateTime.Ticks;
+        }
+    }
     public void Reset()
     {
         lock (_clockGate) { _fired = false; _lastAudioTicks = _clock.GetUtcNow().UtcDateTime.Ticks; }
