@@ -12,6 +12,9 @@ interface IProjectionHandle {
     fun unregister()
     fun stop()
 }
+internal interface IAndroidProjectionHandle : IProjectionHandle {
+    val projection: android.media.projection.MediaProjection
+}
 enum class ProjectionState { Initializing, Active, Closing, Closed, Failed }
 
 /** One immutable native owner. No replacement/global projection; caller's wait cancellation never proves release. */
@@ -19,6 +22,14 @@ class ProjectionOwner private constructor(private val handle: IProjectionHandle,
     init { require(owner.value != UUID(0, 0) && generation.value > 0) }
     private val phase = AtomicReference(ProjectionState.Initializing)
     val state: ProjectionState get() = phase.get()
+    internal fun ensureAudioBinding(request: BusinessInstanceRequest) {
+        require(request.id == owner && request.generation == generation) { "Projection audio owner/generation mismatch" }
+        check(state == ProjectionState.Active) { "Projection is not active" }
+    }
+    internal fun androidProjection(request: BusinessInstanceRequest): android.media.projection.MediaProjection {
+        ensureAudioBinding(request)
+        return (handle as? IAndroidProjectionHandle)?.projection ?: throw UnsupportedOperationException("No native projection in this handle")
+    }
     private val initializationStarted = AtomicBoolean(false)
     private val initialized = CompletableDeferred<Unit>()
     private val stopped = CompletableDeferred<Unit>()

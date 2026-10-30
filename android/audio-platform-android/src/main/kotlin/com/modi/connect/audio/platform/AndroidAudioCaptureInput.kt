@@ -42,10 +42,15 @@ class AndroidAudioCaptureInput private constructor(
                 native::restart, native::stop, native::release, { native.volume }, { native.volume = it })
         }
         fun system(projection: MediaProjection, context: Context?, bufferMultiplier: Int = 32,
+            ensureCurrent: () -> Unit = {},
             diagnostic: (String, String) -> Unit = { _, _ -> }): AndroidAudioCaptureInput {
             val native = AndroidSystemAudioCapturer(bufferMultiplier, diagnostic)
-            return AndroidAudioCaptureInput({ native.prepare(projection, context) }, native::start, native::readFrame, native::warmup,
-                native::restart, native::stop, native::release, { native.volume }, { native.volume = it })
+            return AndroidAudioCaptureInput(
+                { ensureCurrent(); native.prepare(projection, context) },
+                { ensureCurrent(); native.start() },
+                { ensureCurrent(); native.readFrame().also { ensureCurrent() } },
+                { ensureCurrent(); native.warmup() },
+                { ensureCurrent(); native.restart() }, native::stop, native::release, { native.volume }, { native.volume = it })
         }
     }
 }

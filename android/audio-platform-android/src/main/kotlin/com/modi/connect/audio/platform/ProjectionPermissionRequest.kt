@@ -37,7 +37,7 @@ class ProjectionConsent internal constructor(private val request: ProjectionPerm
     }
 }
 
-private class AndroidProjectionHandle(private val projection: MediaProjection) : IProjectionHandle {
+private class AndroidProjectionHandle(override val projection: MediaProjection) : IAndroidProjectionHandle {
     private var callback: MediaProjection.Callback? = null
     override fun register(onStopped: () -> Unit) {
         val next = object : MediaProjection.Callback() { override fun onStop() = onStopped() }

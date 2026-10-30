@@ -58,6 +58,9 @@ public sealed class AudioPipelineBoundaryTests
     {
         var factory = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin/com/modi/connect/audio/platform/AndroidPcmSourceFactory.kt"));
         Assert.Contains("CapturePcmSourceLease", factory);
+        Assert.Contains("owner.androidProjection(request)", factory);
+        Assert.Contains("owner.ensureAudioBinding(request)", factory);
+        Assert.DoesNotContain("projection: MediaProjection", factory);
         foreach (var name in new[] { "Mic", "SystemAudio" })
         {
             var source = File.ReadAllText(RepositoryLayout.Resolve($"android/app/src/main/java/com/modi/connect/core/adapters/{name}CapturerAdapter.kt"));
