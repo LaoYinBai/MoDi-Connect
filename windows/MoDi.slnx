@@ -24,6 +24,8 @@
   <Project Path="MoDi.Plugins.Audio.Tests/MoDi.Plugins.Audio.Tests.csproj" />
   <Project Path="MoDi.Plugins.Audio.Windows/MoDi.Plugins.Audio.Windows.csproj" />
   <Project Path="MoDi.Plugins.Audio.Windows.Tests/MoDi.Plugins.Audio.Windows.Tests.csproj" />
+  <Project Path="MoDi.Plugins.Audio.Business/MoDi.Plugins.Audio.Business.csproj" />
+  <Project Path="MoDi.Plugins.Audio.Business.Tests/MoDi.Plugins.Audio.Business.Tests.csproj" />
   <Project Path="MoDi.Presentation.Tests/MoDi.Presentation.Tests.csproj" />
   <Project Path="MoDi.Presentation/MoDi.Presentation.csproj" />
   <Project Path="MoDi.Runtime.Tests/MoDi.Runtime.Tests.csproj" />

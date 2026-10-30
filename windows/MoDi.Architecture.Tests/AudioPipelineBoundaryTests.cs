@@ -3,6 +3,20 @@ namespace MoDi.Architecture.Tests;
 public sealed class AudioPipelineBoundaryTests
 {
     [Fact]
+    public void Windows_audio_business_root_has_no_runtime_platform_transport_or_wire_dependency()
+    {
+        var project = ProjectFile.Load("windows/MoDi.Plugins.Audio.Business/MoDi.Plugins.Audio.Business.csproj");
+        Assert.Equal(2, project.ProjectReferences.Count);
+        foreach (var reference in project.ProjectReferences)
+            Assert.True(reference.Include.Contains("MoDi.App.Contracts/") || reference.Include.Contains("MoDi.Plugins.Audio/"));
+        foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Plugins.Audio.Business"), "*.cs"))
+        {
+            var source = File.ReadAllText(file);
+            foreach (var forbidden in new[] { "using MoDi.Runtime", "using MoDi.Desktop", "using MoDi.Transports", "using MoDi.Protocol", "using NAudio", "System.Net.Sockets" })
+                Assert.DoesNotContain(forbidden, source);
+        }
+    }
+    [Fact]
     public void Legacy_audio_entry_only_adapts_packets_to_the_transport_independent_business_pipeline()
     {
         var entry = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/AudioEngine.cs"));
