@@ -4,4 +4,6 @@ namespace MoDi.Core.Infrastructure;
 internal static class Log
 {
     public static void E(string tag, string message) { }
+    public static void W(string tag, string message) { }
+    public static void I(string tag, string message) { }
 }

@@ -69,6 +69,8 @@ public sealed class AudioPipelineBoundaryTests
         Assert.Contains(desktop.ProjectReferences, reference => reference.Include.Replace('\\', '/').EndsWith("MoDi.Plugins.Audio/MoDi.Plugins.Audio.csproj", StringComparison.Ordinal));
         var decoder = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/OpusDecodePipeline.cs"));
         Assert.Contains("MoDi.Plugins.Audio.Pipeline.OpusDecodePipeline", decoder); Assert.DoesNotContain("new OpusDecoder", decoder); Assert.DoesNotContain("SequenceHelper", decoder);
+        var jitter = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/JitterBuffer.cs"));
+        Assert.Contains("MoDi.Plugins.Audio.Pipeline.JitterBuffer", jitter); Assert.DoesNotContain("SortedDictionary", jitter);
         var android = File.ReadAllText(RepositoryLayout.Resolve("android/app/build.gradle.kts")); Assert.Contains("implementation(project(\":audio-pipeline\"))", android);
         var encoder = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/AudioEncoder.kt"));
         Assert.Contains("PipelineEncoder", encoder); Assert.DoesNotContain("io.github.jaredmdobson", encoder); Assert.DoesNotContain("ByteBuffer", encoder);
