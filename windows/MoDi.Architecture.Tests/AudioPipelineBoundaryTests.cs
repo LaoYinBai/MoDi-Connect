@@ -74,6 +74,8 @@ public sealed class AudioPipelineBoundaryTests
         var playback = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/PlaybackScheduler.cs"));
         Assert.Contains("MoDi.Plugins.Audio.Pipeline.PlaybackScheduler", playback);
         Assert.DoesNotContain("new Timer", playback); Assert.DoesNotContain("private void Tick", playback);
+        var watchdog = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/AudioWatchdog.cs"));
+        Assert.Contains("MoDi.Plugins.Audio.Pipeline.AudioWatchdog", watchdog); Assert.DoesNotContain("new Timer", watchdog);
         var android = File.ReadAllText(RepositoryLayout.Resolve("android/app/build.gradle.kts")); Assert.Contains("implementation(project(\":audio-pipeline\"))", android);
         var encoder = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/AudioEncoder.kt"));
         Assert.Contains("PipelineEncoder", encoder); Assert.DoesNotContain("io.github.jaredmdobson", encoder); Assert.DoesNotContain("ByteBuffer", encoder);
