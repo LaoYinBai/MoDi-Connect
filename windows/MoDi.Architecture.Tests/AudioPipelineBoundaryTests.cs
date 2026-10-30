@@ -3,6 +3,15 @@ namespace MoDi.Architecture.Tests;
 public sealed class AudioPipelineBoundaryTests
 {
     [Fact]
+    public void Existing_capture_consumer_uses_the_audio_worker_instead_of_a_timed_fake_stop()
+    {
+        var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/CaptureLoop.kt"));
+        Assert.Contains("PcmCaptureLoop", caller); Assert.DoesNotContain("join(500)", caller);
+        Assert.DoesNotContain("private fun singleLoop", caller); Assert.DoesNotContain("private fun mixLoop", caller);
+        var mixer = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/AudioMixer.kt"));
+        Assert.Contains("com.modi.connect.audio.pipeline.AudioMixer.mix", mixer); Assert.DoesNotContain("for (i in", mixer);
+    }
+    [Fact]
     public void System_capture_and_durable_volume_recovery_are_owned_by_the_audio_platform_module()
     {
         var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/SystemAudioCapturer.kt"));

@@ -19,211 +19,95 @@ package com.modi.connect.audio
 
 import android.content.Context
 import android.media.projection.MediaProjection
+import com.modi.connect.audio.pipeline.IPcmCaptureSource
+import com.modi.connect.audio.pipeline.PcmCaptureLoop
 import com.modi.connect.core.adapters.MicCapturerAdapter
 import com.modi.connect.core.adapters.SystemAudioCapturerAdapter
 import com.modi.connect.core.infrastructure.Log
 import com.modi.connect.core.interfaces.IAudioCapturer
 
-/**
- * CaptureLoop — 采集循环 + 看门狗
- *
- * 职责：管理采集线程生命周期，单源/混音采集循环，看门狗重启。
- * 不关心编码和发送，只产出 PCM 帧通过回调交给 EncodeSender。
- *
- * 状态机：IDLE → RUNNING → STOPPING → IDLE
- * 禁止非法转换（如 RUNNING→RUNNING、IDLE→STOPPING）
- */
-class CaptureLoop(
-    private val config: AudioConfig,
-    private val streamGain: StreamGain,
-    private val onPcmFrame: (ByteArray) -> Unit
-) {
-    companion object {
-        private const val TAG = "CaptureLoop"
-        private const val WATCHDOG_NULL_THRESHOLD = 15   // 连续 15 次 null（≈300ms）触发重启
-        private const val WATCHDOG_MAX_RESTARTS = 5      // 最多重启次数
-    }
-
-    /** 采集状态枚举 */
-    private enum class CaptureState { IDLE, RUNNING, STOPPING }
-
-    @Volatile private var state = CaptureState.IDLE
-
-    /** 外部查询：是否正在采集 */
-    val streaming: Boolean get() = state == CaptureState.RUNNING
-
-    private var thread: Thread? = null
+/** Existing platform wiring only; worker, PCM mixing and watchdog belong to the audio pipeline. */
+class CaptureLoop(private val config: AudioConfig, private val streamGain: StreamGain, onPcmFrame: (ByteArray) -> Unit) {
     private var micCapturer: IAudioCapturer? = null
     private var sysCapturer: IAudioCapturer? = null
-
-    /** 获取当前持有的 capturer 引用（供音量控制） */
-    val mic: IAudioCapturer? get() = micCapturer
-    val sys: IAudioCapturer? get() = sysCapturer
-
-    /**
-     * 启动采集线程
-     * @return true 表示成功启动
-     */
-    fun start(mode: Int, proj: MediaProjection?, ctx: Context?): Boolean {
-        if (state != CaptureState.IDLE) {
-            Log.w(TAG, "start() rejected: state=$state")
-            return false
+    private var releaseFailure: Exception? = null
+    private val worker = PcmCaptureLoop(onPcmFrame) { level, message ->
+        when (level) {
+            "error" -> Log.e("CaptureLoop", message)
+            "warning" -> Log.w("CaptureLoop", message)
+            else -> Log.i("CaptureLoop", message)
         }
-        // 释放上一轮残留的采集器：switchMode 会 stop 旧采集器后经 start 重建，
-        // 若只覆盖引用不 release，残留 AudioRecord 在 MIUI/HyperOS 上会占住
-        // audio policy 注册位，导致新播放捕获器报 "could not register audio policy"，
-        // 热切越快越容易触发（此前靠 GC 终结器兜底，属竞态）。
-        micCapturer?.release()
-        sysCapturer?.release()
-        micCapturer = null
-        sysCapturer = null
-        state = CaptureState.RUNNING
-        thread = when (mode) {
-            AudioPipeline.MODE_MIC -> {
-                val mic = MicCapturerAdapter()
-                mic.volume = streamGain.value
-                if (!mic.prepare(config)) { state = CaptureState.IDLE; return false }
-                mic.start()
-                micCapturer = mic
-                Thread({ mic.warmup(); singleLoop(mic) }, "cap-mic")
-            }
-            AudioPipeline.MODE_SYSTEM -> {
-                if (proj == null) { state = CaptureState.IDLE; return false }
-                val sys = SystemAudioCapturerAdapter(proj, ctx)
-                sys.volume = streamGain.value
-                if (!sys.prepare(config)) { sys.release(); state = CaptureState.IDLE; return false }
-                sys.start()
-                sysCapturer = sys
-                Thread({ sys.warmup(); singleLoop(sys) }, "cap-sys")
-            }
-            AudioPipeline.MODE_MIX -> {
-                if (proj == null) { state = CaptureState.IDLE; return false }
-                val sys = SystemAudioCapturerAdapter(proj, ctx)
-                val mic = MicCapturerAdapter()
-                sys.volume = streamGain.value
-                mic.volume = streamGain.value
-                if (!sys.prepare(config)) { sys.release(); state = CaptureState.IDLE; return false }
-                if (!mic.prepare(config)) { sys.release(); state = CaptureState.IDLE; return false }
-                mic.start()
-                sys.start()
-                micCapturer = mic
-                sysCapturer = sys
-                Thread({ mic.warmup(); sys.warmup(); mixLoop(mic, sys) }, "cap-mix")
-            }
-            else -> null
-        }
-        val t = thread ?: run { state = CaptureState.IDLE; return false }
-        t.start()
-        return true
     }
+    val streaming get() = worker.streaming
+    val mic get() = micCapturer
+    val sys get() = sysCapturer
 
-    /**
-     * 停止采集线程（不释放全部资源，供 switchMode 切换模式时使用）
-     * @param releaseSystemAudio 是否释放系统音频采集器
-     */
-    fun stop(releaseSystemAudio: Boolean = false) {
-        if (state != CaptureState.RUNNING) return
-        state = CaptureState.STOPPING
-        thread?.join(500)
-        thread = null
-        state = CaptureState.IDLE
-        micCapturer?.stop()
-        if (releaseSystemAudio) { sysCapturer?.release(); sysCapturer = null }
-        else sysCapturer?.stop()
-    }
-
-    /**
-     * 完全释放所有采集器资源（stopStreaming 时调用）
-     * 停止线程并释放 micCapturer 和 sysCapturer
-     */
-    fun release() {
-        state = CaptureState.STOPPING
-        thread?.join(500)
-        thread = null
-        state = CaptureState.IDLE
-        micCapturer?.stop(); micCapturer?.release(); micCapturer = null
-        sysCapturer?.stop(); sysCapturer?.release(); sysCapturer = null
-    }
-
-    // ── 单源采集循环（MIC / SYSTEM 共用） ──
-
-    private fun singleLoop(capturer: IAudioCapturer) {
-        var failCount = 0
-        var watchdogCount = 0
-        var restartAttempts = 0
-        val buf = ByteArray(AudioPipeline.FRAME_BYTES)
-
-        while (state == CaptureState.RUNNING) {
-            val n = capturer.readFrame(buf, 0, AudioPipeline.FRAME_BYTES)
-            if (n > 0) {
-                failCount = 0
-                watchdogCount = 0
-                restartAttempts = 0
-                val pcm = if (n == AudioPipeline.FRAME_BYTES) buf else buf.copyOf(n)
-                onPcmFrame(pcm)
-            } else {
-                failCount++
-                watchdogCount++
-                if (failCount > 10) { Thread.sleep(2); failCount = 0 }
-                if (watchdogCount >= WATCHDOG_NULL_THRESHOLD && restartAttempts < WATCHDOG_MAX_RESTARTS) {
-                    restartAttempts++
-                    Log.w(TAG, "Watchdog: restarting capturer (attempt $restartAttempts)")
-                    if (capturer.restart()) {
-                        applyCurrentGain(capturer)
-                        watchdogCount = 0
-                    }
-                    else Thread.sleep(50)
+    @Synchronized fun start(mode: Int, proj: MediaProjection?, ctx: Context?): Boolean {
+        if (!worker.canStart || releaseFailure != null) return false
+        releasePrepared()
+        try {
+            when (mode) {
+                AudioPipeline.MODE_MIC -> {
+                    val mic = MicCapturerAdapter(); micCapturer = mic
+                    mic.volume = streamGain.value
+                    if (!mic.prepare(config) || !mic.start()) { releasePrepared(); return false }
                 }
-            }
-        }
-        Log.i(TAG, "singleLoop exited")
-    }
-
-    // ── 混音采集循环（MODE_MIX） ──
-
-    private fun mixLoop(mic: IAudioCapturer, sys: IAudioCapturer) {
-        var failCount = 0
-        var watchdogCount = 0
-        var restartAttempts = 0
-        val bufA = ByteArray(AudioPipeline.FRAME_BYTES)
-        val bufB = ByteArray(AudioPipeline.FRAME_BYTES)
-
-        while (state == CaptureState.RUNNING) {
-            val nA = mic.readFrame(bufA, 0, AudioPipeline.FRAME_BYTES)
-            val nB = sys.readFrame(bufB, 0, AudioPipeline.FRAME_BYTES)
-            val pcmPart = when {
-                nA > 0 && nB > 0 -> AudioMixer.mix(
-                    if (nA == AudioPipeline.FRAME_BYTES) bufA else bufA.copyOf(nA),
-                    if (nB == AudioPipeline.FRAME_BYTES) bufB else bufB.copyOf(nB)
-                )
-                nA > 0 -> if (nA == AudioPipeline.FRAME_BYTES) bufA else bufA.copyOf(nA)
-                nB > 0 -> if (nB == AudioPipeline.FRAME_BYTES) bufB else bufB.copyOf(nB)
-                else -> {
-                    failCount++
-                    watchdogCount++
-                    if (failCount > 10) { Thread.sleep(2); failCount = 0 }
-                    if (watchdogCount >= WATCHDOG_NULL_THRESHOLD && restartAttempts < WATCHDOG_MAX_RESTARTS) {
-                        restartAttempts++
-                        Log.w(TAG, "Mix watchdog: restarting capturers (attempt $restartAttempts)")
-                        if (mic.restart()) applyCurrentGain(mic)
-                        if (sys.restart()) applyCurrentGain(sys)
-                        watchdogCount = 0
-                    }
-                    continue
+                AudioPipeline.MODE_SYSTEM -> {
+                    if (proj == null) return false
+                    val sys = SystemAudioCapturerAdapter(proj, ctx); sysCapturer = sys
+                    sys.volume = streamGain.value
+                    if (!sys.prepare(config) || !sys.start()) { releasePrepared(); return false }
                 }
+                AudioPipeline.MODE_MIX -> {
+                    if (proj == null) return false
+                    val sys = SystemAudioCapturerAdapter(proj, ctx); sysCapturer = sys
+                    val mic = MicCapturerAdapter(); micCapturer = mic
+                    sys.volume = streamGain.value; mic.volume = streamGain.value
+                    if (!sys.prepare(config) || !mic.prepare(config)) { releasePrepared(); return false }
+                    if (!mic.start() || !sys.start()) { releasePrepared(); return false }
+                }
+                else -> return false
             }
-            failCount = 0
-            watchdogCount = 0
-            restartAttempts = 0
-            onPcmFrame(pcmPart)
+            val started = if (mode == AudioPipeline.MODE_MIX) worker.startMixed(Input(micCapturer!!), Input(sysCapturer!!))
+                else worker.startSingle(Input(micCapturer ?: sysCapturer!!))
+            if (!started) releasePrepared()
+            return started
+        } catch (error: Exception) {
+            try { releasePrepared() } catch (cleanup: Exception) { if (cleanup !== error) error.addSuppressed(cleanup) }
+            throw error
         }
-        Log.i(TAG, "mixLoop exited")
     }
-
-    private fun applyCurrentGain(capturer: IAudioCapturer) {
-        when (capturer) {
-            is MicCapturerAdapter -> capturer.volume = streamGain.value
-            is SystemAudioCapturerAdapter -> capturer.volume = streamGain.value
+    @Synchronized fun stop(releaseSystemAudio: Boolean = false) {
+        worker.stop()
+        if (releaseSystemAudio) {
+            try { sysCapturer?.release(); sysCapturer = null }
+            catch (error: Exception) { releaseFailure = error; throw error }
+        }
+    }
+    @Synchronized fun release() {
+        worker.stop()
+        releasePrepared()
+    }
+    private fun releasePrepared() {
+        releaseFailure?.let { throw it }
+        val failures = mutableListOf<Exception>()
+        try { micCapturer?.release(); micCapturer = null } catch (error: Exception) { failures.add(error) }
+        try { sysCapturer?.release(); sysCapturer = null } catch (error: Exception) { failures.add(error) }
+        if (failures.isNotEmpty()) {
+            val error = failures.first().apply { failures.drop(1).forEach(::addSuppressed) }
+            releaseFailure = error; throw error
+        }
+    }
+    private inner class Input(private val capture: IAudioCapturer) : IPcmCaptureSource {
+        override fun readFrame(buffer: ByteArray, offset: Int, count: Int) = capture.readFrame(buffer, offset, count)
+        override fun warmup() = capture.warmup()
+        override fun restart() = capture.restart()
+        override fun stop() = capture.stop()
+        override fun reapplyGain() {
+            when (capture) {
+                is MicCapturerAdapter -> capture.volume = streamGain.value
+                is SystemAudioCapturerAdapter -> capture.volume = streamGain.value
+            }
         }
     }
 }
