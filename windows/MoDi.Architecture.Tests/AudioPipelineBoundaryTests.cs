@@ -3,6 +3,23 @@ namespace MoDi.Architecture.Tests;
 public sealed class AudioPipelineBoundaryTests
 {
     [Fact]
+    public void Audio_business_root_depends_on_public_contracts_and_its_pipeline_only()
+    {
+        var build = File.ReadAllText(RepositoryLayout.Resolve("android/audio-plugin/build.gradle.kts"));
+        Assert.Contains("api(project(\":core-contracts\"))", build);
+        Assert.Contains("implementation(project(\":audio-pipeline\"))", build);
+        Assert.DoesNotContain("implementation(project(\":core-runtime\"))", build);
+        foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/audio-plugin/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+        {
+            var source = File.ReadAllText(file);
+            Assert.Empty(NextCoreDependencyPolicy.Violations("Business", source));
+            Assert.DoesNotContain("import com.modi.protocol", source);
+            Assert.DoesNotContain("import android.", source);
+            Assert.DoesNotContain("import com.modi.connect.runtime", source);
+            Assert.DoesNotContain("PlatformFactory", source);
+        }
+    }
+    [Fact]
     public void Existing_audio_consumers_call_the_isolated_modules_without_duplicating_the_codec()
     {
         var desktop = ProjectFile.Load("windows/MoDi.Desktop/MoDi.Desktop.csproj");
