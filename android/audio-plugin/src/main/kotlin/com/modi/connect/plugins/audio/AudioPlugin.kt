@@ -18,9 +18,9 @@ class AudioPlugin : IPlugin, IBusinessPlugin {
         val pcmSource = CapabilityId.parse("audio.capture.pcm")
         val declaration get() = PluginManifest(PluginId.parse("builtin.business.audio"), "modi.core", "0.1.0", "^0.1.5",
             deployment = PluginDeployment.Coordinated, roles = listOf(PluginRole.Business),
-            providedCapabilities = listOf(CapabilityId.parse("business.audio")),
+            providedCapabilities = listOf(CapabilityId.parse("business.audio.send")),
             serviceDependencies = listOf(ServiceDependency(sendChannel, "^0.1.0"), ServiceDependency(pcmSource, "^0.1.0")),
-            remoteRequirements = listOf(RemoteCapabilityRequirement(CapabilityId.parse("business.audio"), "^0.1.0")))
+            remoteRequirements = listOf(RemoteCapabilityRequirement(CapabilityId.parse("business.audio.receive"), "^0.1.0")))
     }
     override suspend fun initialize(context: IPluginContext) {
         synchronized(gate) {

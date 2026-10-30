@@ -11,6 +11,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AudioPluginTest {
+    @Test fun `declaration describes only the implemented sending direction`() {
+        val declaration = AudioPlugin.declaration
+        assertEquals(listOf(CapabilityId.parse("business.audio.send")), declaration.providedCapabilities)
+        assertEquals(CapabilityId.parse("business.audio.receive"), declaration.remoteRequirements.single()!!.capabilityId)
+        assertEquals(PluginDeployment.Coordinated, declaration.deployment)
+    }
     @Test fun `plugin encodes actual PCM and releases only the stopped business leases`() = runBlocking {
         val fixture = Fixture(); fixture.load()
         val a = fixture.owner(); val b = fixture.owner()
