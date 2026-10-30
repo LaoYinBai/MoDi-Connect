@@ -3,6 +3,29 @@ namespace MoDi.Architecture.Tests;
 public sealed class ProjectDependencyTests
 {
     [Fact]
+    public void Solution_contains_non_runtime_test_dependencies_and_their_project_closure()
+    {
+        var root = RepositoryLayout.Resolve("windows");
+        var solution = System.Xml.Linq.XDocument.Load(Path.Combine(root, "MoDi.slnx"));
+        var projects = solution.Descendants("Project").Select(item => Path.GetFullPath(Path.Combine(root, (string)item.Attribute("Path")!)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pending = new Queue<string>();
+        foreach (var directory in Directory.EnumerateDirectories(root, "*.Tests"))
+            foreach (var file in Directory.EnumerateFiles(directory, "*.csproj"))
+                foreach (var reference in System.Xml.Linq.XDocument.Load(file).Descendants("ProjectReference")
+                    .Where(item => (string?)item.Attribute("ReferenceOutputAssembly") == "false"))
+                    pending.Enqueue(Path.GetFullPath(Path.Combine(directory, (string)reference.Attribute("Include")!)));
+        Assert.NotEmpty(pending);
+        var checkedProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (pending.TryDequeue(out var file))
+        {
+            if (!checkedProjects.Add(file)) continue;
+            Assert.Contains(file, projects);
+            foreach (var reference in System.Xml.Linq.XDocument.Load(file).Descendants("ProjectReference"))
+                pending.Enqueue(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, (string)reference.Attribute("Include")!)));
+        }
+    }
+    [Fact]
     public void Shared_projects_exist_and_use_the_locked_dependency_direction()
     {
         var contracts = ProjectFile.Load("windows/MoDi.App.Contracts/MoDi.App.Contracts.csproj");
