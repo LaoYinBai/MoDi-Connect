@@ -56,6 +56,7 @@ public sealed class AudioRouter : IDisposable
         public void Release() => renderer.Release();
         public void FeedPcm(ReadOnlySpan<float> pcm)
         {
+            if (renderer is IAudioOutputLease direct) { direct.FeedPcm(pcm); return; }
             var bytes = MemoryMarshal.AsBytes(pcm); var buffer = ArrayPool<byte>.Shared.Rent(bytes.Length);
             try { bytes.CopyTo(buffer); renderer.FeedPcm(buffer, 0, bytes.Length); }
             finally { ArrayPool<byte>.Shared.Return(buffer); }

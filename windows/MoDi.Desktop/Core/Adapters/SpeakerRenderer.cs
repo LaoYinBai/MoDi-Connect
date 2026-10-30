@@ -16,95 +16,45 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 using System;
-using NAudio.Wave;
+using System.Runtime.InteropServices;
 using MoDi.Core.Infrastructure;
 using MoDi.Desktop;
+using MoDi.Plugins.Audio.Output;
+using MoDi.Plugins.Audio.Windows;
 
 namespace MoDi.Core.Adapters;
 
-/// <summary>
-/// SpeakerRenderer — 扬声器渲染适配器
-///
-/// 包裹 WaveOutEvent + BufferedWaveProvider，实现 IAudioRenderer。
-/// 输出目标：系统默认扬声器设备。
-/// </summary>
-public sealed class SpeakerRenderer : IAudioRenderer, IDisposable
+/// <summary>Existing platform API bridge; NAudio resources live in the isolated audio platform module.</summary>
+public sealed class SpeakerRenderer : IAudioRenderer, IAudioOutputLease, IDisposable
 {
-    private const string Tag = "SpeakerRenderer";
-
-    private IWavePlayer? _output;
-    private BufferedWaveProvider? _buffer;
-    private WaveFormat? _waveFormat;
-    private float _volume = 1.0f;
-    private bool _muted;
-    private bool _disposed;
-
-    public bool IsReady => _output != null;
-
+    private NativeAudioOutputLease? _owner;
+    private AudioConfig _settings = AudioConfig.Default;
+    private float _volume = 1f;
+    private bool _muted, _disposed;
+    public bool IsReady => _owner?.IsReady == true;
     public bool Prepare(AudioConfig config)
     {
-        if (_output != null) return true;
-
-        try
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _settings = config;
+        if (_owner == null)
         {
-            _waveFormat = WaveFormat.CreateIeeeFloatWaveFormat(config.SampleRate, 1);
-            _buffer = new BufferedWaveProvider(_waveFormat)
-            {
-                BufferDuration = TimeSpan.FromMilliseconds(config.BufferMs),
-                DiscardOnBufferOverflow = true,
-            };
-
-            _output = new WaveOutEvent { DesiredLatency = config.WaveOutLatency };
-            _output.Init(_buffer);
-            return true;
+            var settings = new WindowsAudioRenderSettings(config.SampleRate, config.BufferMs, config.WaveOutLatency, config.WasapiLatency);
+            _owner = NativeAudioOutputFactory.Speaker(settings, message => Log.E("SpeakerRenderer", message));
+            _owner.SetVolume(_volume); _owner.Mute(_muted);
         }
-        catch (Exception ex)
-        {
-            Log.E(Tag, $"Prepare failed: {ex.Message}");
-            Release();
-            return false;
-        }
+        return _owner.Prepare();
     }
-
-    public void Play()
-    {
-        _output?.Play();
-    }
-
-    public void Stop()
-    {
-        _output?.Stop();
-    }
-
-    public void SetVolume(float volume)
-    {
-        _volume = Math.Clamp(volume, 0f, 1f);
-        if (_output != null)
-            _output.Volume = _muted ? 0f : _volume;
-    }
-
-    public void Mute(bool muted)
-    {
-        _muted = muted;
-        if (_output != null)
-            _output.Volume = muted ? 0f : _volume;
-    }
-
+    bool IAudioOutputLease.Prepare() => Prepare(_settings);
+    public void Play() { if (!_disposed) _owner?.Play(); }
+    public void Stop() => _owner?.Stop();
+    public void SetVolume(float volume) { _volume = Math.Clamp(volume, 0f, 1f); _owner?.SetVolume(_volume); }
+    public void Mute(bool muted) { _muted = muted; _owner?.Mute(muted); }
     public void FeedPcm(byte[] data, int offset, int count)
     {
-        _buffer?.AddSamples(data, offset, count);
+        if (count % sizeof(float) != 0) throw new ArgumentException("PCM must contain complete float samples", nameof(count));
+        FeedPcm(MemoryMarshal.Cast<byte, float>(data.AsSpan(offset, count)));
     }
-
-    public void Release()
-    {
-        if (_disposed) return;
-        _disposed = true;
-
-        _output?.Stop();
-        _output?.Dispose();
-        _output = null;
-        _buffer = null;
-    }
-
+    public void FeedPcm(ReadOnlySpan<float> pcm) => _owner?.FeedPcm(pcm);
+    public void Release() { if (_disposed) return; _owner?.Release(); _disposed = true; }
     public void Dispose() => Release();
 }

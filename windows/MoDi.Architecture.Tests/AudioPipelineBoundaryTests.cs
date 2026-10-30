@@ -3,6 +3,23 @@ namespace MoDi.Architecture.Tests;
 public sealed class AudioPipelineBoundaryTests
 {
     [Fact]
+    public void Windows_native_audio_outputs_are_platform_owned_without_host_or_wire_dependencies()
+    {
+        var native = ProjectFile.Load("windows/MoDi.Plugins.Audio.Windows/MoDi.Plugins.Audio.Windows.csproj");
+        Assert.Equal("2.3.0", native.PackageVersion("NAudio")); Assert.Single(native.ProjectReferences);
+        foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Plugins.Audio.Windows"), "*.cs"))
+        {
+            var source = File.ReadAllText(file);
+            Assert.DoesNotContain("using MoDi.Core", source); Assert.DoesNotContain("using MoDi.Desktop", source);
+            Assert.DoesNotContain("using MoDi.Protocol", source); Assert.DoesNotContain("using MoDi.Transports", source);
+        }
+        foreach (var name in new[] { "Speaker", "Cable" })
+        {
+            var caller = File.ReadAllText(RepositoryLayout.Resolve($"windows/MoDi.Desktop/Core/Adapters/{name}Renderer.cs"));
+            Assert.Contains("NativeAudioOutputFactory", caller); Assert.DoesNotContain("new WaveOutEvent", caller); Assert.DoesNotContain("new WasapiOut", caller);
+        }
+    }
+    [Fact]
     public void Existing_capture_consumer_uses_the_audio_worker_instead_of_a_timed_fake_stop()
     {
         var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/CaptureLoop.kt"));
