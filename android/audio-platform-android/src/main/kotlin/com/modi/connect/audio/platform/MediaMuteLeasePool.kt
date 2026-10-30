@@ -5,6 +5,7 @@ import java.io.IOException
 /** Audio-owned system resource usage; no caller can restore another capture's volume. */
 internal interface IMediaMuteLease {
     val active: Boolean
+    fun enforceMute(): Boolean
     fun release(): Boolean
 }
 
@@ -37,6 +38,11 @@ internal class MediaMuteLeasePool(storage: MuteLedgerStorage, private val volume
 
     private inner class Usage : IMediaMuteLease {
         override val active: Boolean get() = synchronized(gate) { this in usages && !cleanupPending }
+        override fun enforceMute(): Boolean = synchronized(gate) {
+            if (this !in usages || cleanupPending) return@synchronized false
+            if (volume.current != 0) volume.set(0)
+            true
+        }
         override fun release(): Boolean = synchronized(gate) {
             if (this !in usages) return@synchronized true
             if (usages.size > 1) { usages.remove(this); return@synchronized true }

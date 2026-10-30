@@ -134,10 +134,9 @@ class AndroidSystemAudioCapturer(private val bufferMultiplier: Int = 32, private
         pollHandler = Handler(Looper.getMainLooper())
         val task = object : Runnable {
             override fun run() {
-                if (muteLease?.active != true) return
+                val lease = muteLease ?: return
                 try {
-                    val cur = mgr.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    if (cur != 0) mgr.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+                    if (!lease.enforceMute()) return
                 } catch (e: Exception) {
                     diagnostic("warning", "MUTE_ENFORCE_FAILED: ${e.message}")
                 }

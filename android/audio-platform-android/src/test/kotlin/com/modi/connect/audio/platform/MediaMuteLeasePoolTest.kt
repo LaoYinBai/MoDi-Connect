@@ -7,6 +7,31 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class MediaMuteLeasePoolTest {
+    @Test fun `released or foreign usage cannot enforce mute even if another capture is active`() {
+        val storage = Storage(); val volume = Volume(); val pool = MediaMuteLeasePool(storage, volume)
+        val a = pool.acquire(1000); val b = pool.acquire(1001)
+        assertTrue(a.release()); volume.current = 6
+        assertFalse(a.enforceMute()); assertEquals(6, volume.current)
+        assertTrue(b.enforceMute()); assertEquals(0, volume.current)
+        assertTrue(b.release()); volume.current = 7
+        assertFalse(b.enforceMute()); assertEquals(7, volume.current)
+    }
+    @Test fun `last restore is serialized after an already running mute enforcement`() {
+        val storage = Storage(); val volume = Volume(); val pool = MediaMuteLeasePool(storage, volume)
+        val lease = pool.acquire(1000); volume.current = 6
+        val entered = CountDownLatch(1); val complete = CountDownLatch(1); val releasing = CountDownLatch(1)
+        volume.beforeSet = { value -> if (value == 0) { entered.countDown(); check(complete.await(3, TimeUnit.SECONDS)) } }
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val mute = executor.submit<Boolean> { lease.enforceMute() }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val release = executor.submit<Boolean> { releasing.countDown(); lease.release() }
+            assertTrue(releasing.await(2, TimeUnit.SECONDS))
+            assertTrue(runCatching { release.get(50, TimeUnit.MILLISECONDS) }.exceptionOrNull() is java.util.concurrent.TimeoutException)
+            complete.countDown(); assertTrue(mute.get(2, TimeUnit.SECONDS)); assertTrue(release.get(2, TimeUnit.SECONDS))
+            assertEquals(9, volume.current); assertNull(storage.value)
+        } finally { complete.countDown(); executor.shutdownNow() }
+    }
     @Test fun `one capture stopping never restores another capture's system volume`() {
         val storage = Storage(); val volume = Volume(); val pool = MediaMuteLeasePool(storage, volume)
         val first = pool.acquire(1000); val second = pool.acquire(1001)
@@ -75,6 +100,7 @@ class MediaMuteLeasePoolTest {
         override var current = 9
         override val maximum = 15
         val changes = mutableListOf<Int>()
-        override fun set(value: Int) { current = value; changes.add(value) }
+        var beforeSet: ((Int) -> Unit)? = null
+        override fun set(value: Int) { beforeSet?.invoke(value); current = value; changes.add(value) }
     }
 }
