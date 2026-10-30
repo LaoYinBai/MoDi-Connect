@@ -3,6 +3,21 @@ namespace MoDi.Architecture.Tests;
 public sealed class AudioPipelineBoundaryTests
 {
     [Fact]
+    public void Existing_microphone_capture_calls_the_audio_platform_module()
+    {
+        var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/MicrophoneCapturer.kt"));
+        Assert.Contains("AndroidMicrophoneCapturer", caller);
+        Assert.DoesNotContain("AudioRecord(", caller);
+        Assert.DoesNotContain("class Hpf", caller);
+        var native = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin/com/modi/connect/audio/platform/AndroidMicrophoneCapturer.kt"));
+        Assert.Contains("AudioRecord(", native); Assert.Contains("class Hpf", native);
+        Assert.DoesNotContain("com.modi.connect.core.infrastructure", native);
+        Assert.DoesNotContain("com.modi.protocol", native);
+        Assert.DoesNotContain("com.modi.connect.transports", native);
+        var app = File.ReadAllText(RepositoryLayout.Resolve("android/app/build.gradle.kts"));
+        Assert.Contains("implementation(project(\":audio-platform-android\"))", app);
+    }
+    [Fact]
     public void Audio_business_root_depends_on_public_contracts_and_its_pipeline_only()
     {
         var build = File.ReadAllText(RepositoryLayout.Resolve("android/audio-plugin/build.gradle.kts"));
@@ -41,7 +56,7 @@ public sealed class AudioPipelineBoundaryTests
         var build = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/build.gradle.kts"));
         Assert.Contains("api(project(\":core-contracts\"))", build);
         Assert.DoesNotContain("project(\":app\")", build);
-        foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin"), "Projection*.kt", SearchOption.AllDirectories))
         {
             var source = File.ReadAllText(file);
             Assert.DoesNotContain("com.modi.protocol", source); Assert.DoesNotContain("com.modi.connect.transports", source);

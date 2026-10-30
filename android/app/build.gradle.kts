@@ -92,14 +92,15 @@ val verifyProtocolArtifacts = tasks.register<Exec>("verifyProtocolArtifacts") {
             "third_party/modi-protocol/maven/com/silvite/modi/modi-protocol-jvm/0.1.1/modi-protocol-jvm-0.1.1.jar",
         )
         val resolvedJar = configurations.getByName("debugRuntimeClasspath")
-            .resolvedConfiguration
-            .resolvedArtifacts
-            .single {
-                it.moduleVersion.id.group == "com.silvite.modi" &&
-                    it.name == "modi-protocol-jvm" &&
-                    it.moduleVersion.id.version == "0.1.1"
+            .incoming.artifactView {
+                // Resolve the one pinned JAR, not every artifact of Android library projects.
+                attributes.attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "jar")
+                componentFilter { id ->
+                    id is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
+                        id.group == "com.silvite.modi" && id.module == "modi-protocol-jvm" && id.version == "0.1.1"
+                }
             }
-            .file
+            .files.singleFile
         require(resolvedJar.readBytes().contentEquals(vendoredJar.readBytes())) {
             "Resolved protocol JAR differs from the canonical vendored Package B artifact: $resolvedJar"
         }
@@ -227,6 +228,7 @@ tasks.named("preBuild").configure { dependsOn(generateBuildIdentity) }
 dependencies {
     implementation(project(":core-contracts"))
     implementation(project(":audio-pipeline"))
+    implementation(project(":audio-platform-android"))
     // Package B: verified binary from the repository-local exclusive Maven source.
     implementation("com.silvite.modi:modi-protocol-jvm:0.1.1")
 
