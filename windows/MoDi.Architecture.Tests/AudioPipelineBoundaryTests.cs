@@ -3,6 +3,17 @@ namespace MoDi.Architecture.Tests;
 public sealed class AudioPipelineBoundaryTests
 {
     [Fact]
+    public void Existing_audio_consumers_call_the_isolated_modules_without_duplicating_the_codec()
+    {
+        var desktop = ProjectFile.Load("windows/MoDi.Desktop/MoDi.Desktop.csproj");
+        Assert.Contains(desktop.ProjectReferences, reference => reference.Include.Replace('\\', '/').EndsWith("MoDi.Plugins.Audio/MoDi.Plugins.Audio.csproj", StringComparison.Ordinal));
+        var decoder = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/OpusDecodePipeline.cs"));
+        Assert.Contains("MoDi.Plugins.Audio.Pipeline.OpusDecodePipeline", decoder); Assert.DoesNotContain("new OpusDecoder", decoder); Assert.DoesNotContain("SequenceHelper", decoder);
+        var android = File.ReadAllText(RepositoryLayout.Resolve("android/app/build.gradle.kts")); Assert.Contains("implementation(project(\":audio-pipeline\"))", android);
+        var encoder = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/AudioEncoder.kt"));
+        Assert.Contains("PipelineEncoder", encoder); Assert.DoesNotContain("io.github.jaredmdobson", encoder); Assert.DoesNotContain("ByteBuffer", encoder);
+    }
+    [Fact]
     public void Projection_owner_platform_and_consent_probe_define_no_screen_or_audio_content_reader()
     {
         var build = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/build.gradle.kts"));

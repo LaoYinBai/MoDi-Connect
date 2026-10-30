@@ -226,6 +226,7 @@ tasks.named("preBuild").configure { dependsOn(generateBuildIdentity) }
 
 dependencies {
     implementation(project(":core-contracts"))
+    implementation(project(":audio-pipeline"))
     // Package B: verified binary from the repository-local exclusive Maven source.
     implementation("com.silvite.modi:modi-protocol-jvm:0.1.1")
 

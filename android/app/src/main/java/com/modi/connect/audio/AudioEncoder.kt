@@ -17,74 +17,24 @@
  */
 package com.modi.connect.audio
 
-import io.github.jaredmdobson.OpusEncoder
-import io.github.jaredmdobson.OpusApplication
-import io.github.jaredmdobson.OpusSignal
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import com.modi.connect.audio.pipeline.AudioEncoder as PipelineEncoder
+import com.modi.connect.audio.pipeline.OpusEncodingConfig
 import com.modi.connect.core.infrastructure.Log
 
-/**
- * Opus 编码器（Concentus 纯 Java 实现）
- *
- * 输入：48kHz / 单声道 / 16bit PCM（1920 字节/帧，20ms）
- * 输出：Opus 包（可变长度，~320 字节 @ 128kbps）
- *
- * 线程安全约定：上层 [AudioPipeline] 保证单线程串行调用
- */
-class AudioEncoder {
-
+/** Temporary consumer migration seam. Only maps existing settings/logging into the isolated audio module. */
+class AudioEncoder(config: AudioConfig = AudioConfig.DEFAULT) {
     companion object {
         private const val TAG = "AudioEncoder"
-        const val SAMPLE_RATE = 48000
-        const val FRAME_MS = 20
-        val FRAME_SIZE = SAMPLE_RATE * FRAME_MS / 1000  // 960 采样点
-        val FRAME_BYTES = FRAME_SIZE * 2                  // 1920 字节
-        const val BITRATE = 128000                         // 128 kbps（局域网带宽充裕，最大化质量）
+        const val SAMPLE_RATE = PipelineEncoder.SAMPLE_RATE
+        const val FRAME_MS = PipelineEncoder.FRAME_MS
+        val FRAME_SIZE = PipelineEncoder.FRAME_SIZE
+        val FRAME_BYTES = PipelineEncoder.FRAME_BYTES
+        const val BITRATE = PipelineEncoder.BITRATE
     }
-
-    private var enc: OpusEncoder? = null
-    private val _config: AudioConfig
-
-    /** 构造 AudioEncoder，接收 AudioConfig 参数 */
-    constructor(config: AudioConfig = AudioConfig.DEFAULT) {
-        _config = config
+    private val pipeline = PipelineEncoder(OpusEncodingConfig(config.bitrate, config.complexity, config.useFec, config.packetLossPercent, config.useConstrainedVbr)) { message ->
+        if (message.startsWith("AUDIO_ENCODER_START_FAILED")) Log.e(TAG, message) else Log.w(TAG, message)
     }
-
-    /** 初始化 Opus 编码器。返回 false 表示创建失败。 */
-    fun prepare(): Boolean = try {
-        enc = OpusEncoder(SAMPLE_RATE, 1, OpusApplication.OPUS_APPLICATION_AUDIO).apply {
-            setBitrate(_config.bitrate)
-            setComplexity(_config.complexity)
-            setUseInbandFEC(_config.useFec)
-            setPacketLossPercent(_config.packetLossPercent)
-            setUseConstrainedVBR(_config.useConstrainedVbr)
-            setSignalType(OpusSignal.OPUS_SIGNAL_MUSIC)
-        }
-        // 预热：编码一帧静音，提前触发 Opus JNI 的 JIT 编译（否则首帧会阻塞 2+ 秒）
-        encodeFrame(ByteArray(FRAME_BYTES))
-        true
-    } catch (e: Exception) {
-        Log.e(TAG, "AUDIO_ENCODER_START_FAILED: ${e.message}")
-        false
-    }
-
-    /** 编码一帧 PCM 数据（精确 1920 字节 PCM16LE），返回 Opus 包或 null */
-    fun encodeFrame(pcm: ByteArray): ByteArray? {
-        val e = enc ?: return null
-        if (pcm.size != FRAME_BYTES) return null
-        return try {
-            // byte[] → short[] → Opus 编码
-            val s = ShortArray(FRAME_SIZE)
-            ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(s)
-            val out = ByteArray(4000)  // Opus 最大包大小
-            val n = e.encode(s, 0, FRAME_SIZE, out, 0, out.size)
-            if (n > 0) out.copyOf(n) else null
-        } catch (e: Exception) {
-            Log.w(TAG, "AUDIO_ENCODE_FAILED: ${e.message}")
-            null
-        }
-    }
-
-    fun release() { enc = null }
+    fun prepare(): Boolean = pipeline.prepare()
+    fun encodeFrame(pcm: ByteArray): ByteArray? = pipeline.encodeFrame(pcm)
+    fun release() = pipeline.release()
 }
