@@ -29,7 +29,9 @@ public sealed class AudioPipelineBoundaryTests
     public void Windows_native_audio_outputs_are_platform_owned_without_host_or_wire_dependencies()
     {
         var native = ProjectFile.Load("windows/MoDi.Plugins.Audio.Windows/MoDi.Plugins.Audio.Windows.csproj");
-        Assert.Equal("2.3.0", native.PackageVersion("NAudio")); Assert.Single(native.ProjectReferences);
+        Assert.Equal("2.3.0", native.PackageVersion("NAudio")); Assert.Equal(2, native.ProjectReferences.Count);
+        foreach (var reference in native.ProjectReferences)
+            Assert.True(reference.Include.Contains("MoDi.Plugins.Audio/") || reference.Include.Contains("MoDi.Plugins.Audio.Business/"));
         foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Plugins.Audio.Windows"), "*.cs"))
         {
             var source = File.ReadAllText(file);
