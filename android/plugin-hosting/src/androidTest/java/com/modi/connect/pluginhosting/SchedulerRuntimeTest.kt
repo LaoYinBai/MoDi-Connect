@@ -1,0 +1,37 @@
+package com.modi.connect.pluginhosting
+
+import com.modi.connect.core.connectivity.*
+import com.modi.connect.core.plugins.*
+import com.modi.connect.core.transports.*
+import com.modi.connect.sessions.*
+import kotlinx.coroutines.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.UUID
+
+/** Opaque in-memory frames only. Never tests or implements a MoDi wire format. */
+class SchedulerRuntimeTest {
+    private fun key() = FrameLaneKey(SessionId.parse(UUID.randomUUID().toString()), BusinessInstanceId.new(), ChannelId.parse("test/same-role"), ExecutionGeneration.from(1))
+    @Test fun lane_stop_joins_own_write_without_taking_physical_close_authority(): Unit = runBlocking {
+        val wire = Wire(); val scheduler = OpaqueFrameScheduler(wire, 64, 32); val a = scheduler.openLane(key()); val b = scheduler.openLane(key())
+        val first = async { a.send(byteArrayOf(1)) }; wire.started.await(); val other = async(start = CoroutineStart.UNDISPATCHED) { b.send(byteArrayOf(2)) }
+        val stop = async(start = CoroutineStart.UNDISPATCHED) { a.close() }; assertFalse(stop.isCompleted); wire.allow.complete(Unit)
+        withTimeout(5000) { first.await(); stop.await(); other.await(); scheduler.close() }
+        assertEquals(listOf<Byte>(1, 2), wire.sent); assertEquals(0, wire.closes)
+    }
+    @Test fun queued_caller_cancellation_is_not_a_physical_stream_cancel(): Unit = runBlocking {
+        val wire = Wire(); val scheduler = OpaqueFrameScheduler(wire, 64, 32); val lane = scheduler.openLane(key())
+        val first = async { lane.send(byteArrayOf(1)) }; wire.started.await()
+        val queued = launch(start = CoroutineStart.UNDISPATCHED) { lane.send(byteArrayOf(9)) }; queued.cancelAndJoin(); wire.allow.complete(Unit)
+        withTimeout(5000) { first.await(); lane.close(); scheduler.close() }; assertEquals(listOf<Byte>(1), wire.sent); assertEquals(0, wire.closes)
+    }
+    private class Wire : ITransportConnection {
+        val started = CompletableDeferred<Unit>(); val allow = CompletableDeferred<Unit>(); val sent = mutableListOf<Byte>(); var closes = 0
+        override val id = ConnectionId.new()
+        override val descriptor = TransportProviderDescriptor(TransportProviderId.parse("fixture.transport"), TransportDeliveryMode.Message, 64)
+        override val state = TransportConnectionState.Connected
+        override suspend fun send(payload: ByteArray): TransportSendReceipt { if (sent.isEmpty()) { started.complete(Unit); allow.await() }; sent.add(payload[0]); return TransportSendReceipt(payload.size) }
+        override suspend fun close() { closes++ }
+        override fun receive(): kotlinx.coroutines.flow.Flow<ByteArray> = error("No receive path in scheduler fixture")
+    }
+}
