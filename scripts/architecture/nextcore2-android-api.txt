@@ -1,3 +1,15 @@
+com.modi.connect.core.channels.ChannelMessage
+  public com.modi.connect.core.channels.ChannelMessage(byte[],com.modi.connect.core.channels.ChannelSequence)
+  public final byte[] com.modi.connect.core.channels.ChannelMessage.getPayload()
+  public final com.modi.connect.core.channels.ChannelSequence com.modi.connect.core.channels.ChannelMessage.getSequence()
+com.modi.connect.core.channels.ChannelSequence
+  public boolean com.modi.connect.core.channels.ChannelSequence.equals(java.lang.Object)
+  public final int com.modi.connect.core.channels.ChannelSequence.getBitWidth()
+  public final long com.modi.connect.core.channels.ChannelSequence.getValue-s-VKNKU()
+  public int com.modi.connect.core.channels.ChannelSequence.hashCode()
+  public static final com.modi.connect.core.channels.ChannelSequence$Companion com.modi.connect.core.channels.ChannelSequence.Companion
+com.modi.connect.core.channels.ChannelSequence$Companion
+  public final com.modi.connect.core.channels.ChannelSequence com.modi.connect.core.channels.ChannelSequence$Companion.from-4PLdz1A(long,int)
 com.modi.connect.core.channels.IChannelLease
   public abstract java.lang.Object com.modi.connect.core.channels.IChannelLease.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
   public abstract java.lang.Object com.modi.connect.core.channels.IChannelLease.send(byte[],kotlin.coroutines.Continuation<? super kotlin.Unit>)
@@ -6,6 +18,8 @@ com.modi.connect.core.channels.IChannelLease
   public abstract java.util.UUID com.modi.connect.core.channels.IChannelLease.getOwnerId-IDEAqf4()
   public abstract kotlinx.coroutines.flow.Flow<byte[]> com.modi.connect.core.channels.IChannelLease.receive()
   public abstract long com.modi.connect.core.channels.IChannelLease.getGeneration-YaKnq-g()
+com.modi.connect.core.channels.IChannelMessageLease
+  public abstract kotlinx.coroutines.flow.Flow<com.modi.connect.core.channels.ChannelMessage> com.modi.connect.core.channels.IChannelMessageLease.receiveMessages()
 com.modi.connect.core.peers.ConfirmedPeerTarget
   public boolean com.modi.connect.core.peers.ConfirmedPeerTarget.equals(java.lang.Object)
   public final com.modi.connect.core.peers.ConfirmedPeerTarget com.modi.connect.core.peers.ConfirmedPeerTarget.copy-rAnMIzg(java.util.UUID,java.util.UUID,java.util.UUID,java.lang.String,java.lang.String,java.lang.String,long,com.modi.connect.core.peers.TargetAvailability)

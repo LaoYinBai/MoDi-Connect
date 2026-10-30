@@ -1,3 +1,21 @@
+MoDi.App.Contracts.Channels.ChannelMessage
+  Constructor Void .ctor(System.ReadOnlyMemory`1[System.Byte], System.Nullable`1[MoDi.App.Contracts.Channels.ChannelSequence])
+  Method System.Nullable`1[MoDi.App.Contracts.Channels.ChannelSequence] get_Sequence()
+  Method System.ReadOnlyMemory`1[System.Byte] get_Payload()
+  Property System.Nullable`1[MoDi.App.Contracts.Channels.ChannelSequence] Sequence
+  Property System.ReadOnlyMemory`1[System.Byte] Payload
+MoDi.App.Contracts.Channels.ChannelSequence
+  Method Boolean Equals(MoDi.App.Contracts.Channels.ChannelSequence)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Channels.ChannelSequence, MoDi.App.Contracts.Channels.ChannelSequence)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Channels.ChannelSequence, MoDi.App.Contracts.Channels.ChannelSequence)
+  Method Int32 GetHashCode()
+  Method Int32 get_BitWidth()
+  Method MoDi.App.Contracts.Channels.ChannelSequence From(UInt64, Int32)
+  Method System.String ToString()
+  Method UInt64 get_Value()
+  Property Int32 BitWidth
+  Property UInt64 Value
 MoDi.App.Contracts.Channels.IChannelLease
   Method MoDi.App.Contracts.Connectivity.ChannelId get_ChannelId()
   Method MoDi.App.Contracts.Connectivity.SessionId get_SessionId()
@@ -10,6 +28,8 @@ MoDi.App.Contracts.Channels.IChannelLease
   Property MoDi.App.Contracts.Connectivity.SessionId SessionId
   Property MoDi.App.Contracts.Plugins.BusinessInstanceId OwnerId
   Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
+MoDi.App.Contracts.Channels.IChannelMessageLease
+  Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Channels.ChannelMessage] ReceiveMessagesAsync(System.Threading.CancellationToken)
 MoDi.App.Contracts.Peers.ConfirmedPeerTarget
   Constructor Void .ctor(System.Guid, MoDi.App.Contracts.Plugins.PluginInstanceId, System.Guid, MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Connectivity.TransportEndpoint, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId], MoDi.App.Contracts.Plugins.ExecutionGeneration, MoDi.App.Contracts.Peers.TargetAvailability)
   Method Boolean Equals(MoDi.App.Contracts.Peers.ConfirmedPeerTarget)

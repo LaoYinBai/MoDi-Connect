@@ -1,0 +1,12 @@
+value	bits	valid
+0	1	true
+1	1	true
+2	1	false
+255	8	true
+256	8	false
+4294967295	32	true
+4294967296	32	false
+18446744073709551615	64	true
+18446744073709551615	63	false
+0	0	false
+0	65	false
