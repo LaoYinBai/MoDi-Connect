@@ -18,6 +18,8 @@
 package com.modi.connect.audio
 
 import com.modi.protocol.PacketHeader
+import com.modi.connect.audio.pipeline.AudioEncodingPipeline
+import com.modi.connect.audio.pipeline.OpusEncodingConfig
 
 import com.modi.connect.core.adapters.UdpTransport
 import com.modi.protocol.TransportType
@@ -77,9 +79,12 @@ class EncodeSender(
         private const val SEND_QUEUE_CAPACITY = 64  // 缓冲 64 包 ≈ 1.28s
     }
 
-    private val enc = AudioEncoder(config)
+    private val pipeline = AudioEncodingPipeline(OpusEncodingConfig(config.bitrate, config.complexity,
+        config.useFec, config.packetLossPercent, config.useConstrainedVbr)) { message ->
+        if (message.startsWith("AUDIO_ENCODER_START_FAILED")) Log.e("AudioEncoder", message)
+        else Log.w("AudioEncoder", message)
+    }
     private val protocol = PlatformFactory.createProtocol()
-    private val assembler = PcmFrameAssembler(AudioPipeline.FRAME_BYTES)
     private var transport: ITransport? = null
     private var channel: ChannelDataPlane? = null
     private var seq = 0
@@ -102,7 +107,7 @@ class EncodeSender(
 
     /** 准备编码器 + 创建 Transport + 启动发送协程 */
     suspend fun prepare(host: String?, port: Int, localBindAddress: String? = null): Boolean {
-        if (!enc.prepare()) return false
+        if (!pipeline.prepare()) return false
         if (host != null) {
             try {
                 val t = PlatformFactory.createTransport(
@@ -115,7 +120,7 @@ class EncodeSender(
                 transport = t
             } catch (e: Exception) {
                 Log.e(TAG, "Transport connect failed: ${e.message}")
-                enc.release()
+                pipeline.release()
                 return false
             }
         }
@@ -128,14 +133,14 @@ class EncodeSender(
      * 不创建 UdpTransport，直接使用传入的已连接 ITransport。
      */
     fun prepareWithTransport(externalTransport: ITransport): Boolean {
-        if (!enc.prepare()) return false
+        if (!pipeline.prepare()) return false
         transport = externalTransport
         startSender()
         return true
     }
 
     fun prepareWithChannel(audioChannel: ChannelDataPlane): Boolean {
-        if (!enc.prepare()) return false
+        if (!pipeline.prepare()) return false
         channel = audioChannel
         startSender()
         return true
@@ -156,31 +161,28 @@ class EncodeSender(
 
     /** 喂入一帧 PCM（可能不是 1920 字节，内部拼帧）。采集线程调用，非阻塞。 */
     fun feed(pcm: ByteArray) {
-        assembler.push(pcm) { frame ->
-            val opus = enc.encodeFrame(frame)
-            if (opus != null) {
-                val packetSequence = channel?.reserveSequence()?.toInt() ?: seq++
-                val packet = Packet(PacketType.AUDIO, linkType, packetSequence.toUInt(), opus)
-                val encoded = protocol.encode(packet)
+        pipeline.feed(pcm) { opus ->
+            val packetSequence = channel?.reserveSequence()?.toInt() ?: seq++
+            val packet = Packet(PacketType.AUDIO, linkType, packetSequence.toUInt(), opus)
+            val encoded = protocol.encode(packet)
 
-                // 非阻塞入队：队列满时丢弃最旧包
-                if (!sendQueue.trySend(encoded).isSuccess) {
-                    sendQueue.tryReceive()  // 丢弃最旧
-                    sendQueue.trySend(encoded)
-                }
-
-                if (!firstFrameNotified) {
-                    firstFrameNotified = true
-                    onFirstFrame?.invoke()
-                }
-                onOpusData?.invoke(opus, packetSequence)
+            // 非阻塞入队：队列满时丢弃最旧包
+            if (!sendQueue.trySend(encoded).isSuccess) {
+                sendQueue.tryReceive()  // 丢弃最旧
+                sendQueue.trySend(encoded)
             }
+
+            if (!firstFrameNotified) {
+                firstFrameNotified = true
+                onFirstFrame?.invoke()
+            }
+            onOpusData?.invoke(opus, packetSequence)
         }
     }
 
     /** 重置拼帧器 + 序号 + 清空发送队列（新会话/切模式时） */
     fun reset() {
-        assembler.reset()
+        pipeline.reset()
         seq = 0
         channel?.resetSequence()
         firstFrameNotified = false
@@ -199,6 +201,6 @@ class EncodeSender(
         transport = null
         channel?.close()
         channel = null
-        enc.release()
+        pipeline.release()
     }
 }

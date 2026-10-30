@@ -12,6 +12,11 @@ public sealed class AudioPipelineBoundaryTests
         var android = File.ReadAllText(RepositoryLayout.Resolve("android/app/build.gradle.kts")); Assert.Contains("implementation(project(\":audio-pipeline\"))", android);
         var encoder = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/AudioEncoder.kt"));
         Assert.Contains("PipelineEncoder", encoder); Assert.DoesNotContain("io.github.jaredmdobson", encoder); Assert.DoesNotContain("ByteBuffer", encoder);
+        var sender = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/EncodeSender.kt"));
+        Assert.Contains("pipeline.feed(pcm)", sender); Assert.DoesNotContain("enc.encodeFrame", sender);
+        Assert.DoesNotContain("PcmFrameAssembler(", sender);
+        var assembler = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/PcmFrameAssembler.kt"));
+        Assert.DoesNotContain("System.arraycopy", assembler); Assert.Contains("com.modi.connect.audio.pipeline.PcmFrameAssembler", assembler);
     }
     [Fact]
     public void Projection_owner_platform_and_consent_probe_define_no_screen_or_audio_content_reader()

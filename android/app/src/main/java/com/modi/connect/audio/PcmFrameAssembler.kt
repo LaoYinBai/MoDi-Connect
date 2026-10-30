@@ -24,24 +24,13 @@ package com.modi.connect.audio
  * 拼帧器将其累积拼成固定 1920 字节（960 采样点 × 2 字节）帧后回调。
  */
 class PcmFrameAssembler(private val frameBytes: Int) {
-    private val pending = ByteArray(frameBytes)
-    private var pendingLen = 0
+    private val pipeline = com.modi.connect.audio.pipeline.PcmFrameAssembler(frameBytes)
 
     /** 喂入数据，每凑满一帧触发 onFrame 回调 */
     fun push(data: ByteArray, onFrame: (ByteArray) -> Unit) {
-        var offset = 0
-        while (offset < data.size) {
-            val n = minOf(frameBytes - pendingLen, data.size - offset)
-            System.arraycopy(data, offset, pending, pendingLen, n)
-            pendingLen += n
-            offset += n
-            if (pendingLen == frameBytes) {
-                onFrame(pending.copyOf())
-                pendingLen = 0
-            }
-        }
+        pipeline.push(data, onFrame)
     }
 
     /** 重置拼帧状态（新会话/切模式时调用） */
-    fun reset() { pendingLen = 0 }
+    fun reset() = pipeline.reset()
 }
