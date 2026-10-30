@@ -11,6 +11,68 @@ namespace MoDi.Transports.Usb.Tests;
 public sealed class UsbAdbConnectorTests
 {
     [Fact]
+    public async Task Caller_cancellation_is_not_reported_as_daemon_timeout()
+    {
+        await using var server = new AdbStub { BlockVersionReply = true }; using var cancellation = new CancellationTokenSource();
+        var creating = new UsbAdbConnector(server.Port, 41).ConnectAsync(Request(), cancellation.Token);
+        await server.VersionRequested.Task.WaitAsync(TimeSpan.FromSeconds(3)); cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => creating);
+        Assert.Equal(new[] { "host:version" }, server.Requests);
+    }
+    [Fact]
+    public async Task Missing_server_fails_without_starting_a_daemon()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start(); var port = ((IPEndPoint)listener.LocalEndpoint).Port; listener.Stop();
+        await Assert.ThrowsAsync<SocketException>(() => new UsbAdbConnector(port, 41).ConnectAsync(Request(), default));
+    }
+    [Fact]
+    public async Task Server_loss_closes_old_stream_and_new_attempt_checks_replacement_server_again()
+    {
+        UsbAdbConnector connector; ITransportConnection wire; int port;
+        await using (var server = new AdbStub())
+        {
+            port = server.Port; connector = new UsbAdbConnector(port, 41); wire = await connector.ConnectAsync(Request(), default);
+        }
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using (var reader = wire.ReceiveAsync(deadline.Token).GetAsyncEnumerator(deadline.Token)) Assert.False(await reader.MoveNextAsync());
+        await wire.CloseAsync(default); Assert.Equal(TransportConnectionState.Closed, wire.State);
+        await using var replacement = new AdbStub(port: port);
+        var reopened = await connector.ConnectAsync(Request(), deadline.Token);
+        try
+        {
+            Assert.NotEqual(wire.Id, reopened.Id);
+            Assert.Equal(new[] { "host:version", "host:transport:CaseSensitivePhone", "tcp:12348" }, replacement.Requests);
+        }
+        finally { await reopened.CloseAsync(default); }
+    }
+    [Fact]
+    public async Task Unresponsive_daemon_has_a_bounded_handshake_without_target_selection()
+    {
+        await using var server = new AdbStub { BlockVersionReply = true };
+        var connector = new UsbAdbConnector(server.Port, 41, TimeSpan.FromMilliseconds(150));
+        var creating = connector.ConnectAsync(Request(), default);
+        await Assert.ThrowsAsync<TimeoutException>(() => creating.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(creating.IsCompleted, "Test guard expiry is not evidence of a connector timeout");
+        Assert.Equal(new[] { "host:version" }, server.Requests);
+    }
+    [Fact]
+    public async Task Cancelled_partial_stream_write_cannot_leave_the_connection_reusable()
+    {
+        await using var server = new AdbStub { HoldStreams = true };
+        var wire = await new UsbAdbConnector(server.Port, 41).ConnectAsync(Request(), default);
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var chunk = new byte[65536];
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            {
+                while (true) await wire.SendAsync(chunk, deadline.Token);
+            });
+            Assert.NotEqual(TransportConnectionState.Connected, wire.State);
+        }
+        finally { await wire.CloseAsync(default).WaitAsync(TimeSpan.FromSeconds(3)); }
+    }
+    [Fact]
     public async Task Reader_cancellation_keeps_the_owned_stream_available_to_a_new_reader()
     {
         await using var server = new AdbStub(); var connector = new UsbAdbConnector(server.Port, 41); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -97,7 +159,7 @@ public sealed class UsbAdbConnectorTests
     }
     internal sealed class AdbStub : IAsyncDisposable
     {
-        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly TcpListener _listener;
         private readonly CancellationTokenSource _stop = new();
         private readonly Task _accept;
         private readonly List<Task> _children = [];
@@ -107,10 +169,11 @@ public sealed class UsbAdbConnectorTests
         public bool CloseAfterHandshake { get; init; }
         public bool MalformedVersionStatus { get; init; }
         public bool BlockVersionReply { get; init; }
+        public bool HoldStreams { get; init; }
         public TaskCompletionSource VersionRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Port { get; }
         public string[] Requests { get { lock (_gate) return _requests.ToArray(); } }
-        public AdbStub(string version = "0029") { _version = version; _listener.Start(); Port = ((IPEndPoint)_listener.LocalEndpoint).Port; _accept = Run(); }
+        public AdbStub(string version = "0029", int port = 0) { _version = version; _listener = new(IPAddress.Loopback, port); _listener.Start(); Port = ((IPEndPoint)_listener.LocalEndpoint).Port; _accept = Run(); }
         private async Task Run()
         {
             try { while (!_stop.IsCancellationRequested) { var client = await _listener.AcceptTcpClientAsync(_stop.Token); lock (_gate) _children.Add(Handle(client)); } }
@@ -121,6 +184,7 @@ public sealed class UsbAdbConnectorTests
             using (client)
             try
             {
+                if (HoldStreams) client.ReceiveBufferSize = 1024;
                 var stream = client.GetStream(); var request = await ReadRequest(stream); Record(request);
                 if (request == "host:version")
                 {
@@ -133,6 +197,7 @@ public sealed class UsbAdbConnectorTests
                 await Fragment(stream, "OKAY");
                 request = await ReadRequest(stream); Record(request); Assert.Equal("tcp:12348", request); await Fragment(stream, "OKAY");
                 if (CloseAfterHandshake) return;
+                if (HoldStreams) await Task.Delay(Timeout.InfiniteTimeSpan, _stop.Token);
                 var buffer = new byte[256]; int count;
                 while ((count = await stream.ReadAsync(buffer, _stop.Token)) > 0) await stream.WriteAsync(buffer.AsMemory(0, count), _stop.Token);
             }

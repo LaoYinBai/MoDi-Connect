@@ -31,6 +31,13 @@ internal sealed class UsbStreamConnection : ITransportConnection
         EnsureConnected(); using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopping);
         await _send.WaitAsync(linked.Token).ConfigureAwait(false);
         try { EnsureConnected(); await _stream.WriteAsync(payload, linked.Token).ConfigureAwait(false); EnsureConnected(); return new(payload.Length); }
+        catch
+        {
+            // WriteAsync failure/cancellation may have transferred a prefix. No further writes may reuse this stream.
+            // Cleanup is retained and joined by CloseAsync/the owner, after this send releases its semaphore.
+            _ = CloseAsync(CancellationToken.None);
+            throw;
+        }
         finally { _send.Release(); }
     }
     public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync([EnumeratorCancellation] CancellationToken cancellationToken)
