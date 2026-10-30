@@ -10,6 +10,9 @@ public sealed class AudioPipelineBoundaryTests
         Assert.DoesNotContain("AudioRecord.Builder", caller); Assert.DoesNotContain("Handler(", caller);
         var native = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin/com/modi/connect/audio/platform/AndroidSystemAudioCapturer.kt"));
         Assert.Contains("AudioRecord.Builder", native);
+        Assert.Contains("AndroidMediaMuteResources.acquire", native);
+        Assert.DoesNotContain("recordBeforeMute(", native);
+        Assert.Contains("MUTE_CLEANUP_PENDING", native);
         Assert.DoesNotContain("com.modi.connect.core.infrastructure", native);
         Assert.DoesNotContain("com.modi.protocol", native);
         var storage = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin/com/modi/connect/audio/platform/SharedPreferencesMuteRecoveryStore.kt"));

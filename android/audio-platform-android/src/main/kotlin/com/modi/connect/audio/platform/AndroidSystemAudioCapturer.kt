@@ -57,8 +57,7 @@ class AndroidSystemAudioCapturer(private val bufferMultiplier: Int = 32, private
     private var cachedProjection: MediaProjection? = null  // 看门狗 restart 用
     private var cachedCtx: Context? = null
 
-    private var muteRecoveryStore: MuteRecoveryStore? = null
-    private var mediaVolume: MediaVolumeController? = null
+    private var muteLease: IMediaMuteLease? = null
     private var pollHandler: Handler? = null
     private var pollTask: Runnable? = null
 
@@ -70,6 +69,10 @@ class AndroidSystemAudioCapturer(private val bufferMultiplier: Int = 32, private
      * @param projection 用户授权的 MediaProjection 实例
      */
     fun prepare(projection: MediaProjection, ctx: Context? = null): Boolean {
+        if (muteLease != null && muteLease?.active != true) {
+            diagnostic("error", "MUTE_CLEANUP_PENDING: refusing replacement system capture")
+            return false
+        }
         if (rec?.state == AudioRecord.STATE_INITIALIZED) return true
         rec?.release()
         rec = null
@@ -81,12 +84,10 @@ class AndroidSystemAudioCapturer(private val bufferMultiplier: Int = 32, private
 
         // 先同步持久化恢复账本，再静音；prepare 已在 AudioPipeline 的 IO dispatcher 上执行。
         audioManager?.let { mgr ->
-            val store = MuteRecoveryStore(SharedPreferencesMuteRecoveryStore(requireNotNull(ctx)))
-            val controller = AudioManagerVolumeController(mgr)
-            muteRecoveryStore = store
-            mediaVolume = controller
-            if (!store.recordBeforeMute(controller, System.currentTimeMillis())) {
-                diagnostic("error", "MUTE_LEDGER_WRITE_FAILED: refusing system capture")
+            try {
+                if (muteLease == null) muteLease = AndroidMediaMuteResources.acquire(requireNotNull(ctx), System.currentTimeMillis())
+            } catch (error: Exception) {
+                diagnostic("error", "MUTE_LEDGER_ACQUIRE_FAILED: refusing system capture (${error.javaClass.simpleName})")
                 return false
             }
             diagnostic("info", "system media muted with recovery ledger")
@@ -133,7 +134,7 @@ class AndroidSystemAudioCapturer(private val bufferMultiplier: Int = 32, private
         pollHandler = Handler(Looper.getMainLooper())
         val task = object : Runnable {
             override fun run() {
-                if (muteRecoveryStore?.isActive() != true) return
+                if (muteLease?.active != true) return
                 try {
                     val cur = mgr.getStreamVolume(AudioManager.STREAM_MUSIC)
                     if (cur != 0) mgr.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
@@ -239,12 +240,11 @@ class AndroidSystemAudioCapturer(private val bufferMultiplier: Int = 32, private
     }
 
     private fun restoreMediaVolume() {
-        val store = muteRecoveryStore
-        val controller = mediaVolume
-        if (store != null && controller != null && !store.restoreAndClear(controller)) {
+        val lease = muteLease
+        if (lease != null && !lease.release()) {
             diagnostic("warning", "MUTE_RESTORE_FAILED: ledger retained for cold-start recovery")
+            throw IllegalStateException("Media-volume usage cleanup has not completed")
         }
-        muteRecoveryStore = null
-        mediaVolume = null
+        muteLease = null
     }
 }

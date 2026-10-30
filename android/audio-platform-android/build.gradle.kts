@@ -7,3 +7,4 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies { api(project(":core-contracts")) }
+dependencies { testImplementation("junit:junit:4.13.2") }

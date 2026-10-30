@@ -42,16 +42,12 @@ object AndroidMuteRecovery {
     private const val TAG = "MuteRecovery"
 
     fun reconcileOnColdStart(context: Context, diagnostic: (String) -> Unit = {}): MuteReconcileResult {
-        val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val result = MuteRecoveryStore(SharedPreferencesMuteRecoveryStore(context))
-            .reconcileOnColdStart(AudioManagerVolumeController(manager), System.currentTimeMillis())
+        val result = AndroidMediaMuteResources.reconcileOnColdStart(context, System.currentTimeMillis())
         if (result != MuteReconcileResult.NONE) diagnostic("mute recovery result=$result")
         return result
     }
 
     fun restoreAndClear(context: Context): Boolean {
-        val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return MuteRecoveryStore(SharedPreferencesMuteRecoveryStore(context))
-            .restoreAndClear(AudioManagerVolumeController(manager))
+        return AndroidMediaMuteResources.restoreIfIdle(context)
     }
 }
