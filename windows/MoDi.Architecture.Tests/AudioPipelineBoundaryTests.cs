@@ -3,6 +3,22 @@ namespace MoDi.Architecture.Tests;
 public sealed class AudioPipelineBoundaryTests
 {
     [Fact]
+    public void System_capture_and_durable_volume_recovery_are_owned_by_the_audio_platform_module()
+    {
+        var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/SystemAudioCapturer.kt"));
+        Assert.Contains("AndroidSystemAudioCapturer", caller);
+        Assert.DoesNotContain("AudioRecord.Builder", caller); Assert.DoesNotContain("Handler(", caller);
+        var native = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin/com/modi/connect/audio/platform/AndroidSystemAudioCapturer.kt"));
+        Assert.Contains("AudioRecord.Builder", native);
+        Assert.DoesNotContain("com.modi.connect.core.infrastructure", native);
+        Assert.DoesNotContain("com.modi.protocol", native);
+        var storage = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin/com/modi/connect/audio/platform/SharedPreferencesMuteRecoveryStore.kt"));
+        Assert.Contains("\"modi_mute_recovery_v1\"", storage);
+        Assert.DoesNotContain("com.modi.connect.core.infrastructure", storage);
+        var appStore = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/MuteRecoveryStore.kt"));
+        Assert.DoesNotContain("class MuteRecoveryStore(", appStore);
+    }
+    [Fact]
     public void Existing_microphone_capture_calls_the_audio_platform_module()
     {
         var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/MicrophoneCapturer.kt"));
