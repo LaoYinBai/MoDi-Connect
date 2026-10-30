@@ -3,6 +3,23 @@ namespace MoDi.Architecture.Tests;
 public sealed class AudioPipelineBoundaryTests
 {
     [Fact]
+    public void Projection_owner_platform_and_consent_probe_define_no_screen_or_audio_content_reader()
+    {
+        var build = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/build.gradle.kts"));
+        Assert.Contains("api(project(\":core-contracts\"))", build);
+        Assert.DoesNotContain("project(\":app\")", build);
+        foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+        {
+            var source = File.ReadAllText(file);
+            Assert.DoesNotContain("com.modi.protocol", source); Assert.DoesNotContain("com.modi.connect.transports", source);
+            Assert.DoesNotContain("createVirtualDisplay", source); Assert.DoesNotContain("ImageReader", source); Assert.DoesNotContain("AudioRecord", source);
+        }
+        var manifest = File.ReadAllText(RepositoryLayout.Resolve("android/plugin-hosting/src/androidTest/AndroidManifest.xml"));
+        Assert.Contains("FOREGROUND_SERVICE_MEDIA_PROJECTION", manifest); Assert.DoesNotContain("CAPTURE_VIDEO_OUTPUT", manifest);
+        var probe = File.ReadAllText(RepositoryLayout.Resolve("android/plugin-hosting/src/androidTest/java/com/modi/connect/pluginhosting/ProjectionProbeService.kt"));
+        Assert.DoesNotContain("createVirtualDisplay", probe); Assert.DoesNotContain("ImageReader", probe); Assert.DoesNotContain("AudioRecord(", probe);
+    }
+    [Fact]
     public void Candidate_audio_computation_has_no_protocol_app_or_transport_dependency()
     {
         var project = ProjectFile.Load("windows/MoDi.Plugins.Audio/MoDi.Plugins.Audio.csproj");

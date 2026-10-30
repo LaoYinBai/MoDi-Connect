@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Standalone loopback I/O probe only; does not change the product manifest. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <application android:label="NextCore 音频资源探针">
+        <activity android:name="com.modi.connect.pluginhosting.ProjectionProbeActivity" android:exported="true" />
+        <service android:name="com.modi.connect.pluginhosting.ProjectionProbeService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+    </application>
 </manifest>

@@ -32,6 +32,7 @@ dependencies {
     androidTestImplementation(project(":transport-p2p"))
     androidTestImplementation(project(":transport-usb"))
     androidTestImplementation(project(":audio-pipeline"))
+    androidTestImplementation(project(":audio-platform-android"))
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
