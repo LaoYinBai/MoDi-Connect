@@ -3,6 +3,7 @@
     <ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>
     <Product>墨堤</Product>
     <Title>墨堤</Title>
+    <AssemblyTitle>墨堤</AssemblyTitle>
     <Description>墨堤</Description>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
