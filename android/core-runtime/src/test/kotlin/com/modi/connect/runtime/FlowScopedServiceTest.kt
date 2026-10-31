@@ -10,6 +10,14 @@ import java.io.IOException
 interface IOwnedFlowCounter { fun read(): Flow<Int> }
 
 class FlowScopedServiceTest {
+    @Test fun `plugin reports cleanup failure using only SDK defer and a normal exception`() = runBlocking {
+        val fixture = create(failCleanup = true) { flowOf(42) }
+        assertEquals(listOf(42), fixture.lease.service.read().toList())
+        assertTrue(runCatching { fixture.lease.release() }.isFailure)
+        assertTrue(runCatching { fixture.reader.stop() }.isFailure)
+        assertEquals(ResourceScopeState.Failed, fixture.reader.state)
+        assertTrue(runCatching { fixture.owner.stop() }.isFailure)
+    }
     @Test fun `stream factory is cold and cached flow rejects collection after release`() = runBlocking {
         var starts = 0
         val fixture = create { starts++; flowOf(42) }
@@ -59,12 +67,15 @@ class FlowScopedServiceTest {
         lateinit var lease: IServiceLease<IOwnedFlowCounter>
         var cleanups = 0
     }
-    private suspend fun create(read: () -> Flow<Int>): Fixture {
+    private suspend fun create(failCleanup: Boolean = false, read: () -> Flow<Int>): Fixture {
         val fixture = Fixture(); val registry = ScopedServiceRegistry(); val cap = CapabilityId.parse("test.sequence")
         val provider = PluginManifest(PluginId.parse("test.stream-provider"), "test.publisher", "0.1.0", "*",
             roles = listOf(PluginRole.CoreService), providedServices = listOf(ProvidedService(cap, "0.1.0")))
         registry.bindPublisher(provider, PluginInstanceId.new(), fixture.owner).publish(cap, IOwnedFlowCounter::class.java) { context ->
-            (context as IServiceBindingContext).resources.defer { fixture.cleanups++; Unit }
+            (context as IServiceBindingContext).resources.defer {
+                if (failCleanup) throw IOException("SDK-registered resource cleanup failed")
+                fixture.cleanups++; Unit
+            }
             object : IOwnedFlowCounter { override fun read() = read() }
         }
         val consumer = PluginManifest(PluginId.parse("test.stream-consumer"), "test.publisher", "0.1.0", "*",

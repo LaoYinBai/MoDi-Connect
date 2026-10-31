@@ -58,9 +58,10 @@ scopes, arbitrary Task.Run/GlobalScope, native threads and same-process maliciou
 Streams are cold: their method/factory executes on each enumeration/collection, with one owned call
 retained until the iterator/producer and its cleanup actually finish. Unmount/Stop must cancel and
 await the owning work; cancelling only a cleanup waiter never authorizes replacement. Ordinary I/O
-failure propagates to its consumer. Iterator disposal failure, scope cleanup failure and reported
-Kotlin `OwnedCleanupException` remain cleanup failures and block successful lease release/replacement.
-Use `Resources.defer/Defer` for native cleanup so failures enter the framework ledger; a Flow's arbitrary
+failure propagates to its consumer. Iterator disposal failure and scope-owned cleanup failure remain
+failures and block successful lease release/replacement. Kotlin `OwnedCleanupException` is a host
+implementation detail, not a type community plugins should import or construct. Use only the SDK's
+`Resources.defer/Defer` for native cleanup so failures enter the framework ledger; a Flow's arbitrary
 IOException is not evidence that native cleanup failed or succeeded. Never swallow a cleanup error.
 
 These are cooperative API/lifecycle guarantees, not malicious-code isolation. They were exercised
