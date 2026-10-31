@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="Version;PackageVersion;AssemblyVersion;FileVersion;InformationalVersion">
+  <Import Project="../../plugin-api.props" />
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <Version>$(MoDiPluginApiVersion)</Version><AssemblyVersion>$(MoDiPluginAbiEpoch).0.0.0</AssemblyVersion>
+    <PackageVersion>$(MoDiPluginApiVersion)</PackageVersion><PackageId>MoDi.Plugin.Ui.Avalonia</PackageId>
+    <InformationalVersion>$(MoDiPluginApiVersion)</InformationalVersion><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile><PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MoDi.App.Contracts/MoDi.App.Contracts.csproj" />
+    <PackageReference Include="Avalonia" Version="12.1.0" />
+  </ItemGroup>
+  <ItemGroup><None Include="../../LICENSE" Pack="true" PackagePath="" /><None Include="README.md" Pack="true" PackagePath="README.md" /></ItemGroup>
+</Project>

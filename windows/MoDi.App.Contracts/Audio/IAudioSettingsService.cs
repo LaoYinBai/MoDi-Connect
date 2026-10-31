@@ -1,6 +1,6 @@
 namespace MoDi.App.Contracts;
 
-public interface IAudioSettingsService : IStateSource<AudioSettingsSnapshot>, IDisposable
+public interface IAudioSettingsService : IAudioSettingsCommands, IDisposable
 {
-    Task<OperationResult> SetVolumeAsync(double volume, CancellationToken cancellationToken);
+    new Task<OperationResult> SetVolumeAsync(double volume, CancellationToken cancellationToken);
 }

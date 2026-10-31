@@ -6,7 +6,7 @@ namespace MoDi.Presentation.Settings;
 
 public sealed class NetworkStatusCardViewModel : ObservableObject, IDisposable
 {
-    private readonly INetworkStatusSource _network;
+    private readonly IStateSource<NetworkStatusSnapshot> _network;
     private readonly ObservableCollection<NetworkLinkRowViewModel> _links = [];
     private string _currentLinkLabel = string.Empty;
     private string _localIpAddress = string.Empty;
@@ -14,7 +14,7 @@ public sealed class NetworkStatusCardViewModel : ObservableObject, IDisposable
     private int _handshakePort;
     private bool _disposed;
 
-    public NetworkStatusCardViewModel(INetworkStatusSource network)
+    public NetworkStatusCardViewModel(IStateSource<NetworkStatusSnapshot> network)
     {
         _network = network ?? throw new ArgumentNullException(nameof(network));
         Links = new ReadOnlyObservableCollection<NetworkLinkRowViewModel>(_links);

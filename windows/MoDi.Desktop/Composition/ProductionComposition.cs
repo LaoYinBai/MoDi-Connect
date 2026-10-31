@@ -24,6 +24,8 @@ using MoDi.Presentation.P2p;
 using MoDi.Presentation.Settings;
 using MoDi.Presentation.Shell;
 using MoDi.Presentation.Stage;
+using MoDi.Presentation.Hosting;
+using MoDi.Ui.Avalonia;
 
 namespace MoDi.Desktop.Composition;
 
@@ -31,6 +33,9 @@ public sealed class ProductionComposition : IDisposable
 {
     private readonly IDisposable? _receiverOwner;
     private bool _disposed;
+    private AppShellViewModel? _shell;
+    private readonly object _initializationGate = new();
+    private Task<OperationResult>? _backendInitialization;
 
     private ProductionComposition(
         IReceiverRuntime runtime,
@@ -70,44 +75,12 @@ public sealed class ProductionComposition : IDisposable
         ExternalNavigation = externalNavigation;
         Clipboard = clipboard;
 
-        var navigation = new NavigationViewModel();
-        AudioFeature = new BuiltInAudioFeature(() => navigation.NavigateCommand.Execute(AppPage.Main));
+        AudioFeature = new BuiltInAudioFeature();
         Plugins = pluginCatalogOverride ?? new BuiltInFeatureCatalogService([AudioFeature], ApplicationVersion());
 
-        var topBar = new TopBarViewModel(navigation, Appearance);
-        var featureRail = new FeatureRailViewModel(Appearance, [AudioFeature]);
-        var statusBar = new StatusBarViewModel(Receiver, Audio);
-        var stage = new BridgeStageViewModel(Receiver, Appearance, timeProvider);
-        var pairedDevices = new PairedDevicesViewModel(Pairing);
-        var qrPairing = new QrPairingViewModel(Pairing, timeProvider);
-        var settings = new SettingsPageViewModel(
-            new StartupCardViewModel(Startup),
-            new ThemeCardViewModel(Appearance),
-            new CustomAppearanceCardViewModel(Appearance, imageSelection),
-            new NetworkStatusCardViewModel(Network),
-            new PersonalizationResetCardViewModel(PersonalizationReset),
-            new PluginManagerCardViewModel(Plugins),
-            new LogExportCardViewModel(Logs));
-
-        var about = new AboutPageViewModel(
-            Markdown,
-            externalNavigation,
-            clipboard,
-            Logs,
-            ApplicationVersion());
-
-        Shell = new AppShellViewModel(
-            Appearance,
-            navigation,
-            topBar,
-            featureRail,
-            statusBar,
-            stage,
-            pairedDevices,
-            qrPairing,
-            settings,
-            about,
-            onboardingService is null ? null : new OnboardingViewModel(onboardingService));
+        UiServices = new AvaloniaUiBackend(Receiver, Pairing, Audio, Network, Appearance, ImageSelection, Startup,
+            PersonalizationReset, Logs, Markdown, ExternalNavigation, Clipboard, Plugins, [AudioFeature],
+            ApplicationVersion(), timeProvider, onboardingService);
     }
 
     public ReceiverStatusAdapter Receiver { get; }
@@ -124,7 +97,10 @@ public sealed class ProductionComposition : IDisposable
     public IClipboardService Clipboard { get; }
     public BuiltInAudioFeature AudioFeature { get; }
     public IPluginCatalogService Plugins { get; }
-    public AppShellViewModel Shell { get; }
+    public IAvaloniaUiBackend UiServices { get; }
+    internal bool IsPresentationCreated => _shell != null;
+    // Compatibility entry until the window host migrates to IAvaloniaUiPlugin.
+    public AppShellViewModel Shell => _shell ??= OfficialUiComposition.Create(UiServices);
 
     public static async Task<ProductionComposition> CreateAsync(
         ProductionHostContext hostContext,
@@ -195,10 +171,15 @@ public sealed class ProductionComposition : IDisposable
 
     public async Task<OperationResult> InitializeAsync(CancellationToken cancellationToken)
     {
-        var receiverResult = await Receiver.InitializeAsync(cancellationToken);
+        var receiverResult = await InitializeBackendAsync(cancellationToken);
         Shell.Onboarding?.ShowIfIncomplete();
         await LoadPackagedContentAsync(cancellationToken);
         return receiverResult;
+    }
+
+    public Task<OperationResult> InitializeBackendAsync(CancellationToken cancellationToken)
+    {
+        lock (_initializationGate) return _backendInitialization ??= Receiver.InitializeAsync(cancellationToken);
     }
 
     public void Dispose()
@@ -207,7 +188,7 @@ public sealed class ProductionComposition : IDisposable
             return;
         _disposed = true;
         MoDi.Core.Infrastructure.Log.I("Shutdown", "Production composition teardown started");
-        Shell.Dispose();
+        _shell?.Dispose();
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Shell disposed");
         Network.Dispose();
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Network disposed");

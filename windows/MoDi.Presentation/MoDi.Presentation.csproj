@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MoDi.App.Contracts\MoDi.App.Contracts.csproj" />
+    <ProjectReference Include="..\MoDi.Ui.Avalonia.Contracts\MoDi.Ui.Avalonia.Contracts.csproj" />
     <PackageReference Include="Avalonia" Version="12.1.0" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.0" />
     <PackageReference Include="Material.Icons.Avalonia" Version="3.0.2" />

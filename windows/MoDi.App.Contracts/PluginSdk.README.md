@@ -15,3 +15,22 @@ Same-process loading is not a malicious-code sandbox. Risk review does not prove
 
 The repository's existing LICENSE is included without changing its terms.
 Public documentation and package publication require separate approval.
+
+## Extension entry points and ownership
+
+Keep extension documentation beside the API source and update it with each migrated consumer.
+These are candidate interfaces, not promises that every implementation is production-admitted.
+
+| Extension | Entry points | Ownership / implementation reference |
+| --- | --- | --- |
+| Every plugin | `IPlugin`, `IPluginContext`, `PluginManifest` | Initialize/release; declare roles, dependencies, permissions and compatibility; use only the supplied scoped services/resources |
+| Business | `IBusinessPlugin`, `IBusinessContext`, `IBusinessInstance` | Each business owns its generation, work and usages; see the Audio business roots |
+| Transport | `ITransport`, `ITransportConnection` plus `IPlugin` root | Restart-only implementation; own only that connection's I/O; LAN and P2P maintain independent UDP implementations |
+| Logical channel | `IChannelLease`, optional `IChannelMessageLease` | Approved adapter grants owner/generation-bound usage; releasing it must not close another business's physical connection |
+| Shared control service | `IServicePlugin`, `IServicePublisher`, `IServiceBindingContext` | Declared, scoped registration/consumer usage; current generic registry admits synchronous control contracts, not arbitrary async streams |
+| Windows UI | [Avalonia integration profile](../MoDi.Ui.Avalonia.Contracts/README.md) | Platform types stay out of common SDK; borrowed backend façades never grant application shutdown authority |
+
+Audio's PCM/output ports remain audio-specific implementation contracts; do not turn them into
+Runtime services by hardcoding Audio names in the kernel. Before depending on a capability, check
+its documented implementation/admission state. A missing protocol capability must fail explicitly;
+neither a compiled interface nor a passing synthetic test proves a real remote feature available.

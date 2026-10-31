@@ -5,7 +5,7 @@ namespace MoDi.Presentation.Stage;
 
 public sealed class BridgeStageViewModel : ObservableObject, IDisposable
 {
-    private readonly IReceiverStatusSource _receiver;
+    private readonly IStateSource<ReceiverSnapshot> _receiver;
     private readonly IAppearanceService _appearance;
     private readonly SynchronizationContext? _uiContext;
     private readonly StageAnimationDirector _director;
@@ -18,7 +18,7 @@ public sealed class BridgeStageViewModel : ObservableObject, IDisposable
     private bool _disposed;
 
     public BridgeStageViewModel(
-        IReceiverStatusSource receiver,
+        IStateSource<ReceiverSnapshot> receiver,
         IAppearanceService appearance,
         TimeProvider timeProvider)
     {

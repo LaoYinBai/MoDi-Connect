@@ -6,7 +6,7 @@ namespace MoDi.Presentation.P2p;
 
 public sealed class QrPairingViewModel : ObservableObject, IDisposable
 {
-    private readonly IPairingService _pairing;
+    private readonly IPairingCommands _pairing;
     private readonly TimeProvider _timeProvider;
     private readonly SynchronizationContext? _synchronizationContext;
     private readonly ITimer _expiryTimer;
@@ -20,7 +20,7 @@ public sealed class QrPairingViewModel : ObservableObject, IDisposable
     private string? _errorMessage;
     private bool _disposed;
 
-    public QrPairingViewModel(IPairingService pairing, TimeProvider timeProvider)
+    public QrPairingViewModel(IPairingCommands pairing, TimeProvider timeProvider)
     {
         _pairing = pairing ?? throw new ArgumentNullException(nameof(pairing));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));

@@ -6,13 +6,13 @@ namespace MoDi.Presentation.Shell;
 
 public sealed class StatusBarViewModel : ObservableObject, IDisposable
 {
-    private readonly IReceiverStatusSource _receiver;
-    private readonly IAudioSettingsService _audio;
+    private readonly IStateSource<ReceiverSnapshot> _receiver;
+    private readonly IStateSource<AudioSettingsSnapshot> _audio;
     private ReceiverSnapshot _receiverSnapshot;
     private AudioSettingsSnapshot _audioSnapshot;
     private bool _disposed;
 
-    public StatusBarViewModel(IReceiverStatusSource receiver, IAudioSettingsService audio)
+    public StatusBarViewModel(IStateSource<ReceiverSnapshot> receiver, IStateSource<AudioSettingsSnapshot> audio)
     {
         _receiver = receiver;
         _audio = audio;

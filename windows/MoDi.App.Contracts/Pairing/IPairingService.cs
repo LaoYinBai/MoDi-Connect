@@ -1,7 +1,7 @@
 namespace MoDi.App.Contracts;
 
-public interface IPairingService : IStateSource<PairingSnapshot>, IDisposable
+public interface IPairingService : IPairingCommands, IDisposable
 {
-    Task<OperationResult> RefreshQrAsync(CancellationToken cancellationToken);
-    Task<OperationResult> ConnectAsync(string deviceId, CancellationToken cancellationToken);
+    new Task<OperationResult> RefreshQrAsync(CancellationToken cancellationToken);
+    new Task<OperationResult> ConnectAsync(string deviceId, CancellationToken cancellationToken);
 }

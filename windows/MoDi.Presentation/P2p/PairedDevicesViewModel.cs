@@ -8,7 +8,7 @@ namespace MoDi.Presentation.P2p;
 
 public sealed class PairedDevicesViewModel : ObservableObject, IDisposable
 {
-    private readonly IPairingService _pairing;
+    private readonly IPairingCommands _pairing;
     private readonly ObservableCollection<PairedDeviceItemViewModel> _devices = [];
     private string? _selectedDeviceId;
     private bool _isConnecting;
@@ -17,7 +17,7 @@ public sealed class PairedDevicesViewModel : ObservableObject, IDisposable
     private string? _errorMessage;
     private bool _disposed;
 
-    public PairedDevicesViewModel(IPairingService pairing)
+    public PairedDevicesViewModel(IPairingCommands pairing)
     {
         _pairing = pairing ?? throw new ArgumentNullException(nameof(pairing));
         Devices = new ReadOnlyObservableCollection<PairedDeviceItemViewModel>(_devices);

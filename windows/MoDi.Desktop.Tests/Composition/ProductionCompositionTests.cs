@@ -11,6 +11,19 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class ProductionCompositionTests
 {
     [Fact]
+    public async Task Backend_initializes_without_a_shell_and_detaching_a_ui_does_not_dispose_it()
+    {
+        using var temp = TempDirectory.Create(); using var composition = Create(temp.Path, out var runtime);
+        Assert.False(composition.IsPresentationCreated);
+        await composition.InitializeBackendAsync(CancellationToken.None); await composition.InitializeBackendAsync(CancellationToken.None);
+        Assert.Equal(1, runtime.InitializeCalls); Assert.False(composition.IsPresentationCreated);
+        Assert.False(composition.UiServices.Receiver is IDisposable); Assert.False(composition.UiServices.Pairing is IDisposable);
+        var subscriptions = runtime.SnapshotSubscriberCount;
+        using (var shell = MoDi.Presentation.Hosting.OfficialUiComposition.Create(composition.UiServices)) { Assert.NotNull(shell.Settings); }
+        Assert.Equal(subscriptions, runtime.SnapshotSubscriberCount);
+        Assert.True(composition.UiServices.Receiver.Snapshot.StatusMessage.Length > 0);
+    }
+    [Fact]
     public void Production_composition_builds_each_module_from_real_contracts()
     {
         using var temp = TempDirectory.Create();
