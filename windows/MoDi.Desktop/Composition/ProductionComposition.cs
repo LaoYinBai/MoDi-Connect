@@ -39,7 +39,8 @@ public sealed class ProductionComposition : IDisposable
     private readonly object _initializationGate = new();
     private Task<OperationResult>? _backendInitialization;
     private readonly PluginRuntimeHost _kernel = new([]);
-    private readonly OfficialUiPlugin _uiPlugin = new();
+    private readonly AvaloniaUiPluginRegistration _uiRegistration;
+    private IAvaloniaUiPlugin? _uiPlugin;
     private Task? _shutdownTask;
     private bool _uiMounted;
 
@@ -62,7 +63,7 @@ public sealed class ProductionComposition : IDisposable
         IAppearanceService? appearanceOverride,
         IMarkdownContentProvider? markdownOverride,
         ILogExportService? logExportOverride,
-        IPluginCatalogService? pluginCatalogOverride)
+        IPluginCatalogService? pluginCatalogOverride, AvaloniaUiPluginRegistration? uiRegistration = null)
     {
         _receiverOwner = receiverOwner;
         Receiver = new ReceiverStatusAdapter(runtime);
@@ -87,7 +88,9 @@ public sealed class ProductionComposition : IDisposable
         UiServices = new AvaloniaUiBackend(Receiver, Pairing, Audio, Network, Appearance, ImageSelection, Startup,
             PersonalizationReset, Logs, Markdown, ExternalNavigation, Clipboard, Plugins, [AudioFeature],
             ApplicationVersion(), timeProvider, onboardingService);
-        _kernel.RegisterExternal(new(OfficialUiPlugin.Declaration, () => _uiPlugin));
+        _uiRegistration = uiRegistration ?? new(OfficialUiPlugin.Declaration, () => new OfficialUiPlugin());
+        _kernel.RegisterExternal(new(_uiRegistration.Manifest, () =>
+            _uiPlugin = _uiRegistration.Create() ?? throw new InvalidOperationException("UI factory returned null")));
     }
 
     public ReceiverStatusAdapter Receiver { get; }
@@ -148,7 +151,7 @@ public sealed class ProductionComposition : IDisposable
             appearanceOverride: null,
             markdownOverride: null,
             logExportOverride: null,
-            pluginCatalogOverride: null);
+            pluginCatalogOverride: null, uiRegistration: hostContext.UiPlugin);
     }
 
     internal static ProductionComposition CreateForTest(TestProductionDependencies dependencies)
@@ -174,7 +177,7 @@ public sealed class ProductionComposition : IDisposable
             dependencies.AppearanceOverride,
             dependencies.MarkdownOverride,
             dependencies.LogExportOverride,
-            dependencies.PluginCatalogOverride);
+            dependencies.PluginCatalogOverride, dependencies.UiPlugin);
     }
 
     public async Task<OperationResult> InitializeAsync(CancellationToken cancellationToken)
@@ -197,9 +200,9 @@ public sealed class ProductionComposition : IDisposable
     public async Task<IAvaloniaUiAttachment> MountUiAsync(Avalonia.Application application, CancellationToken token)
     {
         await _kernel.InitializeAsync().WaitAsync(token);
-        await _kernel.ActivateExternalAsync(OfficialUiPlugin.Declaration.Id).WaitAsync(token);
+        await _kernel.ActivateExternalAsync(_uiRegistration.Manifest.Id).WaitAsync(token);
         token.ThrowIfCancellationRequested();
-        var attachment = _uiPlugin.Mount(application, UiServices); _uiMounted = true; return attachment;
+        var attachment = (_uiPlugin ?? throw new InvalidOperationException("Selected UI not activated")).Mount(application, UiServices); _uiMounted = true; return attachment;
     }
 
     public void Dispose()
@@ -213,7 +216,7 @@ public sealed class ProductionComposition : IDisposable
     public Task ShutdownAsync(CancellationToken cancellationToken)
     {
         // Starts native UI detach inline when called on dispatcher, before asynchronous host teardown.
-        var ui = _uiPlugin.ReleaseAsync(CancellationToken.None);
+        var ui = _uiPlugin?.ReleaseAsync(CancellationToken.None) ?? Task.CompletedTask;
         Task cleanup; lock (_initializationGate) cleanup = _shutdownTask ??= ShutdownCoreAsync(ui);
         return cancellationToken.CanBeCanceled ? cleanup.WaitAsync(cancellationToken) : cleanup;
     }

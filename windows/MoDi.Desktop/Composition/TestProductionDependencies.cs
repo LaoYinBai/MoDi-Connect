@@ -20,4 +20,5 @@ internal sealed record TestProductionDependencies(
     public IMarkdownContentProvider? MarkdownOverride { get; init; }
     public ILogExportService? LogExportOverride { get; init; }
     public IPluginCatalogService? PluginCatalogOverride { get; init; }
+    public MoDi.Ui.Avalonia.AvaloniaUiPluginRegistration? UiPlugin { get; init; }
 }

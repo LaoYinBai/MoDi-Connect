@@ -68,6 +68,17 @@ Downloaded native UI loading, published SDK packaging and malicious-code isolati
 Controlled tests/builds do not prove real consent/FGS/rotation/streaming/device acceptance or new
 protocol readiness; those evidence levels remain separate.
 
+## Selecting a replacement frontend (trusted host composition)
+
+The native application chooses `AndroidUiPluginRegistration(MyUi.declaration) { MyUi() }` when
+constructing its `UiHostComposition`; the default remains the official bundled UI. The same
+registration can be used by another native host with generic `PluginRuntimeHost`: register its
+manifest/factory, activate that ID, then call `mount` with the borrowed backend and platform ports.
+No Kernel edit, official UI dependency or private backend cast is needed by the frontend module.
+The factory must create a fresh root for each activation. Registration requires the UI role but
+does not grant package admission, permissions or proof of safety. Static frontend selection is
+not a downloaded-code loader or a runtime hot-switch operation.
+
 ## Optional edition extension
 
 Controlled edition SDK compositions may add `IEditionAndroidUiPlatform : IAndroidUiPlatform` with

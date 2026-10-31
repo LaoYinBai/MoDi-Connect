@@ -82,6 +82,20 @@ it builds without the official presentation implementation, reads status and inv
 through the same public backend, then unmounts without disposing that backend. This is a tested static
 consumer, not evidence of a production dynamic UI loader.
 
+## Selecting a replacement frontend (trusted host composition)
+
+Supply `new AvaloniaUiPluginRegistration(MyUi.Declaration, () => new MyUi())` as
+`ProductionHostContext.UiPlugin` in the native application composition. The default remains the
+official bundled UI. Only this composition choice changes; Kernel and backend services do not.
+The registration pairs an immutable declaration with a fresh root factory, requires the UI role,
+and does not instantiate code while the backend bootstraps without a window. Generic host admission
+still validates declaration/compatibility; registration does not bypass package review or consent.
+
+Frontend code references this public profile only; it must not reference `ProductionHostContext`
+or the native application to access backend services. Host integration selects it, activates its
+`IPlugin` root and supplies the borrowed backend to `Mount`. No runtime UI replacement or downloaded
+native UI loader is introduced. The independent `AlternateUi` fixture is the minimal consumer example.
+
 ## Optional edition extension
 
 Controlled edition compositions may provide `IOfficialAvaloniaUiBackend : IAvaloniaUiBackend` with

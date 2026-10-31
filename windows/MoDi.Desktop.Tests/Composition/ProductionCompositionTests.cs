@@ -11,6 +11,45 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class ProductionCompositionTests
 {
     [Fact]
+    public async Task Selected_ui_is_activated_by_host_without_creating_official_pages_or_owning_backend()
+    {
+        using var temp = TempDirectory.Create();
+        var root = new SelectedUi();
+        using var composition = Create(temp.Path, out var runtime,
+            new MoDi.Ui.Avalonia.AvaloniaUiPluginRegistration(SelectedUi.Manifest, () => root));
+        await composition.InitializeBackendAsync(CancellationToken.None);
+        Assert.Equal(0, root.InitializeCalls);
+        await Assert.ThrowsAsync<UiMountObservedException>(() => composition.MountUiAsync(new Avalonia.Application(), CancellationToken.None));
+        Assert.Equal(1, root.InitializeCalls);
+        Assert.Same(composition.UiServices, root.Backend);
+        Assert.Equal(0.5, composition.UiServices.Audio.Snapshot.Volume);
+        Assert.False(composition.IsPresentationCreated);
+        Assert.Equal(1, runtime.InitializeCalls);
+        await root.ReleaseAsync(CancellationToken.None);
+        Assert.NotNull(composition.UiServices.Receiver.Snapshot);
+    }
+
+    private sealed class SelectedUi : MoDi.Ui.Avalonia.IAvaloniaUiPlugin
+    {
+        public static MoDi.App.Contracts.Plugins.PluginManifest Manifest => new()
+        {
+            Id = MoDi.App.Contracts.Plugins.PluginId.Parse("test.selected.ui"), Publisher = "test.community",
+            Version = "0.1.0", ApiRange = "^0.1.6", Roles = [MoDi.App.Contracts.Plugins.PluginRole.Ui],
+        };
+        public int InitializeCalls;
+        public MoDi.Ui.Avalonia.IAvaloniaUiBackend? Backend;
+        public Task InitializeAsync(MoDi.App.Contracts.Plugins.IPluginContext context, CancellationToken token)
+        { InitializeCalls++; return Task.CompletedTask; }
+        public MoDi.Ui.Avalonia.IAvaloniaUiAttachment Mount(Avalonia.Application app, MoDi.Ui.Avalonia.IAvaloniaUiBackend backend)
+        {
+            Backend = backend;
+            backend.Audio.SetVolumeAsync(0.5, CancellationToken.None).GetAwaiter().GetResult();
+            throw new UiMountObservedException();
+        }
+        public Task ReleaseAsync(CancellationToken token) => Task.CompletedTask;
+    }
+    private sealed class UiMountObservedException : Exception;
+    [Fact]
     public async Task Backend_initializes_without_a_shell_and_detaching_a_ui_does_not_dispose_it()
     {
         using var temp = TempDirectory.Create(); using var composition = Create(temp.Path, out var runtime);
@@ -69,7 +108,8 @@ public sealed class ProductionCompositionTests
             destinations[MoDi.App.Contracts.ExternalDestination.SponsorPage]);
     }
 
-    private static ProductionComposition Create(string root, out TestReceiverRuntime runtime)
+    private static ProductionComposition Create(string root, out TestReceiverRuntime runtime,
+        MoDi.Ui.Avalonia.AvaloniaUiPluginRegistration? ui = null)
     {
         runtime = new TestReceiverRuntime();
         return ProductionComposition.CreateForTest(new TestProductionDependencies(
@@ -80,6 +120,6 @@ public sealed class ProductionCompositionTests
             new RecordingImageSelectionService(),
             new RecordingExternalNavigationService(),
             new RecordingClipboardService(),
-            TimeProvider.System));
+            TimeProvider.System) { UiPlugin = ui });
     }
 }

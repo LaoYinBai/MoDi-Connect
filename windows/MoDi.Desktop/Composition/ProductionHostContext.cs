@@ -7,4 +7,7 @@ namespace MoDi.Desktop.Composition;
 public sealed record ProductionHostContext(
     Func<IStorageProvider?> StorageProviderAccessor,
     Func<IClipboard?> ClipboardAccessor,
-    string? CommunityWebsiteUrl);
+    string? CommunityWebsiteUrl)
+{
+    public MoDi.Ui.Avalonia.AvaloniaUiPluginRegistration? UiPlugin { get; init; }
+}
