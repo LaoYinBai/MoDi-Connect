@@ -2,9 +2,10 @@ package com.modi.connect.ui.runtime
 
 import android.media.projection.MediaProjection
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import com.modi.connect.ui.contracts.IClientUiBackend
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.modi.connect.ConnectionState
 import com.modi.connect.ConnectionStateManager
 import com.modi.connect.audio.StreamGain
@@ -35,12 +36,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
-data class LinkStartRequest(
-    val choice: LinkChoice,
-    val generation: Long
-)
-
-class MoDiRuntime(private val activity: ComponentActivity) {
+class MoDiRuntime(private val activity: ComponentActivity) : IClientUiBackend {
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val foreground = ForegroundExecutionController(activity)
     private val settings = RuntimeSettingsRepository(activity)
@@ -57,14 +53,17 @@ class MoDiRuntime(private val activity: ComponentActivity) {
     private val streamVolumeController = StreamVolumeController(mainScope)
     val discoveredDevices: List<LanDeviceUiModel> get() = discovery.devices
 
-    var audioUiState by mutableStateOf(
+    private val mutableAudioStates = MutableStateFlow(
         AudioUiState(
             streamVolume = pipeline.streamVolume(),
             showKeepAliveGuide = foreground.unexpectedServiceLoss,
             statusMessage = if (foreground.unexpectedServiceLoss) "上次推流被系统中断，请检查后台运行设置" else "正在寻找电脑",
         )
     )
-        private set
+    override val audioStates: StateFlow<AudioUiState> = mutableAudioStates.asStateFlow()
+    var audioUiState: AudioUiState
+        get() = mutableAudioStates.value
+        private set(value) { mutableAudioStates.value = value }
 
     private val diagnostics by lazy {
         DiagnosticsFacade(
@@ -77,9 +76,9 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         )
     }
 
-    val hasMediaProjection: Boolean get() = audio.hasProjection
-    val batteryOptimizationIgnored: Boolean get() = foreground.batteryOptimizationIgnored
-    val muteRecoveryPending: Boolean get() = audio.muteRecoveryPending
+    override val hasMediaProjection: Boolean get() = audio.hasProjection
+    override val batteryOptimizationIgnored: Boolean get() = foreground.batteryOptimizationIgnored
+    override val muteRecoveryPending: Boolean get() = audio.muteRecoveryPending
 
     private var lastLevelUpdateNanos = 0L
     private var selectionPreparation: Job? = null
@@ -234,10 +233,10 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         }
     }
 
-    fun currentStartRequest(): LinkStartRequest =
+    override fun currentStartRequest(): LinkStartRequest =
         LinkStartRequest(audioUiState.link.selected, selectionGeneration)
 
-    suspend fun selectLink(choice: LinkChoice): LinkStartRequest? {
+    override suspend fun selectLink(choice: LinkChoice): LinkStartRequest? {
         if (closing) return null
         if (audioUiState.link.selected == choice) return null
         selectionGeneration++
@@ -275,7 +274,7 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         return if (shouldResume && request == currentStartRequest()) request else null
     }
 
-    suspend fun selectLanDevice(device: LanDeviceUiModel): LinkStartRequest? {
+    override suspend fun selectLanDevice(device: LanDeviceUiModel): LinkStartRequest? {
         if (audioUiState.link.selected != LinkChoice.HOME) return null
         if (audioUiState.lanDevices.connectedDevice?.endpointId == device.endpointId) return null
         if (discovery.selectedDevice?.endpointId == device.endpointId) return null
@@ -319,7 +318,7 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         audio.replaceProjection(projection)
     }
 
-    fun setPermissionRequesting(requesting: Boolean) {
+    override fun setPermissionRequesting(requesting: Boolean) {
         val message = if (requesting) "正在请求系统授权" else audioUiState.statusMessage
         audioUiState = audioUiState.copy(
             streamButtonState = if (requesting) StreamButtonState.PERMISSION_REQUESTING else stateManager.state.toStreamButtonState(),
@@ -333,7 +332,7 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         )
     }
 
-    fun reportError(message: String) {
+    override fun reportError(message: String) {
         stopProjectionPreparationService()
         audioUiState = audioUiState.copy(
             streamButtonState = StreamButtonState.ERROR,
@@ -349,7 +348,7 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         )
     }
 
-    fun cancelPermissionRequest(message: String) {
+    override fun cancelPermissionRequest(message: String) {
         resumeAfterSelection = false
         audioUiState = audioUiState.copy(
             streamButtonState = StreamButtonState.ERROR,
@@ -363,7 +362,7 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         )
     }
 
-    fun selectPipeline(route: Int) {
+    override fun selectPipeline(route: Int) {
         val option = audioUiState.pipelines.firstOrNull { it.route == route } ?: return
         audioUiState = audioUiState.copy(selectedRoute = option.route)
         if (linkManager.isStreaming) {
@@ -380,7 +379,7 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         }
     }
 
-    fun requestStart(request: LinkStartRequest = currentStartRequest()) {
+    override fun requestStart(request: LinkStartRequest) {
         if (closing) return
         foreground.requestOnFirstStreamingAttempt()
         mainScope.launch {
@@ -420,7 +419,7 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         }
     }
 
-    suspend fun applyP2pPair(qr: MoDiQrCode) {
+    override suspend fun applyP2pPair(qr: MoDiQrCode) {
         if (audioUiState.link.selected != LinkChoice.UNIVERSAL) return
         val shouldResume = resumeAfterSelection || linkManager.isStreaming ||
             audioUiState.streamButtonState in setOf(
@@ -462,7 +461,7 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         if (restart) requestStart(startRequest)
     }
 
-    fun stopStreaming() {
+    override fun stopStreaming() {
         selectionGeneration++
         resumeAfterSelection = false
         selectionPreparation?.cancel()
@@ -491,7 +490,7 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         }
     }
 
-    fun setStreamVolume(value: Float): Float {
+    override fun setStreamVolume(value: Float): Float {
         val normalized = audio.setVolume(value)
         audioUiState = audioUiState.copy(streamVolume = normalized)
         return normalized
@@ -507,10 +506,10 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         },
     )
 
-    fun adjustStreamVolumeUp(): Boolean = adjustStreamVolume(StreamGain.HARDWARE_KEY_STEP)
-    fun adjustStreamVolumeDown(): Boolean = adjustStreamVolume(-StreamGain.HARDWARE_KEY_STEP)
+    override fun adjustStreamVolumeUp(): Boolean = adjustStreamVolume(StreamGain.HARDWARE_KEY_STEP)
+    override fun adjustStreamVolumeDown(): Boolean = adjustStreamVolume(-StreamGain.HARDWARE_KEY_STEP)
 
-    fun clearPairing(): String {
+    override fun clearPairing(): String {
         settings.clearP2pPair()
         linkManager.forgetWifiDirectPeer()
         audioUiState = audioUiState.copy(link = audioUiState.link.copy(hasP2pPairing = false))
@@ -521,11 +520,11 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         if (foreground.openKeepAliveSettings()) "已打开后台运行设置"
         else "无法打开厂商设置，请在系统设置中允许墨堤后台运行"
 
-    fun dismissKeepAliveGuide() {
+    override fun dismissKeepAliveGuide() {
         audioUiState = audioUiState.copy(showKeepAliveGuide = false)
     }
 
-    fun resetConfiguration(): String {
+    override fun resetConfiguration(): String {
         stopStreaming()
         settings.clearP2pPair()
         linkManager.forgetWifiDirectPeer()
@@ -541,15 +540,15 @@ class MoDiRuntime(private val activity: ComponentActivity) {
         return "配置已重置"
     }
 
-    fun forceDisconnect(): String {
+    override fun forceDisconnect(): String {
         stopStreaming()
         return "连接已断开"
     }
 
-    fun networkDiagnostics(): String = diagnostics.networkDiagnostics()
+    override fun networkDiagnostics(): String = diagnostics.networkDiagnostics()
     fun shareDiagnostics() = diagnostics.share()
-    fun diagnosticsText(): String = diagnostics.diagnosticsText()
-    fun audioConfigLabel(): String = diagnostics.audioConfigLabel()
+    override fun diagnosticsText(): String = diagnostics.diagnosticsText()
+    override fun audioConfigLabel(): String = diagnostics.audioConfigLabel()
 
     private fun currentConnectionIntent(): LinkConnectionIntent {
         val pair = settings.loadP2pPair()

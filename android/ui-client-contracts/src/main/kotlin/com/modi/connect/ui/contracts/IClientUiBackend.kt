@@ -1,0 +1,35 @@
+package com.modi.connect.ui.contracts
+
+import com.modi.connect.ui.model.*
+import com.modi.connect.ui.link.MoDiQrCode
+import com.modi.connect.ui.runtime.LinkStartRequest
+import kotlinx.coroutines.flow.StateFlow
+
+/** Current single-active client presentation profile. Borrowed commands/state only: no host lifecycle,
+ * native capture authorization, concrete link manager or protocol implementation is granted to a UI. */
+interface IClientUiBackend {
+    val audioStates: StateFlow<AudioUiState>
+    val hasMediaProjection: Boolean
+    val batteryOptimizationIgnored: Boolean
+    val muteRecoveryPending: Boolean
+    fun currentStartRequest(): LinkStartRequest
+    suspend fun selectLink(choice: LinkChoice): LinkStartRequest?
+    suspend fun selectLanDevice(device: LanDeviceUiModel): LinkStartRequest?
+    suspend fun applyP2pPair(qr: MoDiQrCode)
+    fun setPermissionRequesting(requesting: Boolean)
+    fun reportError(message: String)
+    fun cancelPermissionRequest(message: String)
+    fun selectPipeline(route: Int)
+    fun requestStart(request: LinkStartRequest)
+    fun stopStreaming()
+    fun setStreamVolume(value: Float): Float
+    fun adjustStreamVolumeUp(): Boolean
+    fun adjustStreamVolumeDown(): Boolean
+    fun clearPairing(): String
+    fun dismissKeepAliveGuide()
+    fun resetConfiguration(): String
+    fun forceDisconnect(): String
+    fun networkDiagnostics(): String
+    fun diagnosticsText(): String
+    fun audioConfigLabel(): String
+}

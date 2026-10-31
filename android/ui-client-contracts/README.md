@@ -1,0 +1,50 @@
+# Client UI contracts — local candidate
+
+This independent Kotlin/JVM module contains the existing single-active client's display data and
+borrowed commands. It depends only on the common plugin SDK; it has no application project,
+Android/Compose implementation, concrete transport or protocol dependency. API version follows
+the common SDK's `plugin-api.props`, not App Version/Build. It is not a published/stable SDK yet.
+
+## Public entry
+
+`com.modi.connect.ui.contracts.IClientUiBackend` is supplied by host composition. A UI must not create
+`MoDiRuntime` or own its startup/shutdown. Read `audioStates: StateFlow<AudioUiState>`; in Compose use
+`collectAsState` (or the lifecycle-aware equivalent) and keep navigation/dialog/touch state in the UI.
+
+| Surface | Meaning / authority |
+| --- | --- |
+| `audioStates` | Read-only client display snapshots; does not authenticate a peer or grant protocol readiness |
+| `currentStartRequest`, `selectLink`, `selectLanDevice` | Explicit selection and generation correlation; an observed endpoint is not a trusted peer |
+| `requestStart`, `selectPipeline`, `stopStreaming` | Existing selected audio business commands, not a global transport close |
+| `applyP2pPair` | Submit scanned candidate data to backend validation; do not log complete QR token/password |
+| `setPermissionRequesting`, `cancelPermissionRequest`, `reportError` | Report UI permission results/status; does not acquire a native permission or projection |
+| `setStreamVolume`, hardware-volume commands | Request audio settings changes through backend policy |
+| Pairing/reset/disconnect/diagnostic commands | Existing explicit user operations; handle backend failures and avoid running them as discovery probes |
+
+`LinkStartRequest` correlates this compatibility UI's choice/generation only. `LinkChoice` represents
+the current four menu choices; it is not the generic transport catalogue and does not define wire
+constants. Future WAN/ZigBee plugins use the generic SDK's transport descriptors. Legacy wire mapping
+is kept exclusively in the application's compatibility adapter, outside these contracts.
+
+Display models retain their existing package/type names to avoid changing every valid consumer.
+`ConnectionState` is the compatibility client's observed status, not NextCore's authenticated Session
+state machine. Do not derive `Ready` or multi-device support from its labels.
+
+## Minimal consumer
+
+```kotlin
+// backend is supplied by the host; never construct a backend from an Activity.
+val state by backend.audioStates.collectAsState()
+Text(state.statusMessage)
+// On an explicit user action, correlate the target rather than connecting every discovered endpoint:
+val request = backend.currentStartRequest()
+backend.requestStart(request)
+```
+
+UI disposal ends only UI subscriptions, jobs and resources. Native permission/ActivityResult/FGS
+bridges belong to the Android platform integration; no Activity/MediaProjection or backend lifetime
+method is exposed here. The Android UI mounting profile and full resource/component migration are
+subsequent P14 slices, not capabilities established by this data module alone.
+
+Build from `android/`: `gradlew.bat --offline :ui-client-contracts:build`.
+Current application consumer checks: `:app:testDebugUnitTest --tests '*UiClientContractTest'`.

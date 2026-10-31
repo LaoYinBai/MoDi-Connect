@@ -1,5 +1,7 @@
 package com.modi.connect.ui.model
 
+import com.modi.connect.ui.runtime.linkType
+
 import com.modi.connect.ConnectionState
 import com.modi.protocol.LinkType
 import com.modi.connect.ui.link.parseMoDiQr

@@ -40,15 +40,6 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 
-data class MoDiQrCode(
-    val transport: String,
-    val deviceName: String,
-    val token: String,
-    val ssid: String = "",
-    val pass: String = "",
-    val host: String = ""
-)
-
 fun parseMoDiQr(content: String): MoDiQrCode? {
     if (!content.startsWith(PREFIX, ignoreCase = true)) return null
     val params = content.substring(PREFIX.length)

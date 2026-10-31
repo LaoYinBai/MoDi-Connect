@@ -23,6 +23,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import com.modi.connect.ui.contracts.IClientUiBackend
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +84,8 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
     val packageInfo = remember(activity) { activity.packageManager.getPackageInfo(activity.packageName, 0) }
     val versionName = packageInfo.versionName ?: "未知版本"
     val runtime = remember(activity) { MoDiRuntime(activity) }
+    val backend: IClientUiBackend = runtime
+    val state by backend.audioStates.collectAsState()
     val onboardingStore = remember(activity) {
         OnboardingStore(SharedPreferencesOnboardingPersistence(activity))
     }
@@ -118,9 +122,9 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
 
     fun selectLink(choice: LinkChoice) {
         scope.launch {
-            runtime.selectLink(choice)?.let { request ->
+            backend.selectLink(choice)?.let { request ->
                 pendingAudioAction = PendingAudioAction.Start(
-                    runtime.audioUiState.selectedRoute,
+                    state.selectedRoute,
                     request,
                 )
             }
@@ -139,7 +143,7 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
         inFlightAudioAction = null
         permissionRequestInFlight = false
         if (!granted && requestedAction != null && pendingAudioAction == requestedAction) {
-            runtime.cancelPermissionRequest("麦克风权限被拒绝，已保持新的目标链路")
+            backend.cancelPermissionRequest("麦克风权限被拒绝，已保持新的目标链路")
             pendingAudioAction = null
         }
         permissionRevision++
@@ -152,7 +156,7 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
         inFlightAudioAction = null
         permissionRequestInFlight = false
         if (!granted && requestedAction != null && pendingAudioAction == requestedAction) {
-            runtime.cancelPermissionRequest("链路权限被拒绝，已保持新的目标链路")
+            backend.cancelPermissionRequest("链路权限被拒绝，已保持新的目标链路")
             pendingAudioAction = null
         }
         permissionRevision++
@@ -162,10 +166,10 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         pendingP2pScanPermission = false
-        if (granted && runtime.audioUiState.link.selected == LinkChoice.UNIVERSAL) {
+        if (granted && state.link.selected == LinkChoice.UNIVERSAL) {
             showP2pScanner = true
         } else if (!granted) {
-            runtime.cancelPermissionRequest("相机权限被拒绝，仍保持万能模式")
+            backend.cancelPermissionRequest("相机权限被拒绝，仍保持万能模式")
         }
     }
 
@@ -182,19 +186,19 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
                 if (projection != null) runtime.setMediaProjection(projection)
                 else if (requestedAction != null && pendingAudioAction == requestedAction) {
                     activity.stopService(Intent(activity, MediaProjectionService::class.java))
-                    runtime.cancelPermissionRequest("系统音频授权失败，已保持新的目标链路")
+                    backend.cancelPermissionRequest("系统音频授权失败，已保持新的目标链路")
                     pendingAudioAction = null
                 }
             }.onFailure {
                 if (requestedAction != null && pendingAudioAction == requestedAction) {
                     activity.stopService(Intent(activity, MediaProjectionService::class.java))
-                    runtime.cancelPermissionRequest("系统音频授权失败：${it.message ?: "未知错误"}")
+                    backend.cancelPermissionRequest("系统音频授权失败：${it.message ?: "未知错误"}")
                     pendingAudioAction = null
                 }
             }
         } else if (requestedAction != null && pendingAudioAction == requestedAction) {
             activity.stopService(Intent(activity, MediaProjectionService::class.java))
-            runtime.cancelPermissionRequest("已取消系统音频授权，已保持新的目标链路")
+            backend.cancelPermissionRequest("已取消系统音频授权，已保持新的目标链路")
             pendingAudioAction = null
         }
         permissionRevision++
@@ -203,7 +207,7 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
     LaunchedEffect(pendingAudioAction, permissionRevision) {
         val action = pendingAudioAction ?: return@LaunchedEffect
         if (permissionRequestInFlight) return@LaunchedEffect
-        val option = runtime.audioUiState.pipelines.firstOrNull { it.route == action.route }
+        val option = state.pipelines.firstOrNull { it.route == action.route }
             ?: return@LaunchedEffect
         val hasMicrophonePermission = ContextCompat.checkSelfPermission(
             activity,
@@ -211,7 +215,7 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
         ) == PackageManager.PERMISSION_GRANTED
 
         val linkPermission = when (
-            runtime.audioUiState.link.selected.runtimePermission(Build.VERSION.SDK_INT)
+            state.link.selected.runtimePermission(Build.VERSION.SDK_INT)
         ) {
             LinkRuntimePermission.NEARBY_WIFI_DEVICES -> Manifest.permission.NEARBY_WIFI_DEVICES
             LinkRuntimePermission.FINE_LOCATION -> Manifest.permission.ACCESS_FINE_LOCATION
@@ -226,23 +230,23 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
         ) {
             permissionRequestInFlight = true
             inFlightAudioAction = action
-            runtime.setPermissionRequesting(true)
+            backend.setPermissionRequesting(true)
             linkPermissionLauncher.launch(linkPermission)
             return@LaunchedEffect
         }
 
-        when (option.nextPermission(hasMicrophonePermission, runtime.hasMediaProjection)) {
+        when (option.nextPermission(hasMicrophonePermission, backend.hasMediaProjection)) {
             PermissionRequirement.MICROPHONE -> {
                 permissionRequestInFlight = true
                 inFlightAudioAction = action
-                runtime.setPermissionRequesting(true)
+                backend.setPermissionRequesting(true)
                 microphoneLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
 
             PermissionRequirement.MEDIA_PROJECTION -> {
                 permissionRequestInFlight = true
                 inFlightAudioAction = action
-                runtime.setPermissionRequesting(true)
+                backend.setPermissionRequesting(true)
                 runCatching {
                     ContextCompat.startForegroundService(
                         activity,
@@ -254,17 +258,17 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
                     inFlightAudioAction = null
                     if (pendingAudioAction == action) {
                         pendingAudioAction = null
-                        runtime.cancelPermissionRequest("无法请求系统音频授权：${it.message ?: "未知错误"}")
+                        backend.cancelPermissionRequest("无法请求系统音频授权：${it.message ?: "未知错误"}")
                     }
                 }
             }
 
             PermissionRequirement.READY -> {
                 pendingAudioAction = null
-                runtime.setPermissionRequesting(false)
-                runtime.selectPipeline(action.route)
+                backend.setPermissionRequesting(false)
+                backend.selectPipeline(action.route)
                 when (action) {
-                    is PendingAudioAction.Start -> runtime.requestStart(action.request)
+                    is PendingAudioAction.Start -> backend.requestStart(action.request)
                     is PendingAudioAction.Switch -> Unit
                 }
             }
@@ -281,13 +285,13 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
                 activity,
                 Manifest.permission.RECORD_AUDIO,
             ) == PackageManager.PERMISSION_GRANTED
-            val onboardingOption = runtime.audioUiState.pipelines.first()
+            val onboardingOption = state.pipelines.first()
             OnboardingScreen(
-                permissionRequirement = onboardingOption.nextPermission(hasMicrophone, runtime.hasMediaProjection),
+                permissionRequirement = onboardingOption.nextPermission(hasMicrophone, backend.hasMediaProjection),
                 hasMicrophonePermission = hasMicrophone,
-                hasMediaProjection = runtime.hasMediaProjection,
-                batteryOptimizationIgnored = runtime.batteryOptimizationIgnored,
-                muteRecoveryPending = runtime.muteRecoveryPending,
+                hasMediaProjection = backend.hasMediaProjection,
+                batteryOptimizationIgnored = backend.batteryOptimizationIgnored,
+                muteRecoveryPending = backend.muteRecoveryPending,
                 onRequestMicrophone = { microphoneLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                 onRequestMediaProjection = {
                     runCatching {
@@ -329,22 +333,22 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
             ) { activeDestination ->
                 when (activeDestination) {
                     AppDestination.AUDIO -> AudioScreen(
-                        uiState = runtime.audioUiState,
+                        uiState = state,
                         onSelectPipeline = { route ->
-                            when (runtime.audioUiState.streamButtonState) {
+                            when (state.streamButtonState) {
                                 StreamButtonState.CONNECTING,
                                 StreamButtonState.PERMISSION_REQUESTING -> showMessage("当前操作完成后才能切换通道")
                                 StreamButtonState.STREAMING -> pendingAudioAction = PendingAudioAction.Switch(route)
-                                else -> runtime.selectPipeline(route)
+                                else -> backend.selectPipeline(route)
                             }
                         },
                         onStart = {
                             pendingAudioAction = PendingAudioAction.Start(
-                                runtime.audioUiState.selectedRoute,
-                                runtime.currentStartRequest()
+                                state.selectedRoute,
+                                backend.currentStartRequest()
                             )
                         },
-                        onStop = runtime::stopStreaming,
+                        onStop = backend::stopStreaming,
                         onSelectLink = { choice ->
                             if (choice == LinkChoice.USB && usbDebugGuideStore.shouldShowForUsbSelection()) {
                                 usbDebugGuideStore.markShown()
@@ -355,16 +359,16 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
                         },
                         onSelectLanDevice = { device ->
                             scope.launch {
-                                runtime.selectLanDevice(device)?.let { request ->
+                                backend.selectLanDevice(device)?.let { request ->
                                     pendingAudioAction = PendingAudioAction.Start(
-                                        runtime.audioUiState.selectedRoute,
+                                        state.selectedRoute,
                                         request,
                                     )
                                 }
                             }
                         },
                         onScanP2p = {
-                            if (runtime.audioUiState.link.selected != LinkChoice.UNIVERSAL || pendingP2pScanPermission) {
+                            if (state.link.selected != LinkChoice.UNIVERSAL || pendingP2pScanPermission) {
                                 return@AudioScreen
                             }
                             if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -401,22 +405,22 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
 
                     AppDestination.SETTINGS -> SettingsScreen(
                         versionName = versionName,
-                        audioConfig = runtime.audioConfigLabel(),
-                        streaming = runtime.audioUiState.streamButtonState == StreamButtonState.STREAMING,
+                        audioConfig = backend.audioConfigLabel(),
+                        streaming = state.streamButtonState == StreamButtonState.STREAMING,
                         developerModeEnabled = developerModeEnabled,
                         onDeveloperModeEnabled = { developerModeEnabled = true },
                         onBack = { destination = AppDestination.PROFILE },
                         onExportLogs = runtime::shareDiagnostics,
-                        onNetworkDiagnostics = runtime::networkDiagnostics,
+                        onNetworkDiagnostics = backend::networkDiagnostics,
                         onOpenKeepAliveSettings = runtime::openKeepAliveSettings,
-                        onClearPairing = runtime::clearPairing,
-                        onResetConfiguration = runtime::resetConfiguration,
+                        onClearPairing = backend::clearPairing,
+                        onResetConfiguration = backend::resetConfiguration,
                         onResetOnboarding = {
                             onboardingStore.reset()
                             showOnboarding = true
                             "新手引导已重置"
                         },
-                        onForceDisconnect = runtime::forceDisconnect,
+                        onForceDisconnect = backend::forceDisconnect,
                         onMessage = ::showMessage,
                         modifier = screenModifier
                     )
@@ -434,19 +438,19 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
         )
     }
 
-    if (runtime.audioUiState.showKeepAliveGuide) {
+    if (state.showKeepAliveGuide) {
         InformationDialog(
             title = "后台推流被中断",
             message = "检测到上次推流可能被系统清理。请到“设置 → 调试 → 后台运行设置”允许自启动、后台活动并关闭针对墨堤的电量限制。",
-            onDismiss = runtime::dismissKeepAliveGuide,
+            onDismiss = backend::dismissKeepAliveGuide,
         )
     }
 
-    if (showP2pScanner && runtime.audioUiState.link.selected == LinkChoice.UNIVERSAL) {
+    if (showP2pScanner && state.link.selected == LinkChoice.UNIVERSAL) {
         P2pScannerScreen(
             onScanned = { qr ->
                 showP2pScanner = false
-                scope.launch { runtime.applyP2pPair(qr) }
+                scope.launch { backend.applyP2pPair(qr) }
             },
             onDismiss = { showP2pScanner = false }
         )

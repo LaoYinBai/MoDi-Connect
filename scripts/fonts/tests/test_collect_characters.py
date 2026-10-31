@@ -12,6 +12,14 @@ from scripts.fonts.collect_characters import (
 
 
 class CollectCharactersTests(unittest.TestCase):
+    def test_collects_ui_contract_sources_after_module_extraction(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "android/ui-client-contracts/src/main/kotlin/Labels.kt"
+            source.parent.mkdir(parents=True)
+            source.write_text('val label = "𠀀"', encoding="utf-8")
+            self.assertTrue("𠀀" in collect_required_characters(root, root / "extra.txt"), "UI contract labels must be font inputs")
+
     def test_gb2312_baseline_has_exactly_6763_hanzi(self) -> None:
         characters = gb2312_hanzi()
 

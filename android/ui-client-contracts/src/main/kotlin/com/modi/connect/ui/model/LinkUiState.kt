@@ -1,20 +1,17 @@
 package com.modi.connect.ui.model
 
 import com.modi.connect.ConnectionState
-import com.modi.protocol.LinkType
 
 enum class LinkChoice(
-    val linkType: Byte,
     val title: String,
     val environment: String
 ) {
-    HOME(LinkType.WIFI_LAN, "在家", "同一路由器"),
-    UNIVERSAL(LinkType.WIFI_DIRECT, "万能", "应急扫码直连"),
-    BLUETOOTH(LinkType.BLUETOOTH, "蓝牙", "局域网之外优先"),
-    USB(LinkType.USB, "USB", "有线应急");
+    HOME("在家", "同一路由器"),
+    UNIVERSAL("万能", "应急扫码直连"),
+    BLUETOOTH("蓝牙", "局域网之外优先"),
+    USB("USB", "有线应急");
 
     companion object {
-        fun fromLinkType(linkType: Byte): LinkChoice? = entries.firstOrNull { it.linkType == linkType }
     }
 }
 
