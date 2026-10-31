@@ -13,6 +13,8 @@ SOURCE_ROOTS = (
     Path("android/app/src/main"),
     Path("android/ui-client-contracts/src/main"),
     Path("android/ui-official/src/main"),
+    Path("android/ui-official/src/community"),
+    Path("android/ui-official/src/official"),
     Path("windows/MoDi.Presentation"),
     Path("windows/MoDi.Desktop/Content"),
     Path("test-ui/UITest"),
