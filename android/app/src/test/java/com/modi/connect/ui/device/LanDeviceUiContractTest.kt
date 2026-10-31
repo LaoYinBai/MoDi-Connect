@@ -9,8 +9,8 @@ import java.nio.file.Path
 class LanDeviceUiContractTest {
     @Test
     fun `device entry is accessible and panel exposes the approved hierarchy`() {
-        val button = source("src/main/java/com/modi/connect/ui/device/LanDeviceButton.kt")
-        val panel = source("src/main/java/com/modi/connect/ui/device/LanDevicePanel.kt")
+        val button = source("../ui-official/src/main/kotlin/com/modi/connect/ui/device/LanDeviceButton.kt")
+        val panel = source("../ui-official/src/main/kotlin/com/modi/connect/ui/device/LanDevicePanel.kt")
 
         assertTrue(button.contains("size(48.dp)"))
         assertTrue(button.contains("局域网电脑设备"))
@@ -23,8 +23,8 @@ class LanDeviceUiContractTest {
 
     @Test
     fun `device components depend only on UI models`() {
-        val source = source("src/main/java/com/modi/connect/ui/device/LanDevicePanel.kt") +
-            source("src/main/java/com/modi/connect/ui/device/LanDeviceButton.kt")
+        val source = source("../ui-official/src/main/kotlin/com/modi/connect/ui/device/LanDevicePanel.kt") +
+            source("../ui-official/src/main/kotlin/com/modi/connect/ui/device/LanDeviceButton.kt")
 
         assertFalse(source.contains("MoDiDiscovery"))
         assertFalse(source.contains("LinkManager"))

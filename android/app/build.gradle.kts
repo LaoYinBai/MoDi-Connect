@@ -203,9 +203,6 @@ android {
         buildConfig = true
     }
 
-    sourceSets.getByName("main").res.srcDir(
-        applicationRepositoryRoot.resolve("assets/fonts/android-res"),
-    )
     sourceSets.getByName("main").resources.srcDir(generatedThirdPartyLegalResources)
 }
 
@@ -229,6 +226,7 @@ dependencies {
     implementation(project(":core-contracts"))
     implementation(project(":ui-client-contracts"))
     implementation(project(":ui-android-contracts"))
+    implementation(project(":ui-official"))
     implementation(project(":audio-pipeline"))
     implementation(project(":audio-platform-android"))
     // Package B: verified binary from the repository-local exclusive Maven source.

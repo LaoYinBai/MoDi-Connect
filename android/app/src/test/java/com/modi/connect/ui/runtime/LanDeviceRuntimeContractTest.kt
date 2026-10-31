@@ -21,7 +21,7 @@ class LanDeviceRuntimeContractTest {
 
     @Test
     fun `audio UI remains behind the LAN device model boundary`() {
-        val source = source("src/main/java/com/modi/connect/ui/audio/AudioScreen.kt")
+        val source = source("../ui-official/src/main/kotlin/com/modi/connect/ui/audio/AudioScreen.kt")
 
         assertFalse(source.contains("MoDiDiscovery"))
         assertFalse(source.contains("LinkManager"))

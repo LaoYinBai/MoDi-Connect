@@ -135,7 +135,7 @@ class AudioUiContractTest {
     @Test
     fun `audio screen stays behind callback boundary from real links`() {
         val source = String(Files.readAllBytes(
-            Path.of("src/main/java/com/modi/connect/ui/audio/AudioScreen.kt")
+            Path.of("../ui-official/src/main/kotlin/com/modi/connect/ui/audio/AudioScreen.kt")
         ))
 
         assertTrue(source.contains("onSelectLink: (LinkChoice) -> Unit"))
@@ -147,7 +147,7 @@ class AudioUiContractTest {
     @Test
     fun `audio screen exposes mutually exclusive LAN device and universal scan actions`() {
         val source = String(Files.readAllBytes(
-            Path.of("src/main/java/com/modi/connect/ui/audio/AudioScreen.kt")
+            Path.of("../ui-official/src/main/kotlin/com/modi/connect/ui/audio/AudioScreen.kt")
         ))
 
         assertTrue(source.contains("LinkChoice.HOME -> LanDeviceButton"))

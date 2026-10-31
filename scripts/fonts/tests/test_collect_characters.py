@@ -12,6 +12,14 @@ from scripts.fonts.collect_characters import (
 
 
 class CollectCharactersTests(unittest.TestCase):
+    def test_collects_official_ui_plugin_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "android/ui-official/src/main/kotlin/Labels.kt"
+            source.parent.mkdir(parents=True)
+            source.write_text('val label = "𠀀"', encoding="utf-8")
+            self.assertIn("𠀀", collect_required_characters(root, root / "extra.txt"))
+
     def test_collects_ui_contract_sources_after_module_extraction(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

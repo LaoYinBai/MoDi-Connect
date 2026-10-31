@@ -29,7 +29,7 @@ class FontArtifactContractTest {
 
         assertEquals(expected, actual)
         val buildScript = String(
-            Files.readAllBytes(repositoryRoot.resolve("android/app/build.gradle.kts")),
+            Files.readAllBytes(repositoryRoot.resolve("android/ui-official/build.gradle.kts")),
         )
         assertTrue(buildScript.contains("assets/fonts/android-res"))
     }

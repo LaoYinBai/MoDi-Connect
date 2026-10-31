@@ -3,9 +3,23 @@ namespace MoDi.Architecture.Tests;
 public sealed class AndroidUiBoundaryTests
 {
     [Fact]
+    public void Official_android_ui_builds_as_a_plugin_module_without_private_backend_or_transport_references()
+    {
+        var build = File.ReadAllText(RepositoryLayout.Resolve("android/ui-official/build.gradle.kts"));
+        Assert.Contains("project(\":ui-android-contracts\")", build);
+        Assert.DoesNotContain("project(\":app\")", build);
+        var root = RepositoryLayout.Resolve("android/ui-official/src/main");
+        foreach (var file in Directory.EnumerateFiles(root, "*.kt", SearchOption.AllDirectories))
+        {
+            var source = File.ReadAllText(file);
+            foreach (var forbidden in new[] { "com.modi.connect.links", "com.modi.protocol", "com.modi.connect.core.infrastructure", "import com.modi.connect.R", "ui.runtime.MoDiRuntime" })
+                Assert.DoesNotContain(forbidden, source);
+        }
+    }
+    [Fact]
     public void Compose_borrows_a_process_backend_and_does_not_own_native_projection_or_backend_lifetime()
     {
-        var ui = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/ui/MoDiApp.kt"));
+        var ui = File.ReadAllText(RepositoryLayout.Resolve("android/ui-official/src/main/kotlin/com/modi/connect/ui/MoDiApp.kt"));
         Assert.DoesNotContain("MoDiRuntime(", ui); Assert.DoesNotContain("runtime.close()", ui);
         Assert.DoesNotContain("runtime.start()", ui); Assert.DoesNotContain("getMediaProjection(", ui);
         Assert.DoesNotContain("MediaProjectionService", ui); Assert.DoesNotContain("onRuntimeReady", ui);
@@ -30,7 +44,7 @@ public sealed class AndroidUiBoundaryTests
         }
         var backend = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/ui/runtime/MoDiRuntime.kt"));
         Assert.Contains(": IClientUiBackend", backend); Assert.DoesNotContain("mutableStateOf", backend);
-        var ui = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/ui/MoDiApp.kt"));
+        var ui = File.ReadAllText(RepositoryLayout.Resolve("android/ui-official/src/main/kotlin/com/modi/connect/ui/MoDiApp.kt"));
         Assert.Contains("backend.audioStates.collectAsState()", ui);
     }
 }

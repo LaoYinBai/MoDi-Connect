@@ -6,7 +6,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.modi.connect.R
+import com.modi.connect.ui.R
 
 object MoDiFontFamilies {
     val title = FontFamily(Font(R.font.modi_title_alimama_dongfang_dakai, FontWeight.Normal))
