@@ -225,6 +225,7 @@ tasks.named("preBuild").configure { dependsOn(generateBuildIdentity) }
 dependencies {
     implementation(project(":core-contracts"))
     implementation(project(":core-runtime"))
+    implementation(project(":core-sessions"))
     implementation(project(":ui-client-contracts"))
     implementation(project(":ui-android-contracts"))
     implementation(project(":ui-official"))

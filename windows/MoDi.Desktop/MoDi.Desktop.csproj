@@ -40,6 +40,7 @@
     <ProjectReference Include="..\MoDi.App.Contracts\MoDi.App.Contracts.csproj" />
     <ProjectReference Include="..\MoDi.Presentation\MoDi.Presentation.csproj" />
     <ProjectReference Include="..\MoDi.Runtime\MoDi.Runtime.csproj" />
+    <ProjectReference Include="..\MoDi.Sessions\MoDi.Sessions.csproj" />
     <ProjectReference Include="..\MoDi.Plugins.Audio\MoDi.Plugins.Audio.csproj" />
     <ProjectReference Include="..\MoDi.Plugins.Audio.Windows\MoDi.Plugins.Audio.Windows.csproj" />
     <!-- UI 框架 -->

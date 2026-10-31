@@ -59,3 +59,22 @@ the candidate installation adapter has not silently replaced the production back
 Android's equivalent read-only `IPluginCatalogView` and display models live in `ui-client-contracts`.
 The current default explicitly reports that external management is not connected. A replacement UI
 can render the same snapshots; no Android installation commands/approval bypass are added here.
+
+## Recovery notification platform preparation
+
+`RecoveryOperation` still owns the five-attempt budget and its one exhaustion callback. The Windows
+and Android application platform directories contain thin, target-bound OS notification sinks for
+that callback; they are host composition adapters, not stable public plugin APIs or extra connection
+authority. Create one sink per immutable recovery episode and pass `NotifyExhausted`/`notifyExhausted`.
+Wrong targets are rejected, repeated callback invocation never posts again, and synchronous policy/
+permission errors propagate to `RecoverySnapshot.NotificationFailed`. Windows also retains late OS
+failure in that sink's `LastFailureCode`; a successful submission is never called confirmed delivery.
+
+No window, custom sound or automatic permission prompt is created by these callbacks. Windows needs
+an installed Start-menu shortcut with AUMID `MoDi.Connect.Desktop`; the adapter does not create or
+repair shortcuts. See [Microsoft's registration requirement](https://learn.microsoft.com/en-us/windows/win32/shell/enable-desktop-toast-with-appusermodelid).
+Android respects app/POST_NOTIFICATIONS/channel permission; see
+[Android notification permission](https://developer.android.com/develop/ui/compose/notifications/notification-permission).
+Current tests use controlled OS submission delegates. Real OS delivery/installer registration and
+NextCore production recovery producer wiring remain unverified/deferred; legacy reconnect logic is
+not silently replaced and missing protocol admission is not bypassed.
