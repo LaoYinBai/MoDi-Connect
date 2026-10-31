@@ -3,9 +3,10 @@ namespace MoDi.Architecture.Tests;
 public sealed class MinimalHostTests
 {
     [Fact]
-    public void Production_main_window_is_only_a_shared_shell_host()
+    public void Production_main_window_is_owned_by_the_ui_plugin()
     {
-        var xaml = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/MainWindow.axaml"));
+        var xaml = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Presentation/Hosting/OfficialMainWindow.axaml"));
+        Assert.False(File.Exists(RepositoryLayout.Resolve("windows/MoDi.Desktop/MainWindow.axaml")));
 
         Assert.Contains("presentation:AppShellView", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("SettingsPage", xaml, StringComparison.Ordinal);
@@ -34,9 +35,12 @@ public sealed class MinimalHostTests
     public void App_is_the_only_production_composition_entry()
     {
         var app = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/App.axaml.cs"));
-        var window = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/MainWindow.axaml.cs"));
+        var window = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Presentation/Hosting/OfficialMainWindow.axaml.cs"));
 
         Assert.Contains("ProductionComposition.Create", app, StringComparison.Ordinal);
+        Assert.Contains("MountUiAsync", app, StringComparison.Ordinal);
+        Assert.Contains("ShutdownMode.OnExplicitShutdown", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("Brushes.", app, StringComparison.Ordinal);
         Assert.DoesNotContain("ReceiverController", app, StringComparison.Ordinal);
         Assert.DoesNotContain("ProductionComposition", window, StringComparison.Ordinal);
         Assert.DoesNotContain("ReceiverController", window, StringComparison.Ordinal);

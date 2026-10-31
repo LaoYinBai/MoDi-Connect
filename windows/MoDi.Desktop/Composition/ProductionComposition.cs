@@ -26,6 +26,8 @@ using MoDi.Presentation.Shell;
 using MoDi.Presentation.Stage;
 using MoDi.Presentation.Hosting;
 using MoDi.Ui.Avalonia;
+using MoDi.App.Contracts.Plugins;
+using MoDi.Runtime;
 
 namespace MoDi.Desktop.Composition;
 
@@ -36,6 +38,10 @@ public sealed class ProductionComposition : IDisposable
     private AppShellViewModel? _shell;
     private readonly object _initializationGate = new();
     private Task<OperationResult>? _backendInitialization;
+    private readonly PluginRuntimeHost _kernel = new([]);
+    private readonly OfficialUiPlugin _uiPlugin = new();
+    private Task? _shutdownTask;
+    private bool _uiMounted;
 
     private ProductionComposition(
         IReceiverRuntime runtime,
@@ -81,6 +87,7 @@ public sealed class ProductionComposition : IDisposable
         UiServices = new AvaloniaUiBackend(Receiver, Pairing, Audio, Network, Appearance, ImageSelection, Startup,
             PersonalizationReset, Logs, Markdown, ExternalNavigation, Clipboard, Plugins, [AudioFeature],
             ApplicationVersion(), timeProvider, onboardingService);
+        _kernel.RegisterExternal(new(OfficialUiPlugin.Declaration, () => _uiPlugin));
     }
 
     public ReceiverStatusAdapter Receiver { get; }
@@ -99,6 +106,7 @@ public sealed class ProductionComposition : IDisposable
     public IPluginCatalogService Plugins { get; }
     public IAvaloniaUiBackend UiServices { get; }
     internal bool IsPresentationCreated => _shell != null;
+    internal bool KernelBootstrapped => _kernel.CoreBootstrapSucceeded;
     // Compatibility entry until the window host migrates to IAvaloniaUiPlugin.
     public AppShellViewModel Shell => _shell ??= OfficialUiComposition.Create(UiServices);
 
@@ -179,27 +187,62 @@ public sealed class ProductionComposition : IDisposable
 
     public Task<OperationResult> InitializeBackendAsync(CancellationToken cancellationToken)
     {
-        lock (_initializationGate) return _backendInitialization ??= Receiver.InitializeAsync(cancellationToken);
+        lock (_initializationGate) return _backendInitialization ??= InitializeBackendCoreAsync(cancellationToken);
+    }
+    private async Task<OperationResult> InitializeBackendCoreAsync(CancellationToken token)
+    {
+        await _kernel.InitializeAsync().WaitAsync(token).ConfigureAwait(false);
+        return await Receiver.InitializeAsync(token).ConfigureAwait(false);
+    }
+    public async Task<IAvaloniaUiAttachment> MountUiAsync(Avalonia.Application application, CancellationToken token)
+    {
+        await _kernel.InitializeAsync().WaitAsync(token);
+        await _kernel.ActivateExternalAsync(OfficialUiPlugin.Declaration.Id).WaitAsync(token);
+        token.ThrowIfCancellationRequested();
+        var attachment = _uiPlugin.Mount(application, UiServices); _uiMounted = true; return attachment;
     }
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
+        var cleanup = ShutdownAsync(CancellationToken.None);
+        if (!cleanup.IsCompleted && _uiMounted && Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            throw new InvalidOperationException("Await ShutdownAsync before exiting the UI dispatcher");
+        cleanup.GetAwaiter().GetResult();
+    }
+
+    public Task ShutdownAsync(CancellationToken cancellationToken)
+    {
+        // Starts native UI detach inline when called on dispatcher, before asynchronous host teardown.
+        var ui = _uiPlugin.ReleaseAsync(CancellationToken.None);
+        Task cleanup; lock (_initializationGate) cleanup = _shutdownTask ??= ShutdownCoreAsync(ui);
+        return cancellationToken.CanBeCanceled ? cleanup.WaitAsync(cancellationToken) : cleanup;
+    }
+    private async Task ShutdownCoreAsync(Task ui)
+    {
+        var errors = new List<Exception>();
+        try { await ui.ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
+        try { await _kernel.ShutdownAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
+        if (_backendInitialization != null)
+        {
+            try { await _backendInitialization.ConfigureAwait(false); }
+            catch (Exception error) { MoDi.Core.Infrastructure.Log.D("Shutdown", $"Backend initialization ended: {error.GetType().Name}"); }
+        }
+        if (_disposed) return;
         _disposed = true;
         MoDi.Core.Infrastructure.Log.I("Shutdown", "Production composition teardown started");
-        _shell?.Dispose();
+        try { _shell?.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Shell disposed");
-        Network.Dispose();
+        try { Network.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Network disposed");
-        Audio.Dispose();
+        try { Audio.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Audio disposed");
-        Pairing.Dispose();
+        try { Pairing.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Pairing disposed");
-        Receiver.Dispose();
+        try { Receiver.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Receiver disposed");
-        _receiverOwner?.Dispose();
+        try { _receiverOwner?.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.I("Shutdown", "Production composition teardown completed");
+        if (errors.Count > 0) throw new AggregateException("Application cleanup incomplete", errors);
     }
 
     private async Task LoadPackagedContentAsync(CancellationToken cancellationToken)

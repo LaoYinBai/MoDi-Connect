@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MoDi.Presentation\MoDi.Presentation.csproj" />
+    <ProjectReference Include="..\MoDi.Runtime\MoDi.Runtime.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
     <PackageReference Include="xunit" Version="2.9.3" />

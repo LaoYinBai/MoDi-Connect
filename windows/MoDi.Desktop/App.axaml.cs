@@ -23,137 +23,100 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
-using Avalonia.Media;
 using Avalonia.Threading;
 using MoDi.Desktop.Composition;
 using MoDi.Desktop.Diagnostics;
+using MoDi.Ui.Avalonia;
 
 namespace MoDi.Desktop;
 
-/// <summary>Avalonia 应用入口，加载 MainWindow 为主窗口</summary>
+/// <summary>Native bootstrap bridge. Window, pages, resources and error presentation belong to UI plugin.</summary>
 public partial class App : Application
 {
     private readonly CancellationTokenSource _shutdown = new();
     private ProductionComposition? _composition;
-    private MainWindow? _mainWindow;
-    private int _initializationStarted;
-
-    public override void Initialize()
-    {
-        AvaloniaXamlLoader.Load(this);
-    }
-
+    private IAvaloniaUiAttachment? _ui;
+    private IClassicDesktopStyleApplicationLifetime? _desktop;
+    private Window? _mainWindow;
+    private int _initializationStarted, _exitStarted;
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
     public override void OnFrameworkInitializationCompleted()
     {
         Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
-
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            _desktop = desktop;
+            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             desktop.Exit += OnDesktopExit;
-            GlobalExceptionBoundary.Observe(
-                CreateMainWindowAsync(desktop),
-                "App.CreateMainWindow");
+            desktop.ShutdownRequested += OnShutdownRequested;
+            GlobalExceptionBoundary.Observe(CreateMainWindowAsync(desktop), "App.CreateMainWindow");
         }
-
         base.OnFrameworkInitializationCompleted();
     }
-
     private async Task CreateMainWindowAsync(IClassicDesktopStyleApplicationLifetime desktop)
     {
-        MainWindow? window = null;
-        var hostContext = new ProductionHostContext(
-            () => window?.StorageProvider,
-            () => window?.Clipboard,
-            CommunityWebsiteUrl: "https://modiconnect.cn");
-        _composition = await ProductionComposition.CreateAsync(hostContext, _shutdown.Token);
-        window = new MainWindow { DataContext = _composition.Shell };
-        _mainWindow = window;
-        window.Loaded += OnMainWindowLoaded;
-        desktop.MainWindow = window;
-        window.Show();
-    }
-
-    private async void OnMainWindowLoaded(object? sender, RoutedEventArgs eventArgs)
-    {
-        if (Interlocked.Exchange(ref _initializationStarted, 1) != 0
-            || _composition is null
-            || _mainWindow is null)
-            return;
-
         try
         {
-            var result = await _composition.InitializeAsync(_shutdown.Token);
+            var host = new ProductionHostContext(() => _mainWindow?.StorageProvider, () => _mainWindow?.Clipboard, "https://modiconnect.cn");
+            _composition = await ProductionComposition.CreateAsync(host, _shutdown.Token);
+            _ui = await _composition.MountUiAsync(this, _shutdown.Token);
+            _mainWindow = _ui.Window;
+            _ui.ExitRequested += OnUiExitRequested;
+            _mainWindow.Loaded += OnMainWindowLoaded;
+            desktop.MainWindow = _mainWindow;
+            _mainWindow.Show();
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            GlobalExceptionBoundary.ReportInitializationFailure(error);
+            await ExitApplicationAsync();
+        }
+    }
+    private async void OnMainWindowLoaded(object? sender, RoutedEventArgs args)
+    {
+        if (Interlocked.Exchange(ref _initializationStarted, 1) != 0 || _composition == null || _ui == null) return;
+        try
+        {
+            var result = await _composition.InitializeBackendAsync(_shutdown.Token);
             if (!result.IsSuccess)
-            {
-                var exception = new InvalidOperationException(
-                    result.UserMessage ?? "Application initialization returned a failure result.");
-                PublishShellError(
-                    _mainWindow,
-                    GlobalExceptionBoundary.ReportInitializationFailure(exception));
-            }
+                PublishShellError(GlobalExceptionBoundary.ReportInitializationFailure(new InvalidOperationException(result.UserMessage ?? "Application initialization failed")));
+            await _ui.OnBackendInitializedAsync(_shutdown.Token);
         }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-            // Normal application shutdown owns this cancellation.
-        }
-        catch (Exception exception)
-        {
-            PublishShellError(
-                _mainWindow,
-                GlobalExceptionBoundary.ReportInitializationFailure(exception));
-        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
+        catch (Exception error) { PublishShellError(GlobalExceptionBoundary.ReportInitializationFailure(error)); }
     }
-
-    private static void PublishShellError(MainWindow window, InitializationFailure failure)
+    private void PublishShellError(InitializationFailure failure)
     {
-        try
-        {
-            if (window.Content is not Control shell)
-                return;
-
-            var overlay = new Border
-            {
-                Margin = new Thickness(24, 64, 24, 0),
-                Padding = new Thickness(16, 12),
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
-                Background = Brushes.DarkRed,
-                CornerRadius = new CornerRadius(8),
-                Child = new TextBlock
-                {
-                    Foreground = Brushes.White,
-                    TextWrapping = TextWrapping.Wrap,
-                    Text = $"{failure.Code} · {failure.UserMessage}"
-                }
-            };
-            var root = new Grid();
-            window.Content = null;
-            root.Children.Add(shell);
-            root.Children.Add(overlay);
-            window.Content = root;
-        }
-        catch (Exception exception)
-        {
-            MoDi.Core.Infrastructure.Log.E(
-                "App",
-                "APP_INITIALIZE_ERROR_PRESENTATION_FAILED",
-                exception);
-        }
+        try { _ui?.ShowFailure(failure.Code, failure.UserMessage); }
+        catch (Exception error) { MoDi.Core.Infrastructure.Log.E("App", "APP_INITIALIZE_ERROR_PRESENTATION_FAILED", error); }
     }
-
-    private static void OnDispatcherUnhandledException(
-        object? sender,
-        DispatcherUnhandledExceptionEventArgs eventArgs) =>
-        eventArgs.Handled = GlobalExceptionBoundary.HandleDispatcherException(eventArgs.Exception);
-
-    private void OnDesktopExit(object? sender, ControlledApplicationLifetimeExitEventArgs eventArgs)
+    private async void OnUiExitRequested(object? sender, EventArgs args) => await ExitApplicationAsync();
+    private async void OnShutdownRequested(object? sender, ShutdownRequestedEventArgs args)
     {
-        Links.UsbDeviceHelper.BeginShutdown();
-        _shutdown.Cancel();
-        if (_mainWindow is not null)
-            _mainWindow.Loaded -= OnMainWindowLoaded;
+        if (Volatile.Read(ref _exitStarted) == 2) return;
+        args.Cancel = true;
+        await ExitApplicationAsync();
+    }
+    private async Task ExitApplicationAsync()
+    {
+        if (Interlocked.CompareExchange(ref _exitStarted, 1, 0) != 0) return;
+        Links.UsbDeviceHelper.BeginShutdown(); _shutdown.Cancel();
+        if (_mainWindow != null) _mainWindow.Loaded -= OnMainWindowLoaded;
+        if (_ui != null) _ui.ExitRequested -= OnUiExitRequested;
+        try { if (_composition != null) await _composition.ShutdownAsync(CancellationToken.None); }
+        catch (Exception error) { MoDi.Core.Infrastructure.Log.E("Shutdown", "APPLICATION_CLEANUP_FAILED", error); }
+        finally { Volatile.Write(ref _exitStarted, 2); _desktop?.Shutdown(); }
+    }
+    private static void OnDispatcherUnhandledException(object? sender, DispatcherUnhandledExceptionEventArgs args) =>
+        args.Handled = GlobalExceptionBoundary.HandleDispatcherException(args.Exception);
+    private void OnDesktopExit(object? sender, ControlledApplicationLifetimeExitEventArgs args)
+    {
+        Links.UsbDeviceHelper.BeginShutdown(); _shutdown.Cancel();
         Dispatcher.UIThread.UnhandledException -= OnDispatcherUnhandledException;
-        _composition?.Dispose();
+        if (_desktop != null) { _desktop.Exit -= OnDesktopExit; _desktop.ShutdownRequested -= OnShutdownRequested; }
+        try { _composition?.Dispose(); }
+        catch (Exception error) { MoDi.Core.Infrastructure.Log.E("Shutdown", "APPLICATION_NATIVE_EXIT_CLEANUP_PENDING_OR_FAILED", error); }
         _shutdown.Dispose();
     }
 }

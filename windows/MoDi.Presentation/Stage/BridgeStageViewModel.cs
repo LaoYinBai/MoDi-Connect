@@ -59,6 +59,9 @@ public sealed class BridgeStageViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _rms, value);
     }
 
+    /// <summary>UI animation termination only. The attachment must await this after Dispose.</summary>
+    public Task Completion => _directorTask;
+
     private void OnReceiverChanged(ReceiverSnapshot snapshot)
     {
         State = Map(snapshot.State);
@@ -78,13 +81,14 @@ public sealed class BridgeStageViewModel : ObservableObject, IDisposable
 
     private void OnFramePublished(StageAnimationFrame frame)
     {
+        if (_disposed) return;
         if (_uiContext is null || ReferenceEquals(SynchronizationContext.Current, _uiContext))
         {
             Frame = frame;
             return;
         }
 
-        _uiContext.Post(_ => Frame = frame, null);
+        _uiContext.Post(_ => { if (!_disposed) Frame = frame; }, null);
     }
 
     private static StageConnectionState Map(ReceiverState state) => state switch

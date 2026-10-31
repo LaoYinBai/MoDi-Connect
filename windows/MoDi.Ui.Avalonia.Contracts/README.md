@@ -48,5 +48,31 @@ backend.Receiver.SnapshotChanged -= Update;
 Use cancellation tokens for user commands, surface `OperationResult` failures, and keep window/page
 state separate from backend state. Unmount/rebuild must dispose only UI subscriptions/tasks/resources.
 Current backend façades still bridge the compatibility backend; this profile grants no new wire,
-authentication or multi-channel support. Native UI mount/lifecycle integration is the next P14 slice;
-do not invent an unsupported dynamic UI loader or claim its completion from this façade alone.
+authentication or multi-channel support.
+
+## UI plugin and mount lifetime
+
+Implement `IAvaloniaUiPlugin : IPlugin`. Its `InitializeAsync` registers owned cleanup with
+`IPluginContext.Resources` and must not start a backend or open a window. The trusted platform host
+calls `Mount(Application, IAvaloniaUiBackend)` on the UI dispatcher after generic plugin activation.
+Return your own `IAvaloniaUiAttachment`; no official ViewModel or `MoDi.Presentation` type is required.
+
+| Attachment member | Contract |
+| --- | --- |
+| `Window` | Your platform window; mount owns its controls/resources |
+| `ExitRequested` | Explicit user intent to exit the application; the host decides shutdown |
+| `OnBackendInitializedAsync(token)` | Initialize your own UI content; never initialize the backend again |
+| `ShowFailure(code, userMessage)` | Present the supplied safe failure without reaching private diagnostics |
+| `UnmountAsync(token)` / `DisposeAsync()` | Stop UI work, unsubscribe, remove owned resources, await real cleanup; never close backend services |
+
+Mount/unmount UI actions run on the dispatcher. A cancelled unmount waiter does not cancel retained
+cleanup. Stop must finish before replacement mount; failure does not authorize a replacement. Do not
+emit `ExitRequested` while the host unmounts your UI. Dispose only resource dictionaries/styles you
+installed, restore your temporary overrides, and leave borrowed host resources intact.
+
+The official implementation is `MoDi.Presentation.Hosting.OfficialUiPlugin`; it owns the original
+window, pages, fonts/themes and failure overlay. The application invokes the UI through these public
+contracts and activates/releases its IPlugin root through the generic host. UI unmount and application
+shutdown are separate operations; the native host awaits shutdown while its dispatcher is still alive.
+This is a bundled/static UI integration. Arbitrary downloaded native UI code/resource loading is not
+implemented or claimed by this profile.

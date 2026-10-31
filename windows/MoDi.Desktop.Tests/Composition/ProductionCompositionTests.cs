@@ -17,6 +17,7 @@ public sealed class ProductionCompositionTests
         Assert.False(composition.IsPresentationCreated);
         await composition.InitializeBackendAsync(CancellationToken.None); await composition.InitializeBackendAsync(CancellationToken.None);
         Assert.Equal(1, runtime.InitializeCalls); Assert.False(composition.IsPresentationCreated);
+        Assert.True(composition.KernelBootstrapped);
         Assert.False(composition.UiServices.Receiver is IDisposable); Assert.False(composition.UiServices.Pairing is IDisposable);
         var subscriptions = runtime.SnapshotSubscriberCount;
         using (var shell = MoDi.Presentation.Hosting.OfficialUiComposition.Create(composition.UiServices)) { Assert.NotNull(shell.Settings); }
