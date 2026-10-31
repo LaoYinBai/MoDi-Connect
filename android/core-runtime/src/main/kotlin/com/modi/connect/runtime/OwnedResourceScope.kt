@@ -15,6 +15,7 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
     private val gate = Any()
     private val workRoot = SupervisorJob()
     private val workScope = CoroutineScope(workRoot + Dispatchers.Default)
+    internal val stoppingSignal = CompletableDeferred<Unit>()
     private val work = mutableListOf<OwnedWork>()
     private val cleanups = mutableListOf<suspend () -> Unit>()
     private val children = mutableSetOf<OwnedResourceScope>()
@@ -59,6 +60,7 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope
         val nested = synchronized(gate) { if (state == ResourceScopeState.Active) state = ResourceScopeState.Stopping; children.toList() }
         nested.forEach { it.requestStop() }
         // Never run cancellation callbacks under the registration lock.
+        stoppingSignal.complete(Unit)
         workRoot.cancel()
     }
 

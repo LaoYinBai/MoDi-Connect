@@ -27,6 +27,7 @@ public sealed class OwnedResourceScope : IResourceScope
     public IReadOnlyList<Exception> WorkFailures { get { lock (_gate) return Array.AsReadOnly(_workFailures.ToArray()); } }
     public int PendingCleanupCount { get { lock (_gate) return _cleanups.Count; } }
     internal event Action<Exception>? WorkFaulted;
+    internal CancellationToken StoppingToken => _stopping.Token;
 
     public IOwnedWork Run(Func<CancellationToken, Task> backgroundWork)
     {

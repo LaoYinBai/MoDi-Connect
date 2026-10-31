@@ -5,7 +5,7 @@ namespace MoDi.Runtime.Tests;
 
 public interface ITestCounter { int Read(); }
 public interface IDisposableCounter : ITestCounter, IDisposable { }
-public interface IAsyncCounter { Task<int> ReadAsync(); }
+public interface IAsyncDisposableCounter : ITestCounter, IAsyncDisposable { }
 
 public sealed class ScopedServiceRegistryTests
 {
@@ -135,7 +135,7 @@ public sealed class ScopedServiceRegistryTests
         var provider = PluginDependencyGraphTests.Manifest("test.provider") with { ProvidedServices = [new(Counter, "0.1.0")] };
         var publisher = registry.BindPublisher(provider, PluginInstanceId.New(), new OwnedResourceScope());
         Assert.Throws<ServiceAccessException>(() => publisher.Publish<IDisposableCounter>(Counter, _ => null!));
-        Assert.Throws<ServiceAccessException>(() => publisher.Publish<IAsyncCounter>(Counter, _ => null!));
+        Assert.Throws<ServiceAccessException>(() => publisher.Publish<IAsyncDisposableCounter>(Counter, _ => null!));
         Assert.Throws<ServiceAccessException>(() => publisher.Publish<IServiceBindingContext>(Counter, _ => null!));
         Assert.Throws<ServiceAccessException>(() => publisher.Publish<IServiceConsumerContext>(Counter, _ => null!));
     }

@@ -161,11 +161,10 @@ class ScopedServiceRegistryTest {
         reader.stop(); owner.stop()
     }
 
-    @Test fun `disposal suspend and asynchronous control contracts are rejected`() = runBlocking {
+    @Test fun `disposal and unmanaged asynchronous job contracts are rejected`() = runBlocking {
         val registry = ScopedServiceRegistry(); val scope = OwnedResourceScope()
         val publisher = registry.bindPublisher(provider(), PluginInstanceId.new(), scope)
         failure(PluginFailureCode.Incompatible) { publisher.publish(counter, IClosableCounter::class.java) { error("unused") } }
-        failure(PluginFailureCode.Incompatible) { publisher.publish(counter, ISuspendCounter::class.java) { error("unused") } }
         failure(PluginFailureCode.Incompatible) { publisher.publish(counter, IAsyncCounter::class.java) { error("unused") } }
         scope.stop()
     }

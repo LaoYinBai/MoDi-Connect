@@ -27,7 +27,7 @@ These are candidate interfaces, not promises that every implementation is produc
 | Business | `IBusinessPlugin`, `IBusinessContext`, `IBusinessInstance` | Each business owns its generation, work and usages; see the Audio business roots |
 | Transport | `ITransport`, `ITransportConnection` plus `IPlugin` root | Restart-only implementation; own only that connection's I/O; LAN and P2P maintain independent UDP implementations |
 | Logical channel | `IChannelLease`, optional `IChannelMessageLease` | Approved adapter grants owner/generation-bound usage; releasing it must not close another business's physical connection |
-| Shared control service | `IServicePlugin`, `IServicePublisher`, `IServiceBindingContext` | Declared, scoped registration/consumer usage; current generic registry admits synchronous control contracts, not arbitrary async streams |
+| Shared control service | `IServicePlugin`, `IServicePublisher`, `IServiceBindingContext` | Declared scoped calls; supported async/stream shapes and ownership limits are defined below |
 | Windows UI | [Avalonia integration profile](../MoDi.Ui.Avalonia.Contracts/README.md) | Platform types stay out of common SDK; borrowed backend façades never grant application shutdown authority |
 | Client UI data | [Independent Kotlin client UI contracts](../../android/ui-client-contracts/README.md) | Read-only StateFlow and explicit commands; no Activity/backend lifetime/wire authority |
 | Android UI | [Compose integration profile](../../android/ui-android-contracts/README.md) | `IAndroidUiPlugin`/surface lifecycle, borrowed backend/native consent bridge; [independent example](../../android/plugin-fixtures/alternate-ui/README.md) |
@@ -36,6 +36,37 @@ Audio's PCM/output ports remain audio-specific implementation contracts; do not 
 Runtime services by hardcoding Audio names in the kernel. Before depending on a capability, check
 its documented implementation/admission state. A missing protocol capability must fail explicitly;
 neither a compiled interface nor a passing synthetic test proves a real remote feature available.
+
+## Scoped asynchronous services — candidate implementation
+
+The common SDK signatures remain unchanged. Windows host services support synchronous methods,
+`Task`/`Task<T>`, `ValueTask`/`ValueTask<T>` and cold `IAsyncEnumerable<T>`. Kotlin host services support
+synchronous methods, `suspend` methods with concrete result signatures and cold `Flow<T>` methods.
+Declare a direct stream method; do not return Task-of-Task, Task-of-stream, suspend-returned-Flow,
+raw Job/Deferred/Future, custom stream subtypes or unresolved generic service results. The host rejects
+shapes it cannot guard. A result/parameter cannot smuggle a publisher, resolver, plugin/business context,
+resource scope or mutable transport authority past the same admission check.
+
+Register native resources and cleanup on the factory's `IServiceBindingContext.Resources`, not on
+the whole provider. Acquired facades belong to the one consumer lease. A cached facade or stream
+cannot start work after that lease is revoked. Async results arriving after revocation are rejected;
+an already invoked operation's actual termination is still awaited before owned resources are freed.
+Windows links declared CancellationToken arguments to the binding scope; Kotlin supplies an owned
+child Job and retains inherited children through their real termination. Code outside supplied
+scopes, arbitrary Task.Run/GlobalScope, native threads and same-process malicious code are not sandboxed.
+
+Streams are cold: their method/factory executes on each enumeration/collection, with one owned call
+retained until the iterator/producer and its cleanup actually finish. Unmount/Stop must cancel and
+await the owning work; cancelling only a cleanup waiter never authorizes replacement. Ordinary I/O
+failure propagates to its consumer. Iterator disposal failure, scope cleanup failure and reported
+Kotlin `OwnedCleanupException` remain cleanup failures and block successful lease release/replacement.
+Use `Resources.defer/Defer` for native cleanup so failures enter the framework ledger; a Flow's arbitrary
+IOException is not evidence that native cleanup failed or succeeded. Never swallow a cleanup error.
+
+These are cooperative API/lifecycle guarantees, not malicious-code isolation. They were exercised
+against the candidate .NET/JVM hosts; Android ART/R8/package compatibility is a separate evidence
+gate. Suspend admission reads generic method signatures, which must be retained in DEX/R8 builds.
+Do not claim arbitrary minifier settings are supported merely because a JVM test passed.
 
 ## Client plugin-management presentation
 

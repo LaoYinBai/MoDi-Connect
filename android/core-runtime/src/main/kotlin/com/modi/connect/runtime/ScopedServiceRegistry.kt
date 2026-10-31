@@ -8,12 +8,13 @@ import java.util.concurrent.Future
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.Continuation
 import kotlinx.coroutines.*
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 
-/** Synchronous control calls; arbitrary suspend/stream contracts remain unadmitted.
+/** Scoped synchronous/suspend calls and cold Flow collection; unmanaged Job contracts remain unadmitted.
  * Factories register resources through IServiceBindingContext. Cooperative guards are NOT a sandbox. */
 class ScopedServiceRegistry(
     reserved: Map<CapabilityId, PluginId> = emptyMap(),
@@ -65,10 +66,11 @@ class ScopedServiceRegistry(
         visit(contract)
         if (!contract.isInterface || hierarchy.any { !Modifier.isPublic(it.modifiers) } ||
             AutoCloseable::class.java.isAssignableFrom(contract) || contract.methods.any { method ->
-                method.parameterTypes.any { Continuation::class.java.isAssignableFrom(it) } ||
-                    listOf(Job::class.java, Flow::class.java, Future::class.java, CompletionStage::class.java)
+                method.parameterTypes.dropLast(1).any { Continuation::class.java.isAssignableFrom(it) } ||
+                    listOf(Job::class.java, Future::class.java, CompletionStage::class.java)
                         .any { it.isAssignableFrom(method.returnType) }
             }) throw ServiceAccessException(PluginFailureCode.Incompatible)
+        ServiceContractShape.validate(contract)
         if (hierarchy.any { it.name.startsWith("com.modi.connect.core.transports.") ||
                 it == IServicePublisher::class.java || it == IServiceResolver::class.java || it == IResourceScope::class.java || it == IServiceConsumerContext::class.java })
             throw ServiceAccessException(PluginFailureCode.Unauthorized)
@@ -172,10 +174,11 @@ class ScopedServiceRegistry(
         private var releaseTask: Deferred<Unit>? = null
         private var consumerCleanup: AutoCloseable? = null
         private var providerCleanup: AutoCloseable? = null
+        private val cleanupFailure = AtomicReference<Throwable?>()
         val resources = OwnedResourceScope().also { it.workFaulted = consumer::reportChildWorkFailure }
         private var facade: T? = null
         fun checkActive() {
-            if (released.get() || !entry.active || consumer.state != ResourceScopeState.Active || entry.scope.state != ResourceScopeState.Active || resources.state != ResourceScopeState.Active)
+            if (released.get() || !entry.active || consumer.state != ResourceScopeState.Active || entry.scope.state != ResourceScopeState.Active || resources.state != ResourceScopeState.Active || cleanupFailure.get() != null)
                 throw ServiceAccessException(PluginFailureCode.Unavailable)
         }
         fun attachOwners() = synchronized(gate) {
@@ -190,6 +193,13 @@ class ScopedServiceRegistry(
         }
         fun bind(contract: Class<T>, target: T) {
             facade = contract.cast(Proxy.newProxyInstance(contract.classLoader, arrayOf(contract)) { proxy, method, args ->
+                if (method.returnType == Flow::class.java) {
+                    checkActive()
+                    return@newProxyInstance ScopedFlowCall.create(target, method, args ?: emptyArray(), ::enterCall,
+                        ::checkActive, resources.stoppingSignal) { cleanupFailure.compareAndSet(null, it) }
+                }
+                if (method.parameterTypes.lastOrNull() == Continuation::class.java)
+                    return@newProxyInstance ScopedSuspendCall.invoke(target, method, args ?: emptyArray(), ::enterCall, ::checkActive, resources.stoppingSignal)
                 val call = enterCall()
                 try { if (method.declaringClass == Any::class.java) when (method.name) {
                     "equals" -> proxy === args?.firstOrNull()
@@ -207,7 +217,12 @@ class ScopedServiceRegistry(
             val task = synchronized(gate) {
                 released.set(true); if (calls == 0) drained.complete(Unit)
                 releaseTask ?: retainedCleanup {
-                    drained.await(); resources.stop()
+                    resources.requestStop()
+                    drained.await()
+                    val failures = mutableListOf<Throwable>()
+                    runCatching { resources.stop() }.exceptionOrNull()?.let(failures::add)
+                    cleanupFailure.get()?.let(failures::add)
+                    if (failures.isNotEmpty()) throw OwnedCleanupException(failures)
                     consumerCleanup?.close(); providerCleanup?.close()
                     entry.consumers.decrementAndGet(); removed(this@Lease)
                 }.also { releaseTask = it }

@@ -6,8 +6,8 @@ using MoDi.Plugin.Hosting;
 namespace MoDi.Runtime;
 
 /// <summary>
-/// Scoped synchronous control-service slice. Async/stream/resource service contracts are rejected
-/// until their individual contracts are admitted; no unsafe fallback. Factories register resources
+/// Scoped Task/ValueTask calls and cold asynchronous streams. Provider disposal authority is
+/// never exported. Factories register resources
 /// only through IServiceBindingContext. This is cooperative API protection, never a security sandbox.
 /// </summary>
 public sealed class ScopedServiceRegistry
@@ -64,12 +64,9 @@ public sealed class ScopedServiceRegistry
     {
         var interfaces = new[] { contract }.Concat(contract.GetInterfaces()).ToArray();
         if (!contract.IsInterface || interfaces.Any(type => !type.IsVisible) ||
-            typeof(IDisposable).IsAssignableFrom(contract) || typeof(IAsyncDisposable).IsAssignableFrom(contract) ||
-            interfaces.SelectMany(type => type.GetMethods()).Any(method =>
-            typeof(Task).IsAssignableFrom(method.ReturnType) || method.ReturnType == typeof(ValueTask) ||
-            (method.ReturnType.IsGenericType && method.ReturnType.GetGenericTypeDefinition() is var definition &&
-                (definition == typeof(ValueTask<>) || definition == typeof(IAsyncEnumerable<>)))))
+            typeof(IDisposable).IsAssignableFrom(contract) || typeof(IAsyncDisposable).IsAssignableFrom(contract))
             throw new ServiceAccessException(PluginFailureCode.Incompatible);
+        ServiceContractShape.Validate(contract);
         if (interfaces.Any(type => type.Namespace == "MoDi.App.Contracts.Transports" || type == typeof(IServicePublisher) ||
             type == typeof(IServiceResolver) || type == typeof(IResourceScope) || type == typeof(IServiceConsumerContext)))
             throw new ServiceAccessException(PluginFailureCode.Unauthorized);
@@ -206,6 +203,7 @@ public sealed class ScopedServiceRegistry
         private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private Task? _release;
         private IDisposable? _consumerCleanup, _providerCleanup;
+        private Exception? _cleanupFailure;
         internal OwnedResourceScope Resources { get; } = CreateBindingResources(consumer);
         private static OwnedResourceScope CreateBindingResources(OwnedResourceScope consumer)
         {
@@ -217,7 +215,8 @@ public sealed class ScopedServiceRegistry
         internal void CheckActive()
         {
             if (Volatile.Read(ref _released) != 0 || Volatile.Read(ref entry.Active) != 1 ||
-                consumer.State != ResourceScopeState.Active || entry.Scope.State != ResourceScopeState.Active || Resources.State != ResourceScopeState.Active)
+                consumer.State != ResourceScopeState.Active || entry.Scope.State != ResourceScopeState.Active || Resources.State != ResourceScopeState.Active ||
+                Volatile.Read(ref _cleanupFailure) != null)
                 throw new ServiceAccessException(PluginFailureCode.Unavailable);
         }
         internal void AttachOwners()
@@ -236,7 +235,8 @@ public sealed class ScopedServiceRegistry
         internal void SetTarget(T target)
         {
             _facade = DispatchProxy.Create<T, ScopeCheckedServiceProxy>();
-            ((ScopeCheckedServiceProxy)(object)_facade).Configure(target, EnterCall);
+            ((ScopeCheckedServiceProxy)(object)_facade).Configure(target, EnterCall, CheckActive, Resources.StoppingToken,
+                error => Interlocked.CompareExchange(ref _cleanupFailure, error, null));
         }
         public T Service { get { CheckActive(); return _facade ?? throw new ServiceAccessException(PluginFailureCode.Unavailable); } }
         public ValueTask DisposeAsync()
@@ -247,8 +247,14 @@ public sealed class ScopedServiceRegistry
                 if (_calls == 0) _drained.TrySetResult();
                 return new ValueTask(_release ??= Task.Run(async () =>
                 {
+                    try { await Resources.RequestStopAsync().ConfigureAwait(false); }
+                    catch (Exception) { /* StopAsync below retains this same invalidation failure. */ }
                     await _drained.Task.ConfigureAwait(false);
-                    await Resources.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                    var errors = new List<Exception>();
+                    try { await Resources.StopAsync(CancellationToken.None).ConfigureAwait(false); }
+                    catch (Exception error) { errors.Add(error); }
+                    if (Volatile.Read(ref _cleanupFailure) is { } failure) errors.Add(failure);
+                    if (errors.Count != 0) throw new AggregateException("Service binding cleanup incomplete", errors);
                     _consumerCleanup?.Dispose(); _providerCleanup?.Dispose();
                     Interlocked.Decrement(ref entry.Consumers); removed(this);
                 }));
@@ -272,12 +278,18 @@ public class ScopeCheckedServiceProxy : DispatchProxy
 {
     private object _target = null!;
     private Func<IDisposable> _enter = null!;
-    internal void Configure(object target, Func<IDisposable> enter) { _target = target; _enter = enter; }
+    private Action _check = null!;
+    private CancellationToken _stopping;
+    private Action<Exception> _cleanupFailed = null!;
+    internal void Configure(object target, Func<IDisposable> enter, Action check, CancellationToken stopping, Action<Exception> cleanupFailed)
+    { _target = target; _enter = enter; _check = check; _stopping = stopping; _cleanupFailed = cleanupFailed; }
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
-        using var call = _enter();
-        try { return targetMethod!.Invoke(_target, args); }
-        catch (TargetInvocationException error) when (error.InnerException != null)
-        { ExceptionDispatchInfo.Capture(error.InnerException).Throw(); throw; }
+        if (targetMethod!.ReturnType.IsGenericType && targetMethod.ReturnType.GetGenericTypeDefinition() == typeof(IAsyncEnumerable<>))
+        {
+            _check();
+            return ScopedStreamCall.Create(_target, targetMethod, args, _enter, _check, _stopping, _cleanupFailed);
+        }
+        return ScopedAsyncCall.Invoke(_target, targetMethod, args, _enter, _check, _stopping);
     }
 }
