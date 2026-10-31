@@ -12,6 +12,7 @@ SOURCE_EXTENSIONS = frozenset({".kt", ".xml", ".axaml", ".cs", ".md"})
 SOURCE_ROOTS = (
     Path("android/app/src/main"),
     Path("android/ui-client-contracts/src/main"),
+    Path("android/ui-android-contracts/src/main"),
     Path("android/ui-official/src/main"),
     Path("android/ui-official/src/community"),
     Path("android/ui-official/src/official"),

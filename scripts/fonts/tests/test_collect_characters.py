@@ -12,6 +12,14 @@ from scripts.fonts.collect_characters import (
 
 
 class CollectCharactersTests(unittest.TestCase):
+    def test_collects_platform_ui_profile_display_messages(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "android/ui-android-contracts/src/main/kotlin/UnavailableMessage.kt"
+            source.parent.mkdir(parents=True)
+            source.write_text('val message = "𠀀"', encoding="utf-8")
+            self.assertTrue("𠀀" in collect_required_characters(root, root / "extra.txt"))
+
     def test_collects_edition_ui_plugin_sources(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
