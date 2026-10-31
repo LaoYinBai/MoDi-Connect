@@ -81,3 +81,18 @@ See the complete [independent replacement UI example](../PluginFixtures/Alternat
 it builds without the official presentation implementation, reads status and invokes an audio setting
 through the same public backend, then unmounts without disposing that backend. This is a tested static
 consumer, not evidence of a production dynamic UI loader.
+
+## Optional edition extension
+
+Controlled edition compositions may provide `IOfficialAvaloniaUiBackend : IAvaloniaUiBackend` with
+borrowed `IUpdateService Updates`, and `IOfficialAvaloniaUiAttachment : IAvaloniaUiAttachment` with
+`Task CheckForStartupUpdateAsync(CancellationToken)`. These optional interfaces are supplied with that
+edition's candidate SDK; a bare community backend need not implement them. A replacement UI must
+handle their absence without creating private updater implementations or inferring capabilities
+from a version string.
+
+Update popup/card/view-model lifecycle belongs to the UI attachment. Explicit installer restart and
+rollback retain existing host-side update policy; the extension is not direct Runtime disposal or
+credential/loader access. Native host acknowledges the existing update health pipe before invoking
+the startup-check hook, so network checks cannot delay health acknowledgement. This optional profile
+does not imply a stable public package, arbitrary dynamic UI loading or protocol readiness.

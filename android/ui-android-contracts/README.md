@@ -67,3 +67,17 @@ Supported here: bundled/static Android UI implementations and source-level profi
 Downloaded native UI loading, published SDK packaging and malicious-code isolation are not established.
 Controlled tests/builds do not prove real consent/FGS/rotation/streaming/device acceptance or new
 protocol readiness; those evidence levels remain separate.
+
+## Optional edition extension
+
+Controlled edition SDK compositions may add `IEditionAndroidUiPlatform : IAndroidUiPlatform` with
+`updates: com.modi.connect.update.IEditionUpdateCapability`. It supplies read-only update/channel
+flows and existing check/download/install/skip/recovery commands; UI never constructs an updater or
+receives credentials. It is optional, not a requirement of `IAndroidUiPlugin` and not part of the bare
+community profile. Missing extension remains unavailable rather than crashing a replacement host or
+claiming the application is already latest.
+
+The edition profile's `editionUpdatesOrUnavailable()` helper handles absence without native calls.
+Rendering lives in the UI plugin, not the capability interface. Downloaded native UI loading and
+direct backend shutdown are not granted. Source/API details accompany that edition SDK profile;
+do not infer availability from App Version. This is still a local SDK candidate, not a published API.
