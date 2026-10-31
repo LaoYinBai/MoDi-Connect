@@ -76,3 +76,8 @@ contracts and activates/releases its IPlugin root through the generic host. UI u
 shutdown are separate operations; the native host awaits shutdown while its dispatcher is still alive.
 This is a bundled/static UI integration. Arbitrary downloaded native UI code/resource loading is not
 implemented or claimed by this profile.
+
+See the complete [independent replacement UI example](../PluginFixtures/AlternateUi/README.md):
+it builds without the official presentation implementation, reads status and invokes an audio setting
+through the same public backend, then unmounts without disposing that backend. This is a tested static
+consumer, not evidence of a production dynamic UI loader.

@@ -50,7 +50,7 @@ public sealed class OfficialUiPluginTests
         receiver.Publish(SnapshotFactory.Receiver(MoDi.App.Contracts.ReceiverState.Streaming));
         Complete(root.ReleaseAsync(CancellationToken.None)); Complete(scope.StopAsync(CancellationToken.None));
     }
-    private static void Complete(Task work)
+    internal static void Complete(Task work)
     {
         // Pump the real dispatcher in this synchronous native-window test; never block it on a queued detach.
         if (!work.IsCompleted)

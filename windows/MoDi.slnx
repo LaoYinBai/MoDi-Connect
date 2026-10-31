@@ -32,5 +32,6 @@
   <Project Path="MoDi.Runtime.Tests/MoDi.Runtime.Tests.csproj" />
   <Project Path="MoDi.Runtime/MoDi.Runtime.csproj" />
   <Project Path="PluginFixtures/LocalProbe/LocalProbe.csproj" />
+  <Project Path="PluginFixtures/AlternateUi/AlternateUi.csproj" />
   <Project Path="PluginFixtures/PrivateProbeDependency/PrivateProbeDependency.csproj" />
 </Solution>

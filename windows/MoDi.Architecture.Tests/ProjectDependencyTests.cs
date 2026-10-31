@@ -3,6 +3,19 @@ namespace MoDi.Architecture.Tests;
 public sealed class ProjectDependencyTests
 {
     [Fact]
+    public void Replacement_ui_consumer_references_only_the_public_platform_profile()
+    {
+        var sample = ProjectFile.Load("windows/PluginFixtures/AlternateUi/AlternateUi.csproj");
+        Assert.Single(sample.ProjectReferences);
+        Assert.Contains("MoDi.Ui.Avalonia.Contracts", sample.ProjectReferences[0].Include);
+        foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/PluginFixtures/AlternateUi"), "*.cs"))
+        {
+            var source = File.ReadAllText(file);
+            Assert.DoesNotContain("MoDi.Presentation", source); Assert.DoesNotContain("MoDi.Desktop", source);
+            Assert.DoesNotContain("MoDi.Runtime", source); Assert.DoesNotContain("MoDi.Transports", source);
+        }
+    }
+    [Fact]
     public void Ui_platform_contracts_are_separate_and_host_does_not_construct_page_models()
     {
         var profile = ProjectFile.Load("windows/MoDi.Ui.Avalonia.Contracts/MoDi.Ui.Avalonia.Contracts.csproj");
