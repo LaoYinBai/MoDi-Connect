@@ -27,7 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import com.modi.connect.ui.android.rememberUiCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -54,7 +54,7 @@ fun StreamButton(
 ) {
     val size = if (compact) 64.dp else 72.dp
     val progress = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
+    val scope = rememberUiCoroutineScope()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(

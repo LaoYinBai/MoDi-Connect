@@ -29,7 +29,8 @@ These are candidate interfaces, not promises that every implementation is produc
 | Logical channel | `IChannelLease`, optional `IChannelMessageLease` | Approved adapter grants owner/generation-bound usage; releasing it must not close another business's physical connection |
 | Shared control service | `IServicePlugin`, `IServicePublisher`, `IServiceBindingContext` | Declared, scoped registration/consumer usage; current generic registry admits synchronous control contracts, not arbitrary async streams |
 | Windows UI | [Avalonia integration profile](../MoDi.Ui.Avalonia.Contracts/README.md) | Platform types stay out of common SDK; borrowed backend façades never grant application shutdown authority |
-| Client UI data / Android consumer | [Independent Kotlin client UI contracts](../../android/ui-client-contracts/README.md) | Read-only StateFlow and explicit commands; no Activity/backend lifetime/wire authority; Android mount profile follows separately |
+| Client UI data | [Independent Kotlin client UI contracts](../../android/ui-client-contracts/README.md) | Read-only StateFlow and explicit commands; no Activity/backend lifetime/wire authority |
+| Android UI | [Compose integration profile](../../android/ui-android-contracts/README.md) | `IAndroidUiPlugin`/surface lifecycle, borrowed backend/native consent bridge; [independent example](../../android/plugin-fixtures/alternate-ui/README.md) |
 
 Audio's PCM/output ports remain audio-specific implementation contracts; do not turn them into
 Runtime services by hardcoding Audio names in the kernel. Before depending on a capability, check

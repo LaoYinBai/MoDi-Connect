@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.modi.connect.ui.android.rememberUiCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,7 +65,7 @@ private fun ReaderContent(library: ProfileLibrary, document: ReaderDocument, onC
     var reading by rememberSaveable { mutableStateOf(false) }
     var showDirectory by rememberSaveable { mutableStateOf(false) }
     var hasProgress by rememberSaveable { mutableStateOf(savedBookmark != null) }
-    val scope = rememberCoroutineScope()
+    val scope = rememberUiCoroutineScope()
     val chapterIndex by remember(document, scroll) {
         derivedStateOf { document.rows[scroll.firstVisibleItemIndex.coerceIn(document.rows.indices)].chapter }
     }

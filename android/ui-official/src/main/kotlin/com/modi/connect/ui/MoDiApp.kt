@@ -30,7 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import com.modi.connect.ui.android.rememberUiCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -92,7 +92,7 @@ fun MoDiApp(backend: IClientUiBackend, platform: IAndroidUiPlatform) {
         onDispose { projectionRequest?.let(platform::cancelProjectionRequest) }
     }
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val scope = rememberUiCoroutineScope()
     val pageRisePixels = with(LocalDensity.current) { 12.dp.roundToPx() }
     val animationsEnabled = ValueAnimator.areAnimatorsEnabled()
 

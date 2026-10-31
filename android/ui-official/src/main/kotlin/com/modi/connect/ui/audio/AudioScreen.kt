@@ -208,12 +208,11 @@ private fun UsbAudioPreview() {
 
 @Composable
 private fun AudioPreview(state: AudioUiState, darkTheme: Boolean = false) {
-    MoDiTheme(darkTheme = darkTheme) {
-        AudioScreen(
-            uiState = state,
-            onSelectPipeline = {},
-            onStart = {},
-            onStop = {}
-        )
-    }
+    androidx.compose.runtime.remember(state, darkTheme) {
+        com.modi.connect.ui.android.ComposeUiSurface {
+            MoDiTheme(darkTheme = darkTheme) {
+                AudioScreen(uiState = state, onSelectPipeline = {}, onStart = {}, onStop = {})
+            }
+        }
+    }.Content()
 }

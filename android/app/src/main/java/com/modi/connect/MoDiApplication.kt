@@ -3,6 +3,7 @@ package com.modi.connect
 import android.app.Application
 import com.modi.connect.platform.lifecycle.ApplicationBackendOwner
 import com.modi.connect.platform.ui.AndroidUiPlatform
+import com.modi.connect.platform.ui.UiHostComposition
 import com.modi.connect.ui.android.IAndroidUiPlatform
 import com.modi.connect.ui.contracts.IClientUiBackend
 import com.modi.connect.ui.runtime.MoDiRuntime
@@ -18,4 +19,6 @@ class MoDiApplication : Application() {
     })
     val uiBackend: IClientUiBackend get() = owner.get()
     val uiPlatform: IAndroidUiPlatform by lazy { AndroidUiPlatform(applicationContext, owner.get()) }
+    private val uiHost by lazy { UiHostComposition() }
+    suspend fun mountUi() = uiHost.mount(uiBackend, uiPlatform)
 }

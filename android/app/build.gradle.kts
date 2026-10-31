@@ -224,6 +224,7 @@ tasks.named("preBuild").configure { dependsOn(generateBuildIdentity) }
 
 dependencies {
     implementation(project(":core-contracts"))
+    implementation(project(":core-runtime"))
     implementation(project(":ui-client-contracts"))
     implementation(project(":ui-android-contracts"))
     implementation(project(":ui-official"))
@@ -268,6 +269,7 @@ dependencies {
 
     // Debug tooling
     testImplementation("junit:junit:4.13.2")
+    testImplementation(project(":plugin-fixtures:alternate-ui"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     androidTestImplementation(composeBom)
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

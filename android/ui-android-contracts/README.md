@@ -25,6 +25,45 @@ owner supplies `IClientUiBackend`; Activity/Compose borrows it, so UI rebuild do
 connections. Android process termination is not a clean shutdown callback guarantee. Existing foreground
 services, permission rules and cold-start recovery remain necessary.
 
-This slice does not yet provide the complete Compose UI plugin/resources module or dynamic native UI
-loading. It does not prove real system consent/FGS/rotation/streaming acceptance, or new protocol readiness.
-Controlled correlation/owner tests and app compilation are recorded separately from device verification.
+## Managed UI plugin and surface
+
+`IAndroidUiPlugin : IPlugin` is the Android-only mounting contract. Initialize with the generic host;
+initialization must not require an Activity, create a backend or acquire native capture/camera resources.
+Declare `PluginRole.Ui` and `PluginDeployment.SingleEnd` in `PluginManifest`; UI API compatibility uses
+the SDK version, independently of the displayed app version. Use a fresh root for a new plugin load.
+
+| Member / helper | Contract |
+| --- | --- |
+| `mount(backend, platform): IAndroidUiSurface` | Main-dispatcher mount, borrowed command/native profiles only. Wait for previous surface cleanup before replacement; propagate failure |
+| `IAndroidUiSurface.Content()` | Render once in the Activity's composition; host must not mount the same surface in two trees |
+| `unmount()` | Hide/remove this UI, await actual composition disposal, UI work and owned cleanup. Never close backend/session/shared transport |
+| `ComposeUiSurface { ... }` | Optional shared implementation of the surface lifecycle, used by both bundled examples |
+| `rememberUiCoroutineScope()` | Compose scope tracked until actual job completion, including cancellation cleanup; use for UI commands/scroll work |
+| `LocalUiSurfaceLifetime.current.defer { ... }` | Register only this surface's retained native cleanup. Register while active; release promptly on removal and let this callback await its retained cleanup |
+
+The helper uses `UiSurfaceLifetime` from the pure UI profile: visibility/single attachment, UI-owned
+work, deferred cleanup and retained stop. Caller cancellation ends only that wait. Failed cleanup
+never reports `isStopped`; do not construct a replacement to conceal a failed stop. Compose-owned
+animations/effects retain their framework lifetimes; any extra asynchronous native resource or job
+must be registered explicitly. This is cooperative ownership, not a malicious-code sandbox.
+
+Native host example (backend owned by process, outside Activity):
+
+```kotlin
+lifecycleScope.launch {
+    val surface = initializedUiPlugin.mount(processBackend, processPlatform)
+    setContent { surface.Content() }
+}
+// Removing/recreating Activity disposes only its surface. Before explicit replacement:
+surface.unmount() // wait; do not dispose processBackend
+```
+
+Actual roots: [official UI](../ui-official/README.md) and the independent
+[alternate UI example](../plugin-fixtures/alternate-ui/README.md). The latter only references this
+public profile. The application's `UiHostComposition` registers the root with generic `PluginRuntimeHost`;
+the kernel itself has no Compose/official-UI import or UI-specific branch.
+
+Supported here: bundled/static Android UI implementations and source-level profile consumption.
+Downloaded native UI loading, published SDK packaging and malicious-code isolation are not established.
+Controlled tests/builds do not prove real consent/FGS/rotation/streaming/device acceptance or new
+protocol readiness; those evidence levels remain separate.

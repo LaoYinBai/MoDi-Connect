@@ -22,29 +22,12 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.SideEffect
-import androidx.core.view.WindowCompat
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.ui.Modifier
-import com.modi.connect.ui.MoDiApp
-import com.modi.connect.ui.theme.MoDiTheme
-import com.modi.connect.ui.theme.ThemePreferenceProvider
-import com.modi.connect.ui.theme.LocalThemeSelection
+import androidx.lifecycle.lifecycleScope
 import com.modi.connect.ui.contracts.IClientUiBackend
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
-/**
- * MainActivity — 启动入口 + 组装
- *
- * 职责仅三件事：
- *   1. 组装 — 启动 MoDiApp 组合根
- *   2. 注入 — 从进程 owner 借用后端及平台桥，不由 UI 持有后端生命周期
- *   3. 启动 — setContent 启动界面
- *
- * 不含任何链路逻辑、UI 布局、权限申请代码。
- */
+/** Native entry borrows the process backend and mounts a public UI surface. No layouts or link logic. */
 class MainActivity : ComponentActivity() {
     private var runtime: IClientUiBackend? = null
 
@@ -52,24 +35,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val process = application as MoDiApplication
-        val backend = process.uiBackend
-        val platform = process.uiPlatform
-        runtime = backend
-        setContent {
-            ThemePreferenceProvider {
-                val dark = LocalThemeSelection.current.mode.isDark(isSystemInDarkTheme())
-                SideEffect {
-                    WindowCompat.getInsetsController(window, window.decorView).apply {
-                        isAppearanceLightStatusBars = !dark
-                        isAppearanceLightNavigationBars = !dark
-                    }
-                }
-                MoDiTheme(darkTheme = dark) {
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.background
-                    ) { MoDiApp(backend, platform) }
-                }
+        runtime = process.uiBackend
+        lifecycleScope.launch {
+            try {
+                val surface = process.mountUi()
+                setContent { surface.Content() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("UiHost", "UI mount failed; backend remains process-owned", error)
+                finish()
             }
         }
     }

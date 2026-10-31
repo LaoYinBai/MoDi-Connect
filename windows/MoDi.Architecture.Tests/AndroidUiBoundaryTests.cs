@@ -17,6 +17,17 @@ public sealed class AndroidUiBoundaryTests
         }
     }
     [Fact]
+    public void Native_ui_root_consumes_public_profile_and_scanner_never_unbinds_other_users()
+    {
+        var root = File.ReadAllText(RepositoryLayout.Resolve("android/ui-official/src/main/kotlin/com/modi/connect/ui/hosting/OfficialAndroidUiPlugin.kt"));
+        Assert.Contains(": IAndroidUiPlugin", root);
+        var native = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/MainActivity.kt"));
+        Assert.Contains("surface.Content()", native); Assert.DoesNotContain("MoDiTheme", native);
+        var scanner = File.ReadAllText(RepositoryLayout.Resolve("android/ui-official/src/main/kotlin/com/modi/connect/ui/link/P2pScannerScreen.kt"));
+        Assert.DoesNotContain("unbindAll", scanner);
+        Assert.Contains("provider.unbind(preview, analysis)", scanner);
+    }
+    [Fact]
     public void Compose_borrows_a_process_backend_and_does_not_own_native_projection_or_backend_lifetime()
     {
         var ui = File.ReadAllText(RepositoryLayout.Resolve("android/ui-official/src/main/kotlin/com/modi/connect/ui/MoDiApp.kt"));

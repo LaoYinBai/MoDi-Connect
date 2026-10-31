@@ -36,6 +36,14 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import android.util.Log
+import com.modi.connect.ui.android.LocalUiSurfaceLifetime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
@@ -84,12 +92,27 @@ fun P2pScannerScreen(
     }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val cameraProviderFuture = remember(context) { ProcessCameraProvider.getInstance(context) }
+    val owner = remember { ScannerBindingOwner() }
+    val lifetime = LocalUiSurfaceLifetime.current
+    val cleanup = remember(scanner, analysisExecutor, owner) {
+        val cleanupRoot = SupervisorJob()
+        CoroutineScope(cleanupRoot + Dispatchers.IO).async(start = CoroutineStart.LAZY) {
+            try {
+                analysisExecutor.shutdown()
+                while (!analysisExecutor.awaitTermination(1, TimeUnit.SECONDS)) { /* Await real analyzer exit. */ }
+                owner.awaitFrames()
+                scanner.close()
+                owner.ensureStopped()
+            } finally { cleanupRoot.complete() }
+        }
+    }
 
-    DisposableEffect(cameraProviderFuture, scanner, analysisExecutor) {
+    DisposableEffect(cameraProviderFuture, scanner, analysisExecutor, lifetime) {
+        lifetime.defer { cleanup.start(); cleanup.await() }
         onDispose {
-            runCatching { cameraProviderFuture.get().unbindAll() }
+            owner.requestStop()
             analysisExecutor.shutdown()
-            scanner.close()
+            cleanup.start()
         }
     }
 
@@ -104,8 +127,9 @@ fun P2pScannerScreen(
                 factory = { PreviewView(it).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } },
                 modifier = Modifier.fillMaxSize(),
                 update = { previewView ->
-                    if (hasScanned) return@AndroidView
+                    if (hasScanned || !owner.begin()) return@AndroidView
                     cameraProviderFuture.addListener({
+                        if (!owner.isActive) return@addListener
                         runCatching {
                             val provider = cameraProviderFuture.get()
                             val preview = Preview.Builder().build().also {
@@ -115,8 +139,9 @@ fun P2pScannerScreen(
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build()
                             analysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                                processFrame(imageProxy, scanner) { raw ->
-                                    if (hasScanned || raw == null) return@processFrame
+                                if (!owner.beginFrame()) { imageProxy.close(); return@setAnalyzer }
+                                processFrame(imageProxy, scanner, owner::endFrame) { raw ->
+                                    if (!owner.isActive || hasScanned || raw == null) return@processFrame
                                     val parsed = parseMoDiQr(raw)
                                     if (parsed == null) {
                                         hintText = "二维码无效，请扫描万能链路配对码"
@@ -126,16 +151,13 @@ fun P2pScannerScreen(
                                     }
                                 }
                             }
-                            provider.unbindAll()
-                            provider.bindToLifecycle(
-                                lifecycleOwner,
-                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                preview,
-                                analysis
-                            )
+                            owner.bind({ analysis.clearAnalyzer(); provider.unbind(preview, analysis) }) {
+                                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                            }
                         }.onFailure {
-                            hintText = "相机启动失败，请检查权限后重试"
+                            if (owner.isActive) hintText = "相机启动失败，请检查权限后重试"
                             Log.e("P2pScanner", "Camera bind error: ${it.message}")
+                            owner.requestStop()
                         }
                     }, ContextCompat.getMainExecutor(context))
                 }
@@ -152,17 +174,24 @@ fun P2pScannerScreen(
 private fun processFrame(
     imageProxy: ImageProxy,
     scanner: BarcodeScanner,
+    onComplete: () -> Unit,
     onResult: (String?) -> Unit
 ) {
-    val mediaImage = imageProxy.image
-    if (mediaImage == null) {
-        imageProxy.close()
-        return
+    val completed = AtomicBoolean()
+    fun finish() {
+        if (completed.compareAndSet(false, true)) try { imageProxy.close() } finally { onComplete() }
     }
-    scanner.process(InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees))
-        .addOnSuccessListener { barcodes -> onResult(barcodes.firstOrNull()?.rawValue) }
-        .addOnFailureListener { onResult(null) }
-        .addOnCompleteListener { imageProxy.close() }
+    try {
+        val mediaImage = imageProxy.image
+        if (mediaImage == null) { finish(); return }
+        scanner.process(InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees))
+            .addOnSuccessListener { barcodes -> onResult(barcodes.firstOrNull()?.rawValue) }
+            .addOnFailureListener { onResult(null) }
+            .addOnCompleteListener { finish() }
+    } catch (error: Exception) {
+        finish()
+        Log.e("P2pScanner", "Frame analysis failed", error)
+    }
 }
 
 private fun decode(value: String): String = runCatching {

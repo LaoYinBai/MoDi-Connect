@@ -43,8 +43,12 @@ backend.requestStart(request)
 
 UI disposal ends only UI subscriptions, jobs and resources. Native permission/ActivityResult/FGS
 bridges belong to the Android platform integration; no Activity/MediaProjection or backend lifetime
-method is exposed here. The Android UI mounting profile and full resource/component migration are
-subsequent P14 slices, not capabilities established by this data module alone.
+method is exposed here. The platform mounting profile and full resource/component implementation
+live in separate modules; this data module alone does not establish their platform acceptance.
+
+`UiSurfaceLifetime` is an optional cooperative helper used by the Android surface profile. It owns
+only UI work/cleanup: single attachment, tracked Compose jobs and retained asynchronous stop. It has
+no backend-close capability; cancellation does not prove completion and failed cleanup stays failed.
 
 The native consent/foreground bridge is documented in the separate
 [Android UI platform profile](../ui-android-contracts/README.md); it does not expose raw projection
