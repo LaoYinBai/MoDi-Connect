@@ -45,7 +45,7 @@ class DiagnosticsFacade(
             putExtra(Intent.EXTRA_SUBJECT, "墨堤诊断信息")
             putExtra(Intent.EXTRA_TEXT, diagnosticsText())
         }
-        context.startActivity(Intent.createChooser(intent, "导出诊断信息"))
+        context.startActivity(Intent.createChooser(intent, "导出诊断信息").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     fun audioConfigLabel(): String = AudioConfig.DEFAULT.let { "${it.sampleRate / 1000} kHz · ${it.bitrate / 1000} kbps" }

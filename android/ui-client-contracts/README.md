@@ -46,5 +46,9 @@ bridges belong to the Android platform integration; no Activity/MediaProjection 
 method is exposed here. The Android UI mounting profile and full resource/component migration are
 subsequent P14 slices, not capabilities established by this data module alone.
 
+The native consent/foreground bridge is documented in the separate
+[Android UI platform profile](../ui-android-contracts/README.md); it does not expose raw projection
+objects or backend lifetime methods to a UI implementation.
+
 Build from `android/`: `gradlew.bat --offline :ui-client-contracts:build`.
 Current application consumer checks: `:app:testDebugUnitTest --tests '*UiClientContractTest'`.

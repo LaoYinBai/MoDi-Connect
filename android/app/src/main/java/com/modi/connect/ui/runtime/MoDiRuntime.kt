@@ -1,7 +1,7 @@
 package com.modi.connect.ui.runtime
 
 import android.media.projection.MediaProjection
-import androidx.activity.ComponentActivity
+import android.content.Context
 import com.modi.connect.ui.contracts.IClientUiBackend
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +36,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
-class MoDiRuntime(private val activity: ComponentActivity) : IClientUiBackend {
+class MoDiRuntime(private val activity: Context) : IClientUiBackend {
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val foreground = ForegroundExecutionController(activity)
     private val settings = RuntimeSettingsRepository(activity)

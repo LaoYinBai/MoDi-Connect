@@ -5,7 +5,6 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import androidx.activity.ComponentActivity
@@ -41,7 +40,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import androidx.core.content.ContextCompat
-import com.modi.connect.MediaProjectionService
 import com.modi.connect.ui.audio.AudioScreen
 import com.modi.connect.ui.model.PermissionRequirement
 import com.modi.connect.ui.model.LinkRuntimePermission
@@ -55,7 +53,8 @@ import com.modi.connect.ui.onboarding.OnboardingStore
 import com.modi.connect.ui.onboarding.SharedPreferencesOnboardingPersistence
 import com.modi.connect.ui.profile.ProfileScreen
 import com.modi.connect.ui.profile.ProfileContentText
-import com.modi.connect.ui.runtime.MoDiRuntime
+import com.modi.connect.ui.android.IAndroidUiPlatform
+import com.modi.connect.ui.android.ProjectionUiRequest
 import com.modi.connect.ui.runtime.LinkStartRequest
 import com.modi.connect.ui.link.P2pScannerScreen
 import com.modi.connect.ui.link.SharedPreferencesUsbDebugGuidePersistence
@@ -78,13 +77,9 @@ private sealed interface PendingAudioAction {
 }
 
 @Composable
-fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
+fun MoDiApp(backend: IClientUiBackend, platform: IAndroidUiPlatform) {
     val activity = LocalContext.current as ComponentActivity
-    @Suppress("DEPRECATION")
-    val packageInfo = remember(activity) { activity.packageManager.getPackageInfo(activity.packageName, 0) }
-    val versionName = packageInfo.versionName ?: "未知版本"
-    val runtime = remember(activity) { MoDiRuntime(activity) }
-    val backend: IClientUiBackend = runtime
+    val versionName = platform.productVersion
     val state by backend.audioStates.collectAsState()
     val onboardingStore = remember(activity) {
         OnboardingStore(SharedPreferencesOnboardingPersistence(activity))
@@ -92,12 +87,9 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
     val usbDebugGuideStore = remember(activity) {
         UsbDebugGuideStore(SharedPreferencesUsbDebugGuidePersistence(activity))
     }
-    DisposableEffect(runtime) {
-        onRuntimeReady(runtime)
-        onDispose { onRuntimeReady(null) }
-    }
-    val projectionManager = remember(activity) {
-        activity.getSystemService(MediaProjectionManager::class.java)
+    var projectionRequest by remember { mutableStateOf<ProjectionUiRequest?>(null) }
+    DisposableEffect(platform) {
+        onDispose { projectionRequest?.let(platform::cancelProjectionRequest) }
     }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -129,11 +121,6 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
                 )
             }
         }
-    }
-
-    DisposableEffect(runtime) {
-        runtime.start()
-        onDispose { runtime.close() }
     }
 
     val microphoneLauncher = rememberLauncherForActivityResult(
@@ -179,25 +166,13 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
         val requestedAction = inFlightAudioAction
         inFlightAudioAction = null
         permissionRequestInFlight = false
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            runCatching {
-                projectionManager.getMediaProjection(result.resultCode, result.data!!)
-            }.onSuccess { projection ->
-                if (projection != null) runtime.setMediaProjection(projection)
-                else if (requestedAction != null && pendingAudioAction == requestedAction) {
-                    activity.stopService(Intent(activity, MediaProjectionService::class.java))
-                    backend.cancelPermissionRequest("系统音频授权失败，已保持新的目标链路")
-                    pendingAudioAction = null
-                }
-            }.onFailure {
-                if (requestedAction != null && pendingAudioAction == requestedAction) {
-                    activity.stopService(Intent(activity, MediaProjectionService::class.java))
-                    backend.cancelPermissionRequest("系统音频授权失败：${it.message ?: "未知错误"}")
-                    pendingAudioAction = null
-                }
-            }
-        } else if (requestedAction != null && pendingAudioAction == requestedAction) {
-            activity.stopService(Intent(activity, MediaProjectionService::class.java))
+        val permission = projectionRequest
+        projectionRequest = null
+        val accepted = permission != null && runCatching {
+            platform.completeProjectionRequest(permission, result.resultCode, result.data)
+        }.getOrDefault(false)
+        if (!accepted && requestedAction != null && pendingAudioAction == requestedAction) {
+            permission?.let(platform::cancelProjectionRequest)
             backend.cancelPermissionRequest("已取消系统音频授权，已保持新的目标链路")
             pendingAudioAction = null
         }
@@ -248,12 +223,12 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
                 inFlightAudioAction = action
                 backend.setPermissionRequesting(true)
                 runCatching {
-                    ContextCompat.startForegroundService(
-                        activity,
-                        Intent(activity, MediaProjectionService::class.java)
-                    )
-                    projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                    val permission = platform.createProjectionRequest(backend.currentStartRequest())
+                    projectionRequest = permission
+                    projectionLauncher.launch(permission.intent)
                 }.onFailure {
+                    projectionRequest?.let(platform::cancelProjectionRequest)
+                    projectionRequest = null
                     permissionRequestInFlight = false
                     inFlightAudioAction = null
                     if (pendingAudioAction == action) {
@@ -295,11 +270,16 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
                 onRequestMicrophone = { microphoneLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                 onRequestMediaProjection = {
                     runCatching {
-                        ContextCompat.startForegroundService(activity, Intent(activity, MediaProjectionService::class.java))
-                        projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
-                    }.onFailure { showMessage("无法请求系统音频授权") }
+                        val permission = platform.createProjectionRequest(backend.currentStartRequest())
+                        projectionRequest = permission
+                        projectionLauncher.launch(permission.intent)
+                    }.onFailure {
+                        projectionRequest?.let(platform::cancelProjectionRequest)
+                        projectionRequest = null
+                        showMessage("无法请求系统音频授权")
+                    }
                 },
-                onOpenKeepAliveSettings = { showMessage(runtime.openKeepAliveSettings()) },
+                onOpenKeepAliveSettings = { showMessage(platform.openKeepAliveSettings()) },
                 onComplete = {
                     onboardingStore.complete()
                     showOnboarding = false
@@ -410,9 +390,9 @@ fun MoDiApp(onRuntimeReady: (MoDiRuntime?) -> Unit = {}) {
                         developerModeEnabled = developerModeEnabled,
                         onDeveloperModeEnabled = { developerModeEnabled = true },
                         onBack = { destination = AppDestination.PROFILE },
-                        onExportLogs = runtime::shareDiagnostics,
+                        onExportLogs = platform::shareDiagnostics,
                         onNetworkDiagnostics = backend::networkDiagnostics,
-                        onOpenKeepAliveSettings = runtime::openKeepAliveSettings,
+                        onOpenKeepAliveSettings = platform::openKeepAliveSettings,
                         onClearPairing = backend::clearPairing,
                         onResetConfiguration = backend::resetConfiguration,
                         onResetOnboarding = {

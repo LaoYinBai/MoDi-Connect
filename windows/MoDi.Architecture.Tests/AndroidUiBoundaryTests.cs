@@ -3,6 +3,20 @@ namespace MoDi.Architecture.Tests;
 public sealed class AndroidUiBoundaryTests
 {
     [Fact]
+    public void Compose_borrows_a_process_backend_and_does_not_own_native_projection_or_backend_lifetime()
+    {
+        var ui = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/ui/MoDiApp.kt"));
+        Assert.DoesNotContain("MoDiRuntime(", ui); Assert.DoesNotContain("runtime.close()", ui);
+        Assert.DoesNotContain("runtime.start()", ui); Assert.DoesNotContain("getMediaProjection(", ui);
+        Assert.DoesNotContain("MediaProjectionService", ui); Assert.DoesNotContain("onRuntimeReady", ui);
+        var activity = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/MainActivity.kt"));
+        Assert.Contains("application as MoDiApplication", activity);
+        var backend = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/ui/runtime/MoDiRuntime.kt"));
+        Assert.DoesNotContain("ComponentActivity", backend);
+        var profile = File.ReadAllText(RepositoryLayout.Resolve("android/ui-android-contracts/build.gradle.kts"));
+        Assert.DoesNotContain("project(\":app\")", profile);
+    }
+    [Fact]
     public void Client_ui_contracts_build_independently_without_android_app_transport_or_wire()
     {
         var build = File.ReadAllText(RepositoryLayout.Resolve("android/ui-client-contracts/build.gradle.kts"));

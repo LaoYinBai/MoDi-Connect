@@ -33,24 +33,28 @@ import com.modi.connect.ui.MoDiApp
 import com.modi.connect.ui.theme.MoDiTheme
 import com.modi.connect.ui.theme.ThemePreferenceProvider
 import com.modi.connect.ui.theme.LocalThemeSelection
-import com.modi.connect.ui.runtime.MoDiRuntime
+import com.modi.connect.ui.contracts.IClientUiBackend
 
 /**
  * MainActivity — 启动入口 + 组装
  *
  * 职责仅三件事：
  *   1. 组装 — 启动 MoDiApp 组合根
- *   2. 注入 — 由 MoDiApp 管理 UI 运行时与权限
+ *   2. 注入 — 从进程 owner 借用后端及平台桥，不由 UI 持有后端生命周期
  *   3. 启动 — setContent 启动界面
  *
  * 不含任何链路逻辑、UI 布局、权限申请代码。
  */
 class MainActivity : ComponentActivity() {
-    private var runtime: MoDiRuntime? = null
+    private var runtime: IClientUiBackend? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val process = application as MoDiApplication
+        val backend = process.uiBackend
+        val platform = process.uiPlatform
+        runtime = backend
         setContent {
             ThemePreferenceProvider {
                 val dark = LocalThemeSelection.current.mode.isDark(isSystemInDarkTheme())
@@ -64,7 +68,7 @@ class MainActivity : ComponentActivity() {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
-                    ) { MoDiApp { runtime = it } }
+                    ) { MoDiApp(backend, platform) }
                 }
             }
         }
