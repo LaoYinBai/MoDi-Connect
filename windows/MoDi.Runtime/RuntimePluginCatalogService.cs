@@ -12,6 +12,9 @@ public sealed record PluginImportRequest(VerifiedPluginPackage Package, PluginSo
 public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginInventoryStore store, PluginInstallationManager manager,
     Func<CancellationToken, Task<PluginImportRequest?>> choosePackage) : IPluginCatalogService
 {
+    private readonly object _reviewGate = new();
+    private readonly Dictionary<PluginId, PackageRiskReview> _reviews = [];
+    private PluginSafetySnapshot? _lastImportReview;
     public event Action<PluginCatalogSnapshot>? SnapshotChanged;
     public PluginFailure? LastDiagnostic { get; private set; }
     public PluginCatalogSnapshot Snapshot
@@ -42,15 +45,19 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
                         ? "更改将在重启后生效" : state?.Failure?.Diagnostic ?? (enabled ? "已启用" : "未运行");
                     entries.Add(new(id.Value, id.Value, isCore, enabled, !isCore, health, detail,
                         new(selection?.Version ?? manifest?.Version ?? "unknown", selection?.Publisher ?? manifest?.Publisher ?? "unknown",
-                            manifest?.ProvidedCapabilities.Select(capability => capability.Value).ToArray() ?? [])));
+                            manifest?.ProvidedCapabilities.Select(capability => capability.Value).ToArray() ?? []),
+                        SafetyFor(id, selection?.PackageSha256),
+                        !isCore && manifest?.Roles.Contains(PluginRole.Transport) != true &&
+                            state?.State is PluginRuntimeState.Registered or PluginRuntimeState.Released or PluginRuntimeState.Initialized));
                 }
                 catch (IOException)
                 {
                     entries.Add(new(id.Value, id.Value, state?.Protected == true, false, false, PluginHealth.Incompatible,
-                        "插件记录需要检查；其他插件不受此记录影响", new("unknown", "unknown", [])));
+                        "插件记录需要检查；其他插件不受此记录影响", new("unknown", "unknown", []), CanToggle: false));
                 }
             }
-            return new(Array.AsReadOnly(entries.ToArray()), true, "风险检查仅覆盖所列项目，不代表安全沙箱");
+            lock (_reviewGate)
+                return new(Array.AsReadOnly(entries.ToArray()), true, "风险检查仅覆盖所列项目，不代表安全沙箱", _lastImportReview);
         }
     }
     public async Task<OperationResult> ImportAsync(CancellationToken cancellationToken)
@@ -59,12 +66,35 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
         {
             var request = await choosePackage(cancellationToken).ConfigureAwait(false);
             if (request == null) return OperationResult.Success("已取消");
+            request.Review.RequireBoundTo(request.Package.Sha256);
+            lock (_reviewGate) { _lastImportReview = DescribeReview(request.Review, false); }
+            Publish(); // Show rejected/incomplete evidence as an attempted import, never as selected-package evidence.
             var result = await manager.InstallAsync(request.Package, request.Source, request.Review, cancellationToken).ConfigureAwait(false);
+            lock (_reviewGate) { _reviews[result.Id] = request.Review; }
             Publish(); return OperationResult.Success(result.PendingRestart ? "重启后生效" : "已安装");
         }
         catch (Exception error)
         { return Failed("PLUGIN_IMPORT_FAILED", "插件尚未安装完成，请查看检查结果与恢复状态", error); }
     }
+    private PluginSafetySnapshot? SafetyFor(PluginId id, string? selectedHash)
+    {
+        PackageRiskReview? review;
+        lock (_reviewGate) { _reviews.TryGetValue(id, out review); }
+        if (review == null || !string.Equals(review.PackageSha256, selectedHash, StringComparison.OrdinalIgnoreCase)) return null;
+        return DescribeReview(review, true);
+    }
+    private static PluginSafetySnapshot DescribeReview(PackageRiskReview review, bool installed) => new(
+        review.Status switch {
+            PackageRiskStatus.NotReviewed => PluginRiskReviewStatus.NotReviewed,
+            PackageRiskStatus.NoKnownRisk => PluginRiskReviewStatus.NoKnownRisk,
+            PackageRiskStatus.RiskDetected => PluginRiskReviewStatus.RiskDetected,
+            PackageRiskStatus.Rejected => PluginRiskReviewStatus.Rejected,
+            PackageRiskStatus.Incomplete => PluginRiskReviewStatus.Incomplete,
+            _ => PluginRiskReviewStatus.Unavailable,
+        }, review.Coverage, review.RuleVersion, Array.AsReadOnly(review.Findings.ToArray()),
+        installed ? PluginIsolationSupport.Supported : PluginIsolationSupport.Unverified,
+        installed ? PluginIsolationSupport.Supported : PluginIsolationSupport.Unverified,
+        PluginIsolationSupport.NotProvided);
     public async Task<OperationResult> SetEnabledAsync(string id, bool enabled, CancellationToken cancellationToken)
     {
         if (!PluginId.TryParse(id, out var parsed) || host.Snapshots.Any(state => state.Id == parsed && state.Protected))
@@ -88,6 +118,7 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
     private OperationResult Failed(string code, string message, Exception error)
     {
         LastDiagnostic = new(PluginFailureCode.InternalFailure, code + ":" + error.GetType().Name);
+        Publish();
         return OperationResult.Failure(code, message);
     }
     private void Publish()

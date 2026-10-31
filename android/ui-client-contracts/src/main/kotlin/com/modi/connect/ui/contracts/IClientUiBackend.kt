@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
  * native capture authorization, concrete link manager or protocol implementation is granted to a UI. */
 interface IClientUiBackend {
     val audioStates: StateFlow<AudioUiState>
+    val pluginCatalog: IPluginCatalogView get() = UnavailablePluginCatalogView
     val hasMediaProjection: Boolean
     val batteryOptimizationIgnored: Boolean
     val muteRecoveryPending: Boolean

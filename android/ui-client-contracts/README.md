@@ -14,6 +14,7 @@ the common SDK's `plugin-api.props`, not App Version/Build. It is not a publishe
 | Surface | Meaning / authority |
 | --- | --- |
 | `audioStates` | Read-only client display snapshots; does not authenticate a peer or grant protocol readiness |
+| `pluginCatalog.snapshots` | `IPluginCatalogView`, read-only lifecycle/risk/dependency presentation. Default reports external management unavailable; no package execution/installation consent is granted |
 | `currentStartRequest`, `selectLink`, `selectLanDevice` | Explicit selection and generation correlation; an observed endpoint is not a trusted peer |
 | `requestStart`, `selectPipeline`, `stopStreaming` | Existing selected audio business commands, not a global transport close |
 | `applyP2pPair` | Submit scanned candidate data to backend validation; do not log complete QR token/password |

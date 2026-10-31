@@ -8,4 +8,6 @@ public sealed record PluginEntrySnapshot(
     bool CanUninstall,
     PluginHealth Health,
     string Detail,
-    PluginDeveloperMetadata Developer);
+    PluginDeveloperMetadata Developer,
+    PluginSafetySnapshot? Safety = null,
+    bool CanToggle = true);

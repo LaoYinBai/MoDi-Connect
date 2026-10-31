@@ -14,6 +14,8 @@ public sealed class PluginManagerCardViewModel : ObservableObject, IDisposable
     private string? _errorCode;
     private string? _errorMessage;
     private bool _disposed;
+    private readonly SynchronizationContext? _uiContext = SynchronizationContext.Current;
+    private string? _importReviewSummary;
 
     public PluginManagerCardViewModel(IPluginCatalogService plugins)
     {
@@ -22,7 +24,7 @@ public sealed class PluginManagerCardViewModel : ObservableObject, IDisposable
         ImportCommand = new AsyncRelayCommand(ImportAsync, () => CanImportExternal && !_disposed);
         ToggleEnabledCommand = new AsyncRelayCommand<PluginEntryViewModel>(
             ToggleEnabledAsync,
-            entry => entry is not null && !_disposed);
+            entry => entry is { CanToggle: true } && !_disposed);
         UninstallCommand = new AsyncRelayCommand<PluginEntryViewModel>(
             UninstallAsync,
             entry => entry is { CanUninstall: true, IsBuiltIn: false } && !_disposed);
@@ -58,6 +60,12 @@ public sealed class PluginManagerCardViewModel : ObservableObject, IDisposable
         }
     }
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public string? ImportReviewSummary
+    {
+        get => _importReviewSummary;
+        private set { if (SetProperty(ref _importReviewSummary, value)) OnPropertyChanged(nameof(HasImportReview)); }
+    }
+    public bool HasImportReview => ImportReviewSummary != null;
 
     public void Dispose()
     {
@@ -79,7 +87,7 @@ public sealed class PluginManagerCardViewModel : ObservableObject, IDisposable
         cancellationToken);
 
     private Task ToggleEnabledAsync(PluginEntryViewModel? entry, CancellationToken cancellationToken) =>
-        entry is null
+        entry is null || !entry.CanToggle
             ? Task.CompletedTask
             : RunOperationAsync(
                 token => _plugins.SetEnabledAsync(entry.Id, !entry.IsEnabled, token),
@@ -126,7 +134,12 @@ public sealed class PluginManagerCardViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OnSnapshotChanged(PluginCatalogSnapshot snapshot) => ApplySnapshot(snapshot);
+    private void OnSnapshotChanged(PluginCatalogSnapshot snapshot)
+    {
+        if (_uiContext != null && !ReferenceEquals(_uiContext, SynchronizationContext.Current))
+            _uiContext.Post(_ => ApplySnapshot(snapshot), null);
+        else ApplySnapshot(snapshot);
+    }
 
     private void ApplySnapshot(PluginCatalogSnapshot snapshot)
     {
@@ -135,6 +148,8 @@ public sealed class PluginManagerCardViewModel : ObservableObject, IDisposable
 
         CanImportExternal = snapshot.CanImportExternal;
         CapabilityMessage = snapshot.CapabilityMessage;
+        ImportReviewSummary = snapshot.LastImportReview == null ? null :
+            "最近导入检查（不代表已安装）\n" + PluginEntryViewModel.DescribeRisk(snapshot.LastImportReview);
         _entries.Clear();
         foreach (var entry in snapshot.Entries)
         {
@@ -146,7 +161,9 @@ public sealed class PluginManagerCardViewModel : ObservableObject, IDisposable
                 entry.CanUninstall,
                 entry.Health,
                 entry.Detail,
-                entry.Developer));
+                entry.Developer,
+                entry.Safety,
+                entry.CanToggle));
         }
 
         ToggleEnabledCommand.RaiseCanExecuteChanged();
@@ -168,7 +185,34 @@ public sealed record PluginEntryViewModel(
     bool CanUninstall,
     PluginHealth Health,
     string Detail,
-    PluginDeveloperMetadata Developer)
+    PluginDeveloperMetadata Developer,
+    PluginSafetySnapshot? Safety = null,
+    bool CanToggle = true)
 {
     public string BuiltInLabel => IsBuiltIn ? "内置插件 · 不可卸载" : "外部插件";
+    public string RiskSummary => DescribeRisk(Safety);
+    public static string DescribeRisk(PluginSafetySnapshot? safety)
+    {
+            var status = safety?.Status switch
+            {
+                PluginRiskReviewStatus.NoKnownRisk => "未发现已知风险",
+                PluginRiskReviewStatus.RiskDetected => "发现风险",
+                PluginRiskReviewStatus.Rejected => "审查拒绝",
+                PluginRiskReviewStatus.Incomplete => "风险审查未完成",
+                PluginRiskReviewStatus.NotReviewed => "尚未审查",
+                _ => "尚未取得风险审查证据",
+            };
+            var scope = string.IsNullOrWhiteSpace(safety?.Coverage) ? "" : $" · 范围：{safety.Coverage}";
+            var rules = string.IsNullOrWhiteSpace(safety?.RuleVersion) ? "" : $" · 规则：{safety.RuleVersion}";
+            var findings = safety?.Findings.Count > 0 ? "\n" + string.Join("\n", safety.Findings) : "";
+            return status + scope + rules + findings + "\n审查不代表插件绝对安全。";
+    }
+    public string IsolationSummary =>
+        $"安装隔离：{Support(Safety?.InstallationIsolation)} · 受管资源归属：{Support(Safety?.ResourceOwnership)} · 恶意代码安全隔离：{Support(Safety?.MaliciousCodeIsolation)}";
+    private static string Support(PluginIsolationSupport? value) => value switch
+    {
+        PluginIsolationSupport.Supported => "支持",
+        PluginIsolationSupport.NotProvided => "未提供",
+        _ => "未验证",
+    };
 }

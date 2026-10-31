@@ -19,6 +19,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
 import com.modi.connect.ui.theme.LocalThemeSelection
 import com.modi.connect.ui.theme.ThemeMode
+import com.modi.connect.ui.model.PluginCatalogUiState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -58,6 +59,7 @@ fun SettingsScreen(
     onResetOnboarding: () -> String,
     onForceDisconnect: () -> String,
     onMessage: (String) -> Unit,
+    plugins: PluginCatalogUiState = PluginCatalogUiState(),
     modifier: Modifier = Modifier
 ) {
     var versionTaps by remember { mutableIntStateOf(0) }
@@ -114,6 +116,12 @@ fun SettingsScreen(
                 SettingsRow("日志导出") { onExportLogs() }
                 SettingsRow("网络诊断") { information = "网络诊断" to onNetworkDiagnostics() }
                 SettingsRow("后台运行设置") { onMessage(onOpenKeepAliveSettings()) }
+            }
+
+            SettingsGroup("插件") {
+                SettingsRow("插件管理", if (plugins.externalManagementAvailable) "状态与风险" else "尚未启用") {
+                    information = "插件" to pluginCatalogText(plugins)
+                }
             }
 
             SettingsGroup("数据") {
@@ -177,7 +185,8 @@ fun SettingsScreen(
         )
     }
     information?.let { (title, message) ->
-        InformationDialog(title, message, onDismiss = { information = null })
+        InformationDialog(title, if (title == "插件") pluginCatalogText(plugins) else message,
+            onDismiss = { information = null }, scrollable = title == "插件")
     }
 }
 

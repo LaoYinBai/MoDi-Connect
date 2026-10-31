@@ -81,6 +81,7 @@ fun MoDiApp(backend: IClientUiBackend, platform: IAndroidUiPlatform) {
     val activity = LocalContext.current as ComponentActivity
     val versionName = platform.productVersion
     val state by backend.audioStates.collectAsState()
+    val plugins by backend.pluginCatalog.snapshots.collectAsState()
     val onboardingStore = remember(activity) {
         OnboardingStore(SharedPreferencesOnboardingPersistence(activity))
     }
@@ -386,6 +387,7 @@ fun MoDiApp(backend: IClientUiBackend, platform: IAndroidUiPlatform) {
                     AppDestination.SETTINGS -> SettingsScreen(
                         versionName = versionName,
                         audioConfig = backend.audioConfigLabel(),
+                        plugins = plugins,
                         streaming = state.streamButtonState == StreamButtonState.STREAMING,
                         developerModeEnabled = developerModeEnabled,
                         onDeveloperModeEnabled = { developerModeEnabled = true },

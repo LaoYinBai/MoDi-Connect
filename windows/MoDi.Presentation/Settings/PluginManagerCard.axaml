@@ -35,6 +35,10 @@
                              Text="{Binding BuiltInLabel}" />
                   <TextBlock Classes="caption" Foreground="{DynamicResource TextSecondary}"
                              Text="{Binding Detail}" />
+                  <TextBlock Classes="caption" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"
+                             Text="{Binding RiskSummary}" />
+                  <TextBlock Classes="caption" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap"
+                             Text="{Binding IsolationSummary}" />
                 </StackPanel>
                 <Button Grid.Column="1"
                         Command="{Binding DataContext.ToggleEnabledCommand, ElementName=PluginRoot}"
@@ -49,6 +53,8 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+      <TextBlock Classes="caption" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"
+                 IsVisible="{Binding HasImportReview}" Text="{Binding ImportReviewSummary}" />
 
       <TextBlock Classes="annotation" Foreground="{DynamicResource AccentPrimary}" Text="{Binding FeedbackText}" />
       <TextBlock Classes="annotation" Foreground="{DynamicResource Error}"

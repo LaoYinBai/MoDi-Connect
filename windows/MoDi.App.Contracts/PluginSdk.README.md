@@ -36,3 +36,26 @@ Audio's PCM/output ports remain audio-specific implementation contracts; do not 
 Runtime services by hardcoding Audio names in the kernel. Before depending on a capability, check
 its documented implementation/admission state. A missing protocol capability must fail explicitly;
 neither a compiled interface nor a passing synthetic test proves a real remote feature available.
+
+## Client plugin-management presentation
+
+Existing `IPluginCatalogService` exposes borrowed snapshots and trusted-host commands to the UI;
+it is not mutable registry/loader access. `PluginEntrySnapshot.Safety` is optional, selected-package
+evidence supplied by the host. Missing evidence remains unverified even when a plugin is healthy.
+`PluginSafetySnapshot` keeps review status, rule version, coverage/findings and three independent
+support states: installation isolation, cooperative resource ownership and malicious-code isolation.
+`NoKnownRisk` never means absolutely safe. Package declarations cannot grant these guarantees.
+
+`PluginCatalogSnapshot.LastImportReview` describes the latest attempted import, including rejection
+or incomplete review; it never certifies a different selected package. The candidate runtime catalog
+binds selected evidence to exact package hash and retains it in memory only; a restarted catalog
+reports missing evidence rather than inferring a historical review. Persistent review receipts and
+background host-change subscriptions are not established by this presentation change.
+`CanToggle` is host-supplied action eligibility (core/restart-only/unfinished release are rejected by
+the backend too), not authority granted by a disabled button. A source never becomes trusted because
+the UI displays it. Production compatibility catalog still reports external hosting unavailable;
+the candidate installation adapter has not silently replaced the production backend.
+
+Android's equivalent read-only `IPluginCatalogView` and display models live in `ui-client-contracts`.
+The current default explicitly reports that external management is not connected. A replacement UI
+can render the same snapshots; no Android installation commands/approval bypass are added here.

@@ -23,6 +23,7 @@ public sealed class RuntimePluginCatalogTests
                 _ => Task.FromResult<PluginImportRequest?>(null));
             var entry = Assert.Single(catalog.Snapshot.Entries);
             Assert.True(entry.IsBuiltIn); Assert.True(entry.IsEnabled); Assert.False(entry.CanUninstall);
+            Assert.False(entry.CanToggle); Assert.Null(entry.Safety);
             Assert.False((await catalog.SetEnabledAsync(manifest.Id.Value, false, CancellationToken.None)).IsSuccess);
             Assert.False((await catalog.UninstallAsync(manifest.Id.Value, CancellationToken.None)).IsSuccess);
             Assert.True((await catalog.ImportAsync(CancellationToken.None)).IsSuccess); // User cancelled, no code runs.

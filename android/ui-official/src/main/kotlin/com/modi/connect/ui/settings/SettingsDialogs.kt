@@ -6,6 +6,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 @Composable
 fun DangerConfirmationDialog(
@@ -40,12 +43,13 @@ fun InformationDialog(
     title: String,
     message: String,
     onDismiss: () -> Unit,
-    messageStyle: TextStyle = MaterialTheme.typography.bodyMedium
+    messageStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    scrollable: Boolean = false
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(message, style = messageStyle) },
+        text = { Text(message, style = messageStyle, modifier = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier) },
         confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } }
     )
 }

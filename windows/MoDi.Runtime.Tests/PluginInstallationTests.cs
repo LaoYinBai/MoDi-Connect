@@ -10,6 +10,30 @@ namespace MoDi.Runtime.Tests;
 public sealed class PluginInstallationTests
 {
     [Fact]
+    public async Task Catalog_review_is_bound_to_selected_bytes_and_failed_attempt_never_certifies_installed_package()
+    {
+        using var fixture = new InstallationFixture();
+        var package = fixture.Package("0.1.0");
+        var review = fixture.Review("0.1.0");
+        var manager = fixture.Manager(_ => new Probe());
+        var catalog = new RuntimePluginCatalogService(fixture.Host, fixture.Store, manager,
+            _ => Task.FromResult<PluginImportRequest?>(new(package, fixture.Source, review)));
+        Assert.True((await catalog.ImportAsync(CancellationToken.None)).IsSuccess);
+        var selected = Assert.Single(catalog.Snapshot.Entries);
+        Assert.Equal(MoDi.App.Contracts.PluginRiskReviewStatus.NoKnownRisk, selected.Safety!.Status);
+        Assert.Equal(MoDi.App.Contracts.PluginIsolationSupport.NotProvided, selected.Safety.MaliciousCodeIsolation);
+        package = fixture.Package("0.2.0");
+        review = new(package.Sha256, "test.2", "metadata only", PackageRiskStatus.Incomplete, ["not all files inspected"]);
+        Assert.False((await catalog.ImportAsync(CancellationToken.None)).IsSuccess);
+        Assert.Equal(MoDi.App.Contracts.PluginRiskReviewStatus.Incomplete, catalog.Snapshot.LastImportReview!.Status);
+        Assert.Equal("0.1.0", fixture.Store.ReadSelection(fixture.Id)!.Version);
+        Assert.Equal("test.1", Assert.Single(catalog.Snapshot.Entries).Safety!.RuleVersion);
+        // A restarted catalog has no current review receipt; it must not infer one from an enabled plugin.
+        var restarted = new RuntimePluginCatalogService(fixture.Host, fixture.Store, manager, _ => Task.FromResult<PluginImportRequest?>(null));
+        Assert.Null(Assert.Single(restarted.Snapshot.Entries).Safety);
+        await fixture.Host.ShutdownAsync(CancellationToken.None);
+    }
+    [Fact]
     public async Task Dependent_precondition_rejection_does_not_quarantine_an_untouched_provider()
     {
         using var fixture = new InstallationFixture();
