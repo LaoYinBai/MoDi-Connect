@@ -127,6 +127,44 @@ are never used. Packages must contain a bounded `plugin.json` and its exact hash
 Current loader formats are managed DLL inventories and a combined DEX JAR; arbitrary install scripts,
 system components, native loaders and dynamic UI platform adapters are not implied by these formats.
 
+## Private plugin data (candidate SDK 0.1.7)
+
+Declare a service dependency on `plugin.data` with contract range `^0.1.0`, then acquire
+`IPluginDataStore` through the ordinary scoped resolver. It offers read/write/delete of byte values;
+the resolver's host-assigned local plugin owner selects the namespace, never a caller-supplied owner
+ID or filesystem path. Stores survive plugin Stop/uninstall, while access through a released lease
+is rejected. Instances of the same plugin intentionally share its persistent state. Builtin protected
+service data and managed-package data use different native namespaces.
+
+Keys are flat ASCII names, 1–64 characters, beginning with a letter/digit, followed by letters,
+digits, `.`, `_`, `-`; case folds to lowercase on both platforms. Traversal, separators, reserved
+Windows device stems and trailing dots are rejected. The small-state API currently permits 1 MiB
+per value, 8 MiB and 128 keys per owner; these are SDK store limits, not a claim of a filesystem
+sandbox or a maximum for all future business payloads. Large blob/recording services are separate
+capabilities, not a reason for business code to control host paths.
+
+Writes snapshot caller bytes, check the owner's quota, fsync a reserved temporary file, then rename
+atomically. Cancellation/failure before selection preserves the old value. Read arrays are detached.
+Only reserved unselectable temporary filenames may be reconciled on reopen under the native profile
+writer's ownership; selected data is retained. File operations run outside registry locks, serialized
+per plugin, and use the existing async service lease tracking rather than a new kernel special case.
+
+```csharp
+// From IPluginContext or IBusinessContext; keep/release the lease with this one owner scope.
+await using var data = await context.Services.AcquireAsync<IPluginDataStore>(
+    CapabilityId.Parse("plugin.data"), cancellationToken);
+await data.Service.WriteAsync("settings.json", jsonBytes, cancellationToken);
+var previous = await data.Service.ReadAsync("settings.json", cancellationToken);
+```
+
+```kotlin
+val data = context.services.acquire(CapabilityId.parse("plugin.data"), IPluginDataStore::class.java)
+try {
+    data.service.write("settings.json", jsonBytes)
+    val previous = data.service.read("settings.json")
+} finally { data.release() }
+```
+
 ## Recovery notification platform preparation
 
 `RecoveryOperation` still owns the five-attempt budget and its one exhaustion callback. The Windows

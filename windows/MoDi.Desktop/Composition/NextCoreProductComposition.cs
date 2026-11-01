@@ -7,6 +7,9 @@ using MoDi.App.Contracts.Plugins;
 using MoDi.Peers;
 using MoDi.Runtime;
 using MoDi.State;
+using MoDi.Plugin.Hosting;
+using System.IO;
+using System.Linq;
 
 namespace MoDi.Desktop.Composition;
 
@@ -36,9 +39,12 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
         Host = new PluginRuntimeHost([
             new(PeerDirectoryPlugin.Declaration, () => new PeerDirectoryPlugin(Peers)),
             new(MoDi.Sessions.SessionDirectoryPlugin.Declaration, () => new MoDi.Sessions.SessionDirectoryPlugin(Sessions, Connections)),
+            new(PluginDataPlugin.Declaration, () => new PluginDataPlugin(id => OwnedDataPath(id, profile))),
         ]);
         _plugins = new ManagedPluginBackend(profile, Host);
     }
+    private string OwnedDataPath(PluginId id, string profile) => Host.Snapshots.Any(entry => entry.Id == id && entry.Protected)
+        ? Path.Combine(profile, "nextcore2", "builtin-data", id.Value) : _plugins.Inventory.DataPath(id);
     internal static NextCoreProductComposition Open(string ownedProfileRoot)
     {
         var state = NextCoreStateStore.Open(ownedProfileRoot);

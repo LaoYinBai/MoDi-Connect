@@ -11,6 +11,38 @@ import com.modi.connect.core.sessions.ISessionDirectory
 import com.modi.connect.runtime.HostPluginDefinition
 
 class NextCoreProductCompositionTest {
+    @Test fun `public data service is scoped private and durable without exposing a host path`() = runBlocking {
+        val directory = Files.createTempDirectory("nextcore-product").toFile()
+        var current: NextCoreProductComposition? = null
+        try {
+            val first = NextCoreProductComposition.open(directory); current = first
+            val a = DataConsumer("test.data-a", 10); val b = DataConsumer("test.data-b", 20)
+            first.host.registerExternal(HostPluginDefinition(a.manifest, { a })); first.host.registerExternal(HostPluginDefinition(b.manifest, { b }))
+            first.initialize(); first.host.activateExternal(a.manifest.id); first.host.activateExternal(b.manifest.id)
+            assertArrayEquals(byteArrayOf(10), a.seen); assertArrayEquals(byteArrayOf(20), b.seen)
+            first.host.deactivateExternal(a.manifest.id)
+            assertTrue(runCatching { a.data!!.read("state") }.exceptionOrNull() is ServiceAccessException)
+            assertArrayEquals(byteArrayOf(20), b.data!!.read("state")); first.shutdown(); current = null
+            val pending = java.io.File(directory, "nextcore2/plugins/data/test.data-a/.pending-" + java.util.UUID.randomUUID().toString().replace("-", ""))
+            pending.writeText("interrupted and unselected")
+            val next = NextCoreProductComposition.open(directory); current = next
+            val reader = DataConsumer("test.data-a", null); next.host.registerExternal(HostPluginDefinition(reader.manifest, { reader }))
+            next.initialize(); next.host.activateExternal(reader.manifest.id)
+            assertArrayEquals(byteArrayOf(10), reader.seen); assertFalse(pending.exists())
+            assertTrue(next.host.snapshots.single { it.id.value == "core.plugin-data" }.protectedCore)
+        } finally { current?.shutdown(); removeOwned(directory) }
+    }
+    private class DataConsumer(id: String, private val initial: Byte?) : IPlugin {
+        val manifest = PluginManifest(PluginId.parse(id), "test.publisher", "0.1.0", "^0.1.7", roles = listOf(PluginRole.Business),
+            serviceDependencies = listOf(ServiceDependency(CapabilityId.parse("plugin.data"), "^0.1.0")))
+        var data: IPluginDataStore? = null
+        var seen: ByteArray? = null
+        override suspend fun initialize(context: IPluginContext) {
+            val borrowed = context.services.acquire(CapabilityId.parse("plugin.data"), IPluginDataStore::class.java).service
+            data = borrowed; initial?.let { borrowed.write("state", byteArrayOf(it)) }; seen = borrowed.read("state")
+        }
+        override suspend fun release() = Unit
+    }
     @Test fun `external SDK consumer sees actual directories but publisher claim grants no core authority`() = runBlocking {
         val directory = Files.createTempDirectory("nextcore-product").toFile()
         val product = NextCoreProductComposition.open(directory)

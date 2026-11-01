@@ -253,6 +253,10 @@ com.modi.connect.core.plugins.IPluginContext
   public abstract com.modi.connect.core.plugins.IServiceResolver com.modi.connect.core.plugins.IPluginContext.getServices()
   public abstract java.lang.String com.modi.connect.core.plugins.IPluginContext.getPluginId-mdt2mBU()
   public abstract java.util.UUID com.modi.connect.core.plugins.IPluginContext.getInstanceId-s23GVWI()
+com.modi.connect.core.plugins.IPluginDataStore
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginDataStore.delete(java.lang.String,kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginDataStore.read(java.lang.String,kotlin.coroutines.Continuation<? super byte[]>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginDataStore.write(java.lang.String,byte[],kotlin.coroutines.Continuation<? super kotlin.Unit>)
 com.modi.connect.core.plugins.IPluginImportCommands
   public abstract java.lang.Object com.modi.connect.core.plugins.IPluginImportCommands.confirmInstall(java.util.UUID,boolean,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportResult>)
   public abstract java.lang.Object com.modi.connect.core.plugins.IPluginImportCommands.reviewLocalPackage(byte[],kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportReview>)
@@ -329,6 +333,11 @@ com.modi.connect.core.plugins.PluginCatalogSnapshot
   public com.modi.connect.core.plugins.PluginCatalogSnapshot(java.util.List<com.modi.connect.core.plugins.PluginCatalogEntry>,boolean)
   public final boolean com.modi.connect.core.plugins.PluginCatalogSnapshot.getManagementAvailable()
   public final java.util.List<com.modi.connect.core.plugins.PluginCatalogEntry> com.modi.connect.core.plugins.PluginCatalogSnapshot.getEntries()
+com.modi.connect.core.plugins.PluginDataLimits
+  public static final com.modi.connect.core.plugins.PluginDataLimits com.modi.connect.core.plugins.PluginDataLimits.INSTANCE
+  public static final int com.modi.connect.core.plugins.PluginDataLimits.maximumKeys
+  public static final int com.modi.connect.core.plugins.PluginDataLimits.maximumStoredBytes
+  public static final int com.modi.connect.core.plugins.PluginDataLimits.maximumValueBytes
 com.modi.connect.core.plugins.PluginDeployment
   public static com.modi.connect.core.plugins.PluginDeployment com.modi.connect.core.plugins.PluginDeployment.valueOf(java.lang.String)
   public static com.modi.connect.core.plugins.PluginDeployment[] com.modi.connect.core.plugins.PluginDeployment.values()

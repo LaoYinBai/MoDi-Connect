@@ -6,6 +6,7 @@ import com.modi.connect.peers.*
 import com.modi.connect.sessions.*
 import com.modi.connect.state.*
 import com.modi.connect.runtime.*
+import com.modi.connect.pluginhosting.PluginDataPlugin
 import kotlinx.coroutines.*
 import java.io.File
 
@@ -17,9 +18,13 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val peers = PeerDirectory(StatePeerMemoryStore(state))
     val sessions = SessionRegistry(localPeer)
     val connections = ConnectionLeasePool(sessions)
-    val host = PluginRuntimeHost(listOf(
+    val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(PeerDirectoryPlugin.declaration, { PeerDirectoryPlugin(peers) }),
         HostPluginDefinition(SessionDirectoryPlugin.declaration, { SessionDirectoryPlugin(sessions, connections) }),
+        HostPluginDefinition(PluginDataPlugin.declaration, { PluginDataPlugin { id ->
+            if (host.snapshots.any { it.id == id && it.protectedCore }) File(profile, "nextcore2/builtin-data/${id.value}")
+            else File(profile, "nextcore2/plugins/data/${id.value}")
+        } }),
     ))
     private val gate = Any()
     private val plugins = context?.let { AndroidPluginBackend(it, profile, host) }
@@ -60,7 +65,12 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     companion object {
         /** Headless core composition for JVM consumers; it cannot expose Android DEX management. */
         fun open(ownedProfileRoot: File): NextCoreProductComposition = openCore(ownedProfileRoot, null)
-        fun open(context: Context, ownedProfileRoot: File): NextCoreProductComposition = openCore(ownedProfileRoot, context.applicationContext)
+        fun open(context: Context, ownedProfileRoot: File): NextCoreProductComposition {
+            require(ownedProfileRoot.isAbsolute && !java.nio.file.Files.isSymbolicLink(ownedProfileRoot.toPath()))
+            // Android's framework-owned /data/user/0 alias is resolved by the trusted native
+            // entrypoint, before stricter no-link checks below the owned profile begin.
+            return openCore(ownedProfileRoot.canonicalFile, context.applicationContext)
+        }
         private fun openCore(ownedProfileRoot: File, context: Context?): NextCoreProductComposition {
             val state = NextCoreStateStore.open(ownedProfileRoot)
             return try { NextCoreProductComposition(state, ownedProfileRoot, context) } catch (error: Throwable) { state.close(); throw error }

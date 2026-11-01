@@ -91,9 +91,10 @@ public sealed partial class PluginInventoryStore
 
     public string DataDirectory(PluginId id)
     {
-        ValidateId(id);
-        return EnsureDirectory(Path.Combine(_root, "data", id.Value));
+        return EnsureDirectory(DataPath(id));
     }
+    /// <summary>Native provider path only; contains no I/O and is never an SDK return value.</summary>
+    public string DataPath(PluginId id) { ValidateId(id); return Path.Combine(_root, "data", id.Value); }
     public void ReserveOwnership(PreparedPluginPackage candidate)
     {
         using var writer = Writer(candidate.Package.Declaration.Manifest.Id);

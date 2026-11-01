@@ -339,6 +339,10 @@ MoDi.App.Contracts.Plugins.IPluginContext
   Property MoDi.App.Contracts.Plugins.IServiceResolver Services
   Property MoDi.App.Contracts.Plugins.PluginId PluginId
   Property MoDi.App.Contracts.Plugins.PluginInstanceId InstanceId
+MoDi.App.Contracts.Plugins.IPluginDataStore
+  Method System.Threading.Tasks.Task DeleteAsync(System.String, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task WriteAsync(System.String, System.ReadOnlyMemory`1[System.Byte], System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[System.Byte[]] ReadAsync(System.String, System.Threading.CancellationToken)
 MoDi.App.Contracts.Plugins.IPluginImportCommands
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.OperationResult] ConfirmInstallAsync(System.Guid, Boolean, System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.PluginImportReview] ReviewLocalPackageAsync(System.ReadOnlyMemory`1[System.Byte], System.Threading.CancellationToken)
@@ -407,6 +411,10 @@ MoDi.App.Contracts.Plugins.PluginApiMetadata
   Method System.String get_Version()
   Property Int32 AbiEpoch
   Property System.String Version
+MoDi.App.Contracts.Plugins.PluginDataLimits
+  Field Int32 MaximumKeys
+  Field Int32 MaximumStoredBytes
+  Field Int32 MaximumValueBytes
 MoDi.App.Contracts.Plugins.PluginDeployment
   Field Int32 value__
   Field MoDi.App.Contracts.Plugins.PluginDeployment Coordinated

@@ -11,6 +11,44 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class NextCoreProductCompositionTests
 {
     [Fact]
+    public async Task Public_data_service_is_owner_bound_revoked_with_consumer_and_persists_across_product_restart()
+    {
+        using var temp = TempDirectory.Create();
+        await using (var first = NextCoreProductComposition.Open(temp.Path))
+        {
+            var a = new DataConsumer("test.data-a", 10); var b = new DataConsumer("test.data-b", 20);
+            first.Host.RegisterExternal(new(a.Manifest, () => a)); first.Host.RegisterExternal(new(b.Manifest, () => b));
+            await first.InitializeAsync(CancellationToken.None);
+            await first.Host.ActivateExternalAsync(a.Manifest.Id); await first.Host.ActivateExternalAsync(b.Manifest.Id);
+            Assert.Equal(new byte[] { 10 }, a.Seen); Assert.Equal(new byte[] { 20 }, b.Seen);
+            await first.Host.DeactivateExternalAsync(a.Manifest.Id, CancellationToken.None);
+            await Assert.ThrowsAsync<ServiceAccessException>(() => a.Data!.ReadAsync("state", CancellationToken.None));
+            Assert.Equal(new byte[] { 20 }, await b.Data!.ReadAsync("state", CancellationToken.None));
+        }
+        var temporary = Path.Combine(temp.Path, "nextcore2/plugins/data/test.data-a", ".pending-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(temporary, "interrupted and unselected");
+        await using var restarted = NextCoreProductComposition.Open(temp.Path);
+        var reader = new DataConsumer("test.data-a", null);
+        restarted.Host.RegisterExternal(new(reader.Manifest, () => reader)); await restarted.InitializeAsync(CancellationToken.None);
+        await restarted.Host.ActivateExternalAsync(reader.Manifest.Id);
+        Assert.Equal(new byte[] { 10 }, reader.Seen); Assert.False(File.Exists(temporary));
+        Assert.True(restarted.Host.Snapshots.Single(item => item.Id.Value == "core.plugin-data").Protected);
+    }
+    private sealed class DataConsumer(string id, byte? initial) : IPlugin
+    {
+        public PluginManifest Manifest => new() { Id = PluginId.Parse(id), Publisher = "test.publisher", Version = "0.1.0", ApiRange = "^0.1.7",
+            Roles = [PluginRole.Business], ServiceDependencies = [new(CapabilityId.Parse("plugin.data"), "^0.1.0")] };
+        public IPluginDataStore? Data;
+        public byte[]? Seen;
+        public async Task InitializeAsync(IPluginContext context, CancellationToken token)
+        {
+            var lease = await context.Services.AcquireAsync<IPluginDataStore>(CapabilityId.Parse("plugin.data"), token); Data = lease.Service;
+            if (initial is { } value) await Data.WriteAsync("state", new byte[] { value }, token);
+            Seen = await Data.ReadAsync("state", token);
+        }
+        public Task ReleaseAsync(CancellationToken token) => Task.CompletedTask;
+    }
+    [Fact]
     public async Task External_sdk_consumer_reads_actual_registered_directories_without_gaining_core_authority()
     {
         using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);
