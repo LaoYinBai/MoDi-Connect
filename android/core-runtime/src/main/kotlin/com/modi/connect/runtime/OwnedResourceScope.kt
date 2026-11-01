@@ -2,6 +2,8 @@ package com.modi.connect.runtime
 
 import com.modi.connect.core.plugins.IOwnedWork
 import com.modi.connect.core.plugins.IResourceScope
+import com.modi.connect.core.plugins.IChildResourceScope
+import com.modi.connect.core.plugins.IChildResourceScopeFactory
 import kotlinx.coroutines.*
 
 enum class ResourceScopeState { Active, Stopping, Stopped, Failed }
@@ -10,7 +12,15 @@ class OwnedCleanupException(val failures: List<Throwable>) : Exception("Owned cl
 }
 
 /** Per-owner lifecycle. No global lock across suspension, no hidden restart or forced termination. */
-class OwnedResourceScope(private val maximumEntries: Int = 256) : IResourceScope {
+class OwnedResourceScope(private val maximumEntries: Int = 256) : IChildResourceScopeFactory {
+    private var childDepth = 0
+    override fun createChild(): IChildResourceScope = synchronized(gate) {
+        ensureActive(); check(childDepth < 32) { "Resource nesting budget exceeded" }
+        val child = OwnedResourceScope(maximumEntries).also { it.childDepth = childDepth + 1 }
+        val lease = ChildResourceScope(child)
+        lease.registration = trackCleanup(lease::release, child)
+        lease
+    }
     init { require(maximumEntries > 0) }
     private val gate = Any()
     private val workRoot = SupervisorJob()

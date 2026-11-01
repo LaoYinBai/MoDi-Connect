@@ -328,6 +328,11 @@ MoDi.App.Contracts.Plugins.IBusinessInstance
   Property MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot Snapshot
 MoDi.App.Contracts.Plugins.IBusinessPlugin
   Method MoDi.App.Contracts.Plugins.IBusinessInstance CreateInstance(MoDi.App.Contracts.Plugins.IBusinessContext)
+MoDi.App.Contracts.Plugins.IChildResourceScope
+  Method MoDi.App.Contracts.Plugins.IResourceScope get_Resources()
+  Property MoDi.App.Contracts.Plugins.IResourceScope Resources
+MoDi.App.Contracts.Plugins.IChildResourceScopeFactory
+  Method MoDi.App.Contracts.Plugins.IChildResourceScope CreateChild()
 MoDi.App.Contracts.Plugins.IHostControl
 MoDi.App.Contracts.Plugins.IOwnedWork
   Method System.Threading.Tasks.Task get_Completion()
@@ -652,6 +657,8 @@ MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement
   Property MoDi.App.Contracts.Plugins.CapabilityId CapabilityId
   Property System.Nullable`1[MoDi.App.Contracts.Plugins.PluginId] CompanionPlugin
   Property System.String ContractRange
+MoDi.App.Contracts.Plugins.ResourceScopeExtensions
+  Method MoDi.App.Contracts.Plugins.IChildResourceScope CreateChild(MoDi.App.Contracts.Plugins.IResourceScope)
 MoDi.App.Contracts.Plugins.ServiceAccessException
   Constructor Void .ctor(MoDi.App.Contracts.Plugins.PluginFailureCode)
   Method MoDi.App.Contracts.Plugins.PluginFailureCode get_Code()

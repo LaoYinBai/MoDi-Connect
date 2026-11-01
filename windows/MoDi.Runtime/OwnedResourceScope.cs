@@ -5,7 +5,7 @@ namespace MoDi.Runtime;
 public enum ResourceScopeState { Active, Stopping, Stopped, Failed }
 
 /// <summary>Per-owner task/effect cleanup. No global lock or forced termination/hidden restart.</summary>
-public sealed class OwnedResourceScope : IResourceScope
+public sealed partial class OwnedResourceScope : IChildResourceScopeFactory
 {
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stopping = new();
@@ -18,10 +18,12 @@ public sealed class OwnedResourceScope : IResourceScope
     private Task? _stopTask;
     private Task? _requestStopTask;
 
-    public OwnedResourceScope(int maximumEntries = 256)
+    public OwnedResourceScope(int maximumEntries = 256) : this(maximumEntries, 0) { }
+    private OwnedResourceScope(int maximumEntries, int depth)
     {
         if (maximumEntries <= 0) throw new ArgumentOutOfRangeException(nameof(maximumEntries));
         _maximumEntries = maximumEntries;
+        _childDepth = depth;
     }
     public ResourceScopeState State { get { lock (_gate) return _state; } }
     public IReadOnlyList<Exception> WorkFailures { get { lock (_gate) return Array.AsReadOnly(_workFailures.ToArray()); } }

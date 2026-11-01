@@ -21,7 +21,7 @@ internal static class ServiceContractShape
     {
         if (!seen.Add(type)) return false;
         if (new[] { type }.Concat(type.GetInterfaces()).Any(item => IsManagementControl(item) || (item.IsInterface && item.Namespace == "MoDi.App.Contracts.Transports") ||
-            item == typeof(IServicePublisher) || item == typeof(IServiceResolver) || item == typeof(IResourceScope) ||
+            item == typeof(IServicePublisher) || item == typeof(IServiceResolver) || item == typeof(IResourceScope) || item == typeof(IChildResourceScope) ||
             item == typeof(IServiceConsumerContext) || item == typeof(IPluginContext) || item == typeof(IBusinessContext))) return true;
         return type.GenericTypeArguments.Any(item => HasAuthority(item, seen)) ||
             (type.HasElementType && HasAuthority(type.GetElementType()!, seen));

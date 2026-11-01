@@ -169,6 +169,41 @@ try {
 } finally { data.release() }
 ```
 
+## Child ownership scopes
+
+`context.Resources.CreateChild()` / `context.resources.createChild()` allocates an independent,
+parent-owned child. The optional `IChildResourceScopeFactory` is implemented by the real runtime;
+a scope from a limited test/alternative host can reject the extension explicitly. The returned
+`IChildResourceScope` exposes only its child's `Resources` and awaitable release (`DisposeAsync` /
+`release`). Those resources do not expose the parent's or host's Stop. Ordinary service contracts
+cannot return or borrow these ownership controls.
+
+Releasing one child cancels/joins only that child and detaches its parent registration **after
+successful cleanup**. Repeated session lifetimes therefore reclaim the long-lived parent's budget.
+Failure retains ownership and the same failed release result. Parent Stop still owns unreleased
+children, first invalidating them before joining dependent work. Cancelling a release waiter does
+not abandon cleanup/detachment. Children inherit the resource entry budget; nesting is bounded at
+32 levels. These are cooperative lifecycle limits, not a malicious-code or memory sandbox.
+
+Child work failure is local to that child: observe each `IOwnedWork.Completion` / `awaitCompletion`
+and apply the owning session/business error policy. Resource cleanup success means termination,
+not that its work succeeded. A child cannot implicitly mark another session or the whole plugin
+failed. Failed child cleanup is still surfaced when the parent later stops.
+
+```csharp
+await using var session = context.Resources.CreateChild();
+var work = session.Resources.Run(token => RunOwnedSessionAsync(token));
+await work.Completion; // Apply this session's recovery policy; release only this child.
+```
+
+```kotlin
+val session = context.resources.createChild()
+try {
+    val work = session.resources.launch { runOwnedSession() }
+    work.awaitCompletion()
+} finally { withContext(NonCancellable) { session.release() } }
+```
+
 ## Asynchronous service creation
 
 `IServicePublisher.PublishAsyncFactory<T>` / `publishAsyncFactory` registers a lazy async factory.

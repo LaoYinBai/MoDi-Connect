@@ -249,6 +249,13 @@ com.modi.connect.core.plugins.IBusinessInstance
   public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstance.stop(kotlin.coroutines.Continuation<? super kotlin.Unit>)
 com.modi.connect.core.plugins.IBusinessPlugin
   public abstract com.modi.connect.core.plugins.IBusinessInstance com.modi.connect.core.plugins.IBusinessPlugin.createInstance(com.modi.connect.core.plugins.IBusinessContext)
+com.modi.connect.core.plugins.IChildResourceScope
+  public abstract com.modi.connect.core.plugins.IResourceScope com.modi.connect.core.plugins.IChildResourceScope.getResources()
+  public abstract java.lang.Object com.modi.connect.core.plugins.IChildResourceScope.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+com.modi.connect.core.plugins.IChildResourceScopeFactory
+  public abstract com.modi.connect.core.plugins.IChildResourceScope com.modi.connect.core.plugins.IChildResourceScopeFactory.createChild()
+com.modi.connect.core.plugins.IChildResourceScopeKt
+  public static final com.modi.connect.core.plugins.IChildResourceScope com.modi.connect.core.plugins.IChildResourceScopeKt.createChild(com.modi.connect.core.plugins.IResourceScope)
 com.modi.connect.core.plugins.IHostControl
 com.modi.connect.core.plugins.IOwnedWork
   public abstract java.lang.Object com.modi.connect.core.plugins.IOwnedWork.awaitCompletion(kotlin.coroutines.Continuation<? super kotlin.Unit>)

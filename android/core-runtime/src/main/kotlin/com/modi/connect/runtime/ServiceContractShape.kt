@@ -40,7 +40,7 @@ internal object ServiceContractShape {
         if (!seen.add(type)) return false
         val cls = raw(type) ?: return false
         if ((cls.isInterface && cls.name.startsWith("com.modi.connect.core.transports.")) || cls in setOf(
-            IServicePublisher::class.java, IServiceResolver::class.java, IResourceScope::class.java,
+            IServicePublisher::class.java, IServiceResolver::class.java, IResourceScope::class.java, IChildResourceScope::class.java,
             IServiceConsumerContext::class.java, IPluginContext::class.java, IBusinessContext::class.java) || IHostControl::class.java.isAssignableFrom(cls)) return true
         return cls.genericInterfaces.any { authority(it, seen) } || arguments(type).any { authority(it, seen) }
     }
