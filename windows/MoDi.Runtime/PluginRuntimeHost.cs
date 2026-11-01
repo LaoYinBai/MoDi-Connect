@@ -8,7 +8,8 @@ public enum PluginRuntimeState { Registered, PendingRestart, Initializing, Initi
 public sealed record PluginRuntimeSnapshot(PluginId Id, PluginInstanceId InstanceId, bool Protected,
     PluginRuntimeState State, PluginFailure? Failure);
 public sealed record HostPluginDefinition(PluginManifest Manifest, Func<IPlugin> Create,
-    Func<CancellationToken, Task>? ReleaseImplementation = null, Func<CancellationToken, Task>? ReleaseCode = null);
+    Func<CancellationToken, Task>? ReleaseImplementation = null, Func<CancellationToken, Task>? ReleaseCode = null,
+    Func<IPlugin, IPluginContext, CancellationToken, Task>? AttachNative = null);
 
 /// <summary>
 /// Minimal controlled composition host. Definitions must come from admitted, immutable packages
@@ -49,6 +50,10 @@ public sealed class PluginRuntimeHost
     }
     public IReadOnlyList<PluginManifest> Declarations
     { get { lock (_gate) return Array.AsReadOnly(_entries.Values.Select(entry => entry.Definition.Manifest).ToArray()); } }
+    /// <summary>Native composition identity/lifecycle check; no implementation or mutation authority is exported.</summary>
+    public bool IsCurrentPlugin(PluginInstanceId instance)
+    { lock (_gate) return !_shuttingDown && _entries.Values.Any(entry => entry.Snapshot.InstanceId == instance &&
+        entry.Snapshot.State == PluginRuntimeState.Initialized && entry.Snapshot.Failure == null && entry.Resources?.State == ResourceScopeState.Active); }
 
     public void RegisterExternal(HostPluginDefinition definition, bool activateAtStartup = false)
     {
@@ -260,6 +265,9 @@ public sealed class PluginRuntimeHost
                         throw new InvalidDataException("Declared services were not implemented");
                     if (entry.Definition.Manifest.ProvidedServices.Any(service => !_services.HasPublished(entry.Snapshot.InstanceId, service.CapabilityId)))
                         throw new InvalidDataException("Declared service export is missing");
+                    if (entry.Definition.AttachNative != null)
+                        await entry.Definition.AttachNative(plugin, context, entry.InitializationCancellation.Token).ConfigureAwait(false);
+                    entry.InitializationCancellation.Token.ThrowIfCancellationRequested();
                     lock (_gate)
                     {
                         if (_shuttingDown || entry.Snapshot.State != PluginRuntimeState.Initializing)

@@ -15,6 +15,7 @@ namespace MoDi.Desktop.Composition;
 /// inventory is the only source used by the collectible loader. This is not a security sandbox.</summary>
 internal sealed class ManagedPluginBackend : IAsyncDisposable
 {
+    private readonly MoDi.Sessions.TransportRuntime _transports;
     internal PluginInventoryStore Inventory { get; }
     internal PluginImportCoordinator Imports { get; }
     internal RuntimePluginCatalogService Catalog { get; }
@@ -72,8 +73,9 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
         await host.InitializeAsync().ConfigureAwait(false);
     }
 
-    internal ManagedPluginBackend(string profile, PluginRuntimeHost host, IProtocolControl protocol)
+    internal ManagedPluginBackend(string profile, PluginRuntimeHost host, IProtocolControl protocol, MoDi.Sessions.TransportRuntime transports)
     {
+        _transports = transports;
         Inventory = new PluginInventoryStore(Path.Combine(profile, "nextcore2", "plugins"), "windows-managed");
         var manager = new PluginInstallationManager(host, Inventory, (prepared, token) =>
         {
@@ -100,7 +102,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
         Imports.ReviewChanged += Catalog.RecordReview;
     }
 
-    private static HostPluginDefinition CreateDefinition(PreparedPluginPackage prepared)
+    private HostPluginDefinition CreateDefinition(PreparedPluginPackage prepared)
     {
         var declaration = prepared.Package.Declaration;
         var snapshot = ManagedPackageSnapshot.Capture(Path.Combine(prepared.InventoryDirectory, "payload"), declaration.Files);
@@ -108,7 +110,8 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
         return new(declaration.Manifest,
             () => (loaded = ManagedPluginLoad.Create(snapshot, declaration.EntryAssembly, declaration.EntryType)).Plugin,
             token => loaded?.ReleasePluginAsync(token) ?? Task.CompletedTask,
-            token => loaded?.UnloadAsync(token) ?? Task.CompletedTask);
+            token => loaded?.UnloadAsync(token) ?? Task.CompletedTask,
+            (plugin, context, token) => _transports.AttachAsync(declaration.Manifest, plugin, context, token));
     }
 
     public async ValueTask DisposeAsync()

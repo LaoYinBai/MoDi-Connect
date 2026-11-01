@@ -30,6 +30,7 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
     internal PluginRuntimeHost Host { get; }
     internal PeerId LocalPeer { get; }
     internal IProtocolControl Protocol { get; }
+    internal MoDi.Sessions.TransportRuntime Transports { get; }
     internal MoDi.Sessions.SessionDirectoryPlugin SessionControl { get; }
     private readonly ManagedPluginBackend _plugins;
     internal IPluginImportCommands PluginImports => _plugins.Imports;
@@ -43,15 +44,18 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
         Peers = new PeerDirectory(memory: new StatePeerMemoryStore(state));
         Sessions = new(LocalPeer); Connections = new(Sessions);
         var protocol = new ApprovedProtocolPlugin(); Protocol = protocol;
+        Transports = new(IsCurrentPlugin);
         SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync);
         Host = new PluginRuntimeHost([
+            new(MoDi.Sessions.TransportRuntime.Declaration, () => Transports),
             new(PeerDirectoryPlugin.Declaration, () => new PeerDirectoryPlugin(Peers)),
             new(ApprovedProtocolPlugin.Declaration, () => protocol),
             new(MoDi.Sessions.SessionDirectoryPlugin.Declaration, () => SessionControl),
             new(PluginDataPlugin.Declaration, () => new PluginDataPlugin(id => OwnedDataPath(id, profile))),
         ]);
-        _plugins = new ManagedPluginBackend(profile, Host, Protocol);
+        _plugins = new ManagedPluginBackend(profile, Host, Protocol, Transports);
     }
+    private bool IsCurrentPlugin(PluginInstanceId instance) => Host.IsCurrentPlugin(instance);
     private PluginInstanceId CurrentProtocolOwner() => Host.Snapshots.Single(entry => entry.Id.Value == "core.protocol" && entry.State == PluginRuntimeState.Initialized).InstanceId;
     private Task RevokeCompanionBindingAsync(ProtocolSessionBinding binding, CancellationToken token) => _plugins.Companions.RevokeBindingAsync(binding, token);
     private string OwnedDataPath(PluginId id, string profile) => Host.Snapshots.Any(entry => entry.Id == id && entry.Protected)

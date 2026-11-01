@@ -122,12 +122,31 @@ public sealed class ProductPluginManagementTests
         Assert.False((await product.PluginCatalog.SetEnabledAsync(id.Value, true, CancellationToken.None)).IsSuccess);
         Assert.False((await product.PluginImports.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None)).IsSuccess);
     }
+    [Fact]
+    public async Task Reviewed_transport_package_is_attached_to_real_product_only_after_restart()
+    {
+        using var temp = TempDirectory.Create();
+        await using (var first = NextCoreProductComposition.Open(temp.Path))
+        {
+            await first.InitializeAsync(default);
+            var review = await first.PluginImports.ReviewLocalPackageAsync(Package(transport: true), default);
+            await Confirm(first, review);
+            Assert.Empty(first.Transports.GetProviders());
+        }
+        await using var restarted = NextCoreProductComposition.Open(temp.Path);
+        await restarted.InitializeAsync(default);
+        var provider = Assert.Single(restarted.Transports.GetProviders());
+        Assert.Equal("sample.fifth", provider.Id.Value);
+        Assert.Single(await restarted.Transports.DiscoverAsync(provider.Id, default));
+        Assert.False((await restarted.PluginCatalog.SetEnabledAsync("sample.product-local", false, default)).IsSuccess);
+        Assert.True(restarted.Host.CoreBootstrapSucceeded);
+    }
     private static async Task Confirm(NextCoreProductComposition product, PluginImportReview review)
     {
         var result = await product.PluginImports.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None);
         Assert.True(result.IsSuccess, ((MoDi.Runtime.PluginImportCoordinator)product.PluginImports).LastDiagnostic?.Diagnostic ?? result.ErrorCode);
     }
-    private static byte[] Package()
+    private static byte[] Package(bool transport = false)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root != null && !File.Exists(Path.Combine(root.FullName, "version.json"))) root = root.Parent;
@@ -137,8 +156,8 @@ public sealed class ProductPluginManagementTests
         var files = new[] { "MoDi.Probe.Local.dll", "MoDi.Probe.Private.dll" }.ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(output, name)));
         var manifest = JsonSerializer.SerializeToUtf8Bytes(new {
             schemaVersion = 1, id = "sample.product-local", publisher = "community.samples", version = "0.1.0", apiRange = "^0.1.7",
-            platform = "windows-managed", roles = new[] { "business" }, deployment = "single-end",
-            entry = new { assembly = "MoDi.Probe.Local", type = "MoDi.Samples.LocalPlugin" },
+            platform = "windows-managed", roles = new[] { transport ? "transport" : "business" }, deployment = "single-end",
+            entry = new { assembly = "MoDi.Probe.Local", type = transport ? "MoDi.Samples.LocalTransportPlugin" : "MoDi.Samples.LocalPlugin" },
             files = files.Select(pair => new { path = pair.Key, size = pair.Value.Length, sha256 = Convert.ToHexString(SHA256.HashData(pair.Value)) }),
         });
         using var memory = new MemoryStream();

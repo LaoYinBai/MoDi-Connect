@@ -15,7 +15,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Native package loading and trusted management. Same-UID DEX is not a malicious-code sandbox. */
-internal class AndroidPluginBackend(context: Context, profile: File, private val host: PluginRuntimeHost, protocol: IProtocolControl) : IPluginManagementCommands {
+internal class AndroidPluginBackend(context: Context, profile: File, private val host: PluginRuntimeHost, protocol: IProtocolControl, private val transports: com.modi.connect.sessions.TransportRuntime) : IPluginManagementCommands {
     private val context = context.applicationContext
     private val inventory = PluginInventoryStore(File(profile, "nextcore2/plugins"), "android-dex")
     private val owner = SupervisorJob()
@@ -89,7 +89,8 @@ internal class AndroidPluginBackend(context: Context, profile: File, private val
         return HostPluginDefinition(declaration.manifest,
             { DexPluginLoader.load(context, declaration.manifest.id, declaration.manifest.version, bytes, image.sha256, declaration.entryType)
                 .also { loaded = it }.plugin },
-            { loaded?.releaseImplementation() }, { loaded?.release() })
+            { loaded?.releaseImplementation() }, { loaded?.release() },
+            { plugin, pluginContext -> transports.attach(declaration.manifest, plugin, pluginContext) })
     }
 
     override suspend fun setEnabled(id: String, enabled: Boolean) = command {

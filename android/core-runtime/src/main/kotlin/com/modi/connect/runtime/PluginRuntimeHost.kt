@@ -10,7 +10,8 @@ enum class PluginRuntimeState { Registered, PendingRestart, Initializing, Initia
 data class PluginRuntimeSnapshot(val id: PluginId, val instanceId: PluginInstanceId, val protectedCore: Boolean,
     val state: PluginRuntimeState, val failure: PluginFailure? = null)
 data class HostPluginDefinition(val manifest: PluginManifest, val create: () -> IPlugin,
-    val releaseImplementation: (suspend () -> Unit)? = null, val releaseCode: (suspend () -> Unit)? = null)
+    val releaseImplementation: (suspend () -> Unit)? = null, val releaseCode: (suspend () -> Unit)? = null,
+    val attachNative: (suspend (IPlugin, IPluginContext) -> Unit)? = null)
 
 /** Controlled, admitted composition only. Core authority comes from the host, never role claims.
  * Bootstrap success is not application/peer/protocol Ready. Production adoption is a later slice. */
@@ -26,6 +27,11 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
     private val observableSnapshots = MutableStateFlow<List<PluginRuntimeSnapshot>>(emptyList())
     val snapshotChanges = observableSnapshots.asStateFlow()
     val declarations: List<PluginManifest> get() = synchronized(gate) { entries.values.map { it.definition.manifest } }
+    /** Native identity/lifetime check; it exports no implementation or mutation authority. */
+    fun isCurrentPlugin(instance: PluginInstanceId): Boolean = synchronized(gate) {
+        !shuttingDown && entries.values.any { it.snapshot.instanceId == instance && it.snapshot.state == PluginRuntimeState.Initialized &&
+            it.snapshot.failure == null && it.resources?.state == ResourceScopeState.Active }
+    }
     private fun publishSnapshots() = synchronized(gate) { observableSnapshots.value = entries.values.sortedBy { it.definition.manifest.id.value }.map { it.snapshot } }
 
     init {
@@ -216,6 +222,8 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
                 check(entry.definition.manifest.providedServices.filterNotNull().all { services.hasPublished(instanceId, it.capabilityId) }) {
                     "Declared service export was not published"
                 }
+                entry.definition.attachNative?.invoke(plugin, context)
+                currentCoroutineContext().ensureActive()
                 synchronized(gate) {
                     if (shuttingDown || entry.snapshot.state != PluginRuntimeState.Initializing) throw CancellationException("Initialization invalidated")
                     entry.snapshot = entry.snapshot.copy(state = PluginRuntimeState.Initialized)

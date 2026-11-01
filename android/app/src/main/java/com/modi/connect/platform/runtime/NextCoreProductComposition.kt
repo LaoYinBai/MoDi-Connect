@@ -20,10 +20,12 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val sessions = SessionRegistry(localPeer)
     val connections = ConnectionLeasePool(sessions)
     val protocol = ApprovedProtocolPlugin()
+    val transports: TransportRuntime = TransportRuntime { host.isCurrentPlugin(it) }
     val sessionControl: SessionDirectoryPlugin = SessionDirectoryPlugin(sessions, connections, protocol,
         { host.snapshots.single { it.id.value == "core.protocol" && it.state == PluginRuntimeState.Initialized }.instanceId },
         { binding -> plugins?.companions?.revokeBinding(binding); Unit })
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
+        HostPluginDefinition(TransportRuntime.declaration, { transports }),
         HostPluginDefinition(PeerDirectoryPlugin.declaration, { PeerDirectoryPlugin(peers) }),
         HostPluginDefinition(ApprovedProtocolPlugin.declaration, { protocol }),
         HostPluginDefinition(SessionDirectoryPlugin.declaration, { sessionControl }),
@@ -33,7 +35,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
         } }),
     ))
     private val gate = Any()
-    private val plugins = context?.let { AndroidPluginBackend(it, profile, host, protocol) }
+    private val plugins = context?.let { AndroidPluginBackend(it, profile, host, protocol, transports) }
     val pluginImports get() = checkNotNull(plugins) { "Native Context is required for DEX management" }.imports
     val pluginManagement get() = checkNotNull(plugins) { "Native Context is required for DEX management" }
     val pluginCompanions: com.modi.connect.core.plugins.IPluginCompanionCommands

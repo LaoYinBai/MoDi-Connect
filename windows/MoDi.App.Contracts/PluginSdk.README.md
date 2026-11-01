@@ -291,3 +291,7 @@ Android respects app/POST_NOTIFICATIONS/channel permission; see
 Current tests use controlled OS submission delegates. Real OS delivery/installer registration and
 NextCore production recovery producer wiring remain unverified/deferred; legacy reconnect logic is
 not silently replaced and missing protocol admission is not bypassed.
+
+### Native transport role attachment
+
+A reviewed transport package is selected at restart; its actual ITransport and optional discovery/connector/listener roles attach through the native host after initialization. Provider IDs remain open-ended. Ordinary service publication cannot lend these native controls to a business plugin. Registration and passive discovery never connect or authenticate. The protected transport registry owns each transferred physical handle; listener cancellation closes unclaimed buffered handles but does not close handles already handed to a Session. Cleanup failure keeps ownership and makes that provider unavailable. This cooperative lifetime contract is not a malicious-code sandbox.

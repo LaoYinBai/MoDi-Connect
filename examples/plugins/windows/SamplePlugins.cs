@@ -73,3 +73,17 @@ public sealed class PeerPlugin : IPlugin, IBusinessPlugin
         { Snapshot = Snapshot with { State = BusinessInstanceState.Stopped }; return Task.CompletedTask; }
     }
 }
+
+// Self-authored SDK fixture: an open-ended provider, not a production network implementation.
+public sealed class LocalTransportPlugin : IPlugin, MoDi.App.Contracts.Transports.ITransport,
+    MoDi.App.Contracts.Transports.ITransportDiscovery
+{
+    public MoDi.App.Contracts.Transports.TransportProviderDescriptor Descriptor { get; } = new(
+        MoDi.App.Contracts.Plugins.TransportProviderId.Parse("sample.fifth"),
+        MoDi.App.Contracts.Transports.TransportDeliveryMode.Message, 4096);
+    public Task InitializeAsync(IPluginContext context, CancellationToken token) => Task.CompletedTask;
+    public Task ReleaseAsync(CancellationToken token) => Task.CompletedTask;
+    public Task<IReadOnlyList<MoDi.App.Contracts.Transports.TransportObservation>> DiscoverAsync(CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<MoDi.App.Contracts.Transports.TransportObservation>>([
+            new(MoDi.App.Contracts.Connectivity.TransportEndpoint.Parse("opaque:example"), "SDK fixture")]);
+}
