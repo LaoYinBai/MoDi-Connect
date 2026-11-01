@@ -31,6 +31,22 @@ Only the protocol plugin references owner-approved binary artifacts. Business pl
 
 ## Current approved artifact
 
+### Native byte-use ownership
+
+`ConnectionLeasePool.ConnectionOwner.AcquireProtocolUsageAsync` / `acquireProtocolUsage` binds a
+real registered physical connection to the registry's exact local/remote Peer, Session and binding
+generation. It grants one native protocol I/O owner per physical lifetime, never one reader per
+business. Writes are serialized and a second concurrent reader is rejected. The older opaque frame
+scheduler cannot run alongside that protocol owner. A failed attempt needs cleanup/new physical
+ownership; it cannot reuse the same byte engine with an ambiguous old generation.
+
+This port is not authentication. Only the approved protocol may grant a business Channel. The protocol
+usage and every business usage have separate resource scopes: releasing one leaves other usages
+alive. Last release/native shutdown closes the transport, cancels and drains owned I/O, then clears
+bindings; a failed close retains failure and forbids reuse. Cancellation of an await does not abandon
+the retained close task. Protocol/session consumers and production entry adoption are later takeover
+slices; existence of this handle alone does not mean a real peer/session has been authenticated.
+
 The source tree currently approves Protocol 0.1.1. Build verification checks vendored/resolved
 NuGet/JVM bytes and legal/provenance metadata; the plugin executes the actual public binary codec
 with bounded local bytes. This self-check does not connect, send HELLO, authenticate or grant channels.

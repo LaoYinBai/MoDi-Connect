@@ -4,6 +4,7 @@ import com.modi.connect.core.connectivity.PeerId
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.sessions.*
 import com.modi.connect.core.transports.*
+import com.modi.connect.core.protocols.*
 import kotlinx.coroutines.*
 import java.util.UUID
 
@@ -57,16 +58,64 @@ class ConnectionLeasePool(private val sessions: SessionRegistry) {
         private var schedulerTotal = 0
         private var schedulerLaneBudget = 0
         private var revocation: PluginFailure? = null
+        private var protocolUse: ProtocolByteUsage? = null
+        private var protocolIssued = false
 
         /** Core composition only. Not a Channel/authorization grant; one sender per physical owner. */
         fun getOrCreateFrameScheduler(totalBudgetBytes: Int, perLaneBudgetBytes: Int): OpaqueFrameScheduler = synchronized(pool.gate) {
-            check(pool.shutdown == null && phase == ConnectionOwnerPhase.Active && wire.state == TransportConnectionState.Connected) { "Connection resource owner unavailable" }
+            check(pool.shutdown == null && phase == ConnectionOwnerPhase.Active && wire.state == TransportConnectionState.Connected && !protocolIssued) { "Connection resource owner unavailable" }
             scheduler?.let {
                 check(schedulerTotal == totalBudgetBytes && schedulerLaneBudget == perLaneBudgetBytes) { "Shared connection scheduler policy conflict" }
                 return@synchronized it
             }
             OpaqueFrameScheduler(wire, totalBudgetBytes, perLaneBudgetBytes).also {
                 scheduler = it; schedulerTotal = totalBudgetBytes; schedulerLaneBudget = perLaneBudgetBytes
+            }
+        }
+
+        /** Native protocol owner only. One reader/serialized writer per physical connection, not a business Channel. */
+        suspend fun acquireProtocolUsage(resources: IResourceScope, session: SessionRegistry.SessionHandle, owner: PluginInstanceId): IProtocolConnectionUsage {
+            val use = synchronized(pool.gate) {
+                val snapshot = session.getSnapshot()
+                check(pool.shutdown == null && phase == ConnectionOwnerPhase.Active && wire.state == TransportConnectionState.Connected &&
+                    pool.sessions.owns(session) && pool.owners[id] === this && snapshot.remotePeer == peer &&
+                    snapshot.phase in listOf(PeerSessionPhase.Created, PeerSessionPhase.TransportBound) && owner.value != UUID(0, 0) &&
+                    !protocolIssued && scheduler == null) { "Unavailable or already assigned protocol byte owner" }
+                val binding = bindings[session] ?: session.bindConnection(peer, id, descriptor.id).also { bindings[session] = it }
+                lateinit var value: ProtocolByteUsage
+                value = ProtocolByteUsage(owner, ProtocolSessionBinding(snapshot.localPeer, snapshot.remotePeer, snapshot.id, id, binding.snapshot.bindingGeneration),
+                    descriptor, wire, {
+                        synchronized(pool.gate) { protocolUse === value && phase == ConnectionOwnerPhase.Active &&
+                            wire.state == TransportConnectionState.Connected && pool.sessions.owns(session) && session.getSnapshot().phase == PeerSessionPhase.TransportBound }
+                    }, { startProtocolRelease(it, session).await() })
+                protocolUse = value; protocolIssued = true; value
+            }
+            try { resources.defer { use.release() }; return use }
+            catch (registration: Exception) {
+                withContext(NonCancellable) { try { use.release() } catch (cleanup: Exception) { registration.addSuppressed(cleanup) } }
+                throw registration
+            }
+        }
+        private fun startProtocolRelease(use: ProtocolByteUsage, session: SessionRegistry.SessionHandle): Deferred<Unit> = synchronized(pool.gate) {
+            use.markClosing()
+            use.releaseOperation ?: run {
+                val root = SupervisorJob()
+                CoroutineScope(root + Dispatchers.Default).async(start = CoroutineStart.LAZY) {
+                    try {
+                        use.cancelIo()
+                        var cleanup = synchronized(pool.gate) { close ?: if (active.isEmpty()) beginClose() else null }
+                        cleanup?.await() // Native close may be required to unblock the last reader.
+                        use.drain()
+                        cleanup = synchronized(pool.gate) {
+                            if (protocolUse === use) {
+                                protocolUse = null
+                                if (active.none { it.session === session }) bindings.remove(session)?.let(session::unbindConnection)
+                            }
+                            close ?: if (active.isEmpty()) beginClose() else null
+                        }
+                        cleanup?.await(); Unit
+                    } finally { root.complete() }
+                }.also { use.releaseOperation = it; it.start() }
             }
         }
 
@@ -114,12 +163,15 @@ class ConnectionLeasePool(private val sessions: SessionRegistry) {
         }
         private suspend fun closeCore() {
             try {
+                val protocol = synchronized(pool.gate) { protocolUse?.also { it.markClosing() } }
+                protocol?.cancelIo()
                 wire.close()
+                protocol?.drain()
                 schedulerClose?.await()
                 check(wire.state == TransportConnectionState.Closed) { "Transport did not confirm Closed after cleanup" }
                 synchronized(pool.gate) {
                     bindings.forEach { (session, binding) -> session.unbindConnection(binding) }
-                    bindings.clear(); phase = ConnectionOwnerPhase.Closed
+                    bindings.clear(); phase = ConnectionOwnerPhase.Closed; protocolUse = null
                     pending.forEach { it.phase = if (it.failure == null) ConnectionUsePhase.Released else ConnectionUsePhase.Revoked }
                     pending.clear()
                     if (pool.owners[id] === this) pool.owners.remove(id)
@@ -137,8 +189,9 @@ class ConnectionLeasePool(private val sessions: SessionRegistry) {
             use.releaseOperation?.let { return@synchronized it }
             if (use.phase == ConnectionUsePhase.Active) {
                 active.remove(use)
-                if (active.isNotEmpty()) {
-                    if (active.none { it.session === use.session }) bindings.remove(use.session)?.let(use.session::unbindConnection)
+                if (active.isNotEmpty() || protocolUse?.isClosing == false) {
+                    if (active.none { it.session === use.session } && protocolUse?.binding?.sessionId != use.session.getSnapshot().id)
+                        bindings.remove(use.session)?.let(use.session::unbindConnection)
                     use.phase = ConnectionUsePhase.Released
                     return@synchronized CompletableDeferred(snapshot(use)).also { use.releaseOperation = it }
                 }

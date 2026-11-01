@@ -7,7 +7,7 @@ namespace MoDi.Sessions;
 
 /// <summary>Core resource owner. Only registered transports are closed; a usage handle cannot close another usage.
 /// No Connect/Pair/discovery/protocol implementation is called here. IDs are correlation, not authorization grants.</summary>
-public sealed class ConnectionLeasePool(SessionRegistry sessions)
+public sealed partial class ConnectionLeasePool(SessionRegistry sessions)
 {
     private readonly SessionRegistry _sessions = sessions;
     private readonly object _gate = new();
@@ -50,7 +50,7 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
             var owner = new ConnectionOwner(this, peer, connection, id, descriptor); _owners.Add(id, owner); return owner;
         }
     }
-    public sealed class ConnectionOwner
+    public sealed partial class ConnectionOwner
     {
         private readonly ConnectionLeasePool _pool;
         private readonly PeerId _peer;
@@ -73,7 +73,7 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
         {
             lock (_pool._gate)
             {
-                if (_pool._shutdown != null || _phase != ConnectionOwnerPhase.Active || _wire.State != TransportConnectionState.Connected)
+                if (_pool._shutdown != null || _phase != ConnectionOwnerPhase.Active || _wire.State != TransportConnectionState.Connected || _protocolIssued)
                     throw new InvalidOperationException("Connection resource owner is unavailable");
                 if (_scheduler != null)
                 {
@@ -135,13 +135,17 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
         {
             try
             {
+                ProtocolUsage? protocol;
+                lock (_pool._gate) { protocol = _protocolUse; if (protocol != null) protocol.Closing = true; }
+                if (protocol != null) await protocol.CancelAsync().ConfigureAwait(false);
                 await _wire.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+                if (protocol != null) await protocol.DrainAsync().ConfigureAwait(false);
                 if (_schedulerClose != null) await _schedulerClose.ConfigureAwait(false);
                 if (_wire.State != TransportConnectionState.Closed) throw new InvalidOperationException("Transport did not confirm Closed after cleanup");
                 lock (_pool._gate)
                 {
                     foreach (var pair in _bindings) pair.Key.UnbindConnection(pair.Value);
-                    _bindings.Clear(); _phase = ConnectionOwnerPhase.Closed;
+                    _bindings.Clear(); _phase = ConnectionOwnerPhase.Closed; _protocolUse = null;
                     foreach (var use in _pending) use.Phase = use.Failure == null ? ConnectionUsePhase.Released : ConnectionUsePhase.Revoked;
                     _pending.Clear();
                     if (_pool._owners.TryGetValue(_id, out var current) && current == this) _pool._owners.Remove(_id);
@@ -166,9 +170,10 @@ public sealed class ConnectionLeasePool(SessionRegistry sessions)
                 if (use.Phase == ConnectionUsePhase.Active)
                 {
                     _active.Remove(use);
-                    if (_active.Count > 0)
+                    if (_active.Count > 0 || _protocolUse is { Closing: false })
                     {
-                        if (!_active.Any(other => other.Session == use.Session) && _bindings.Remove(use.Session, out var binding)) use.Session.UnbindConnection(binding);
+                        if (!_active.Any(other => other.Session == use.Session) && _protocolUse?.Session != use.Session &&
+                            _bindings.Remove(use.Session, out var binding)) use.Session.UnbindConnection(binding);
                         use.Phase = ConnectionUsePhase.Released;
                         return use.Release = Task.FromResult(Snapshot(use));
                     }
