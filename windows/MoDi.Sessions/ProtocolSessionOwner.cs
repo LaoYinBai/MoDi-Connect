@@ -7,11 +7,12 @@ namespace MoDi.Sessions;
 /// <summary>Native owner of one two-party protocol session. The caller must obtain its physical connection
 /// through a confirmed target/listener policy; this consumer never discovers, connects, pairs or decodes wire.
 /// It creates its own topology handle, so stopping it cannot close another session's topology.</summary>
-public sealed class ProtocolSessionOwner
+public sealed partial class ProtocolSessionOwner
 {
     private readonly object _gate = new();
     private readonly SessionRegistry.SessionHandle _session;
     private readonly IProtocolControl _protocol;
+    private readonly ConnectionLeasePool.ConnectionOwner _connection;
     private readonly Func<ProtocolSessionBinding, CancellationToken, Task> _revokeCompanions;
     private readonly CancellationTokenSource _lifetime = new();
     private IProtocolConnectionUsage? _bytes;
@@ -19,9 +20,9 @@ public sealed class ProtocolSessionOwner
     private Task? _opening, _monitor, _close;
     private bool _closing, _closed;
     private PluginFailure? _failure;
-    private ProtocolSessionOwner(SessionRegistry.SessionHandle session, IProtocolControl protocol,
+    private ProtocolSessionOwner(SessionRegistry.SessionHandle session, ConnectionLeasePool.ConnectionOwner connection, IProtocolControl protocol,
         Func<ProtocolSessionBinding, CancellationToken, Task> revokeCompanions)
-    { _session = session; _protocol = protocol; _revokeCompanions = revokeCompanions; }
+    { _session = session; _connection = connection; _protocol = protocol; _revokeCompanions = revokeCompanions; }
 
     public static async Task<ProtocolSessionOwner> OpenAsync(SessionRegistry sessions, ConnectionLeasePool.ConnectionOwner connection,
         PeerId remote, PluginInstanceId sessionOwner, PluginInstanceId protocolOwner, IProtocolControl protocol, IResourceScope resources,
@@ -30,7 +31,7 @@ public sealed class ProtocolSessionOwner
         ArgumentNullException.ThrowIfNull(sessions); ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(protocol); ArgumentNullException.ThrowIfNull(resources); ArgumentNullException.ThrowIfNull(revokeCompanions);
         cancellationToken.ThrowIfCancellationRequested();
-        var owner = new ProtocolSessionOwner(sessions.Open(remote, sessionOwner), protocol, revokeCompanions);
+        var owner = new ProtocolSessionOwner(sessions.Open(remote, sessionOwner), connection, protocol, revokeCompanions);
         lock (owner._gate) owner._opening = Task.Run(() => owner.OpenCoreAsync(connection, protocolOwner, resources, cancellationToken));
         try { await owner._opening.ConfigureAwait(false); lock (owner._gate) if (owner._closing) throw new InvalidOperationException("Session was revoked during initialization"); return owner; }
         catch (Exception opening)
@@ -107,6 +108,7 @@ public sealed class ProtocolSessionOwner
         if (_monitor != null) try { await _monitor.ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
         if (_bytes != null)
             try { await _revokeCompanions(_bytes.Binding, CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
+        failures.AddRange(await CloseChannelsAsync().ConfigureAwait(false));
         if (_lease != null) try { await _lease.CloseAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
         if (_bytes != null) try { await _bytes.ReleaseAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
         if (failures.Count > 0)

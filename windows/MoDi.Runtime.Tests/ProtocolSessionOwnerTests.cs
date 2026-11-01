@@ -79,7 +79,7 @@ public sealed class ProtocolSessionOwnerTests
             PluginInstanceId.New(), PluginInstanceId.New(), protocol, scope, (_, _) => Task.CompletedTask, default);
         protocol.Authority = false; Assert.Equal(ProtocolSessionPhase.Revoked, owner.GetSnapshot().Phase); await scope.StopAsync(default);
     }
-    private sealed class Protocol : IProtocolControl
+    internal sealed class Protocol : IProtocolControl
     {
         public bool Missing, WrongBinding; public bool Authority = true; public SessionLease? Lease; public TaskCompletionSource? Opening;
         public ProtocolAvailability GetSnapshot() => new("test-only", "test-only", "test-only", []);
@@ -91,20 +91,39 @@ public sealed class ProtocolSessionOwnerTests
             return Lease = new(WrongBinding ? binding with { ExpectedPeer = PeerId.Parse("wrong") } : binding, usage);
         }
     }
-    private sealed class SessionLease(ProtocolSessionBinding binding, IProtocolConnectionUsage usage) : IProtocolSessionLease
+    internal sealed class SessionLease(ProtocolSessionBinding binding, IProtocolConnectionUsage usage) : IProtocolSessionLease
     {
         private ProtocolSessionSnapshot _snapshot = new(binding, ProtocolSessionPhase.Authenticated, []);
         private readonly Channel<ProtocolSessionSnapshot> _events = System.Threading.Channels.Channel.CreateUnbounded<ProtocolSessionSnapshot>();
         public int Closes; public bool FailClose;
+        public readonly List<TestChannel> Channels = [];
+        public bool WrongChannel;
         public ProtocolSessionSnapshot GetSnapshot() => _snapshot;
         public IAsyncEnumerable<ProtocolSessionSnapshot> WatchAsync(CancellationToken token) => _events.Reader.ReadAllAsync(token);
         public void Revoke() { _snapshot = _snapshot with { Phase = ProtocolSessionPhase.Revoked }; _events.Writer.TryWrite(_snapshot); }
         public Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
-            CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken token) => throw new NotSupportedException("Lifecycle fixture only");
+            CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken token)
+        {
+            var lane = new TestChannel(WrongChannel ? request with { Id = BusinessInstanceId.New() } : request, binding.SessionId, channel);
+            Channels.Add(lane); return Task.FromResult<IChannelLease>(lane);
+        }
         public async Task CloseAsync(CancellationToken token) { Closes++; if (FailClose) throw new IOException("Synthetic protocol close failure");
             _snapshot = _snapshot with { Phase = ProtocolSessionPhase.Closed }; _events.Writer.TryComplete(); await usage.ReleaseAsync(token); }
     }
-    private sealed class Wire : ITransportConnection
+    internal sealed class TestChannel(BusinessInstanceRequest request, SessionId session, ChannelId channel) : IChannelMessageLease
+    {
+        public BusinessInstanceId OwnerId => request.Id;
+        public ExecutionGeneration Generation => request.Generation;
+        public SessionId SessionId => session;
+        public ChannelId ChannelId => channel;
+        public int Sends, Releases; public bool FailRelease;
+        public Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken token) { token.ThrowIfCancellationRequested(); Sends++; return Task.CompletedTask; }
+        public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync([EnumeratorCancellation] CancellationToken token) { yield return new byte[] { 42 }; await Task.CompletedTask; }
+        public async IAsyncEnumerable<ChannelMessage> ReceiveMessagesAsync([EnumeratorCancellation] CancellationToken token)
+        { yield return new(new byte[] { 42 }, ChannelSequence.From(22, 16)); await Task.CompletedTask; }
+        public Task ReleaseAsync(CancellationToken token) { Releases++; if (FailRelease) throw new IOException("Synthetic channel release failure"); return Task.CompletedTask; }
+    }
+    internal sealed class Wire : ITransportConnection
     {
         public ConnectionId Id { get; } = ConnectionId.New();
         public TransportProviderDescriptor Descriptor { get; } = new(TransportProviderId.Parse("test.wan"), TransportDeliveryMode.ByteStream, 4096);

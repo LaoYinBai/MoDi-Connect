@@ -79,10 +79,34 @@ companion revocation hook, closes the protocol lease, releases its byte usage an
 topology only after convergence. The state reader signals a retained close task without joining
 itself. Caller cancellation does not abandon owned cleanup.
 
-These native lifecycle consumers are being integrated in C04; business Channel brokerage, confirmed
-target/listener dispatch, full product wiring and pairing/invitation consumption are still subsequent
+These native consumers are being integrated in C04; confirmed target/listener dispatch,
+full product wiring and pairing/invitation consumption are still subsequent
 parts. Controlled test leases prove the application contract, not the existence of a new approved
 binary, a new handshake or real cross-device authentication.
+
+### Business Channel binding
+
+The native session owner now brokers `OpenChannelAsync` / `openChannel` using a host-created business
+request and its own resource scope. It reserves topology (not business Ready), acquires a separate
+physical usage, awaits the approved protocol channel, verifies owner/Session/Channel/generation and
+returns only the SDK Channel surface. Wrong peer scopes are rejected before protocol calls. A foreign
+returned identity grants **no release authority**: only local reservations/usages are undone and the
+owning protocol session is quarantined; an unchecked handle is never disposed as convenient cleanup.
+
+Send-only/receive-only direction is enforced before I/O. Raw and structured receive views share one
+consumer slot. `IChannelMessageLease` is present only when the actual protocol supplied that facet;
+payload/sequence are forwarded without invented sequence numbers. Stale/live-revoked handles fail.
+Release cancels/joins this channel's I/O, releases this protocol channel and business usage, then
+detaches this exact business generation. It never closes the shared Session. Failed cleanup retains
+the binding; a completed old generation cannot detach its replacement. Whole Session close joins
+pending opens and drains all of its Channels before closing its protocol lease/byte usage.
+
+The product/service-resolver wiring still follows this consumer slice. In particular, service
+creation must be truly asynchronous when it negotiates a Channel; no synchronous blocking wrapper
+may fake an already granted lease. An ordinary resolver proxy typed as `IChannelLease` need not keep
+an optional message facet, so the audio/provider integration must select a supported explicit service
+contract rather than assuming a cast survives that proxy. These are application integration gates
+before handing off the next protocol, not claims that production audio has migrated already.
 
 ## Next approved delivery
 

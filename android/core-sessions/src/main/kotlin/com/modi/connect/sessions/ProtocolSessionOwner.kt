@@ -1,6 +1,8 @@
 package com.modi.connect.sessions
 
 import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.connectivity.ChannelId
+import com.modi.connect.core.channels.*
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.protocols.*
 import kotlinx.coroutines.*
@@ -8,7 +10,7 @@ import kotlinx.coroutines.flow.collect
 
 /** Native consumer of one two-party protocol session, never discovery/connect/pair or wire decoding.
  * Caller obtains the physical owner through confirmed-target/listener policy. Own topology, not another Session's. */
-class ProtocolSessionOwner private constructor(private val session: SessionRegistry.SessionHandle,
+class ProtocolSessionOwner private constructor(private val session: SessionRegistry.SessionHandle, connection: ConnectionLeasePool.ConnectionOwner,
     private val protocol: IProtocolControl, private val revokeCompanions: suspend (ProtocolSessionBinding) -> Unit) {
     private val gate = Any()
     private val lifetime = Job()
@@ -19,12 +21,14 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
     private var closing: Deferred<Unit>? = null
     private var closed = false
     private var failure: PluginFailure? = null
+    private val channels = ProtocolSessionChannels(session, connection, ::channelAuthority,
+        { diagnostic -> synchronized(gate) { failure = PluginFailure(PluginFailureCode.InternalFailure, diagnostic) } }, lifetime)
     companion object {
         suspend fun open(sessions: SessionRegistry, connection: ConnectionLeasePool.ConnectionOwner, remote: PeerId,
             sessionOwner: PluginInstanceId, protocolOwner: PluginInstanceId, protocol: IProtocolControl, resources: IResourceScope,
             revokeCompanions: suspend (ProtocolSessionBinding) -> Unit): ProtocolSessionOwner {
             currentCoroutineContext().ensureActive()
-            val owner = ProtocolSessionOwner(sessions.open(remote, sessionOwner), protocol, revokeCompanions)
+            val owner = ProtocolSessionOwner(sessions.open(remote, sessionOwner), connection, protocol, revokeCompanions)
             val task = synchronized(owner.gate) {
                 owner.operation { owner.openCore(connection, protocolOwner, resources) }.also { owner.opening = it }
             }
@@ -38,6 +42,15 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
             }
         }
     }
+    private fun channelAuthority(): ChannelAuthority = synchronized(gate) {
+        val use = bytes; val active = lease
+        check(closing == null && !closed && failure == null && use?.isActive == true && active != null && protocol.isCurrentAuthenticated(use.binding)) {
+            "Current protocol Channel authority unavailable"
+        }
+        ChannelAuthority(use.binding, active)
+    }
+    suspend fun openChannel(owner: PluginInstanceId, request: BusinessInstanceRequest, channel: ChannelId, purpose: CapabilityId,
+        direction: ChannelFlowDirection, resources: IResourceScope): IChannelLease = channels.open(owner, request, channel, purpose, direction, resources)
     private fun operation(body: suspend () -> Unit): Deferred<Unit> {
         val root = SupervisorJob()
         return CoroutineScope(root + Dispatchers.Default).async(start = CoroutineStart.LAZY) {
@@ -102,6 +115,7 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
         opening?.let { try { it.await() } catch (_: Exception) { /* Startup error is separate from cleanup. */ } }
         monitor?.let { try { it.await() } catch (error: Exception) { failures.add(error) } }
         bytes?.let { try { revokeCompanions(it.binding) } catch (error: Exception) { failures.add(error) } }
+        failures.addAll(channels.closeAll())
         lease?.let { try { it.close() } catch (error: Exception) { failures.add(error) } }
         bytes?.let { try { it.release() } catch (error: Exception) { failures.add(error) } }
         if (failures.isNotEmpty()) {

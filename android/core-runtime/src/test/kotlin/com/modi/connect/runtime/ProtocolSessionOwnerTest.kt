@@ -59,7 +59,7 @@ class ProtocolSessionOwnerTest {
         assertEquals(PluginFailureCode.CleanupIncomplete, owner.getSnapshot().failure!!.code)
         assertEquals(1, sessions.getSnapshot().sessions.size); assertTrue(runCatching { scope.stop() }.isFailure)
     } }
-    private class Protocol : IProtocolControl {
+    internal class Protocol : IProtocolControl {
         var missing = false; var wrongBinding = false; var authority = true; var lease: Lease? = null; var opening: CompletableDeferred<Unit>? = null
         override fun getSnapshot() = ProtocolAvailability("test-only", "test-only", "test-only", emptyList())
         override fun isCurrentAuthenticated(binding: ProtocolSessionBinding) = authority && lease?.getSnapshot()?.let { it.binding == binding && it.phase == ProtocolSessionPhase.Authenticated } == true
@@ -69,19 +69,31 @@ class ProtocolSessionOwnerTest {
             return Lease(if (wrongBinding) binding.copy(expectedPeer = PeerId.parse("wrong")) else binding, usage).also { lease = it }
         }
     }
-    private class Lease(binding: ProtocolSessionBinding, private val usage: IProtocolConnectionUsage) : IProtocolSessionLease {
+    internal class Lease(private val binding: ProtocolSessionBinding, private val usage: IProtocolConnectionUsage) : IProtocolSessionLease {
         @Volatile private var snapshot = ProtocolSessionSnapshot(binding, ProtocolSessionPhase.Authenticated, emptyList())
         private val events = Channel<ProtocolSessionSnapshot>(Channel.UNLIMITED)
         var closes = 0; var failClose = false
+        var wrongChannel = false; val channels = mutableListOf<TestChannel>()
         override fun getSnapshot() = snapshot
         override fun watch(): Flow<ProtocolSessionSnapshot> = events.receiveAsFlow()
         fun revoke() { snapshot = ProtocolSessionSnapshot(snapshot.binding, ProtocolSessionPhase.Revoked, emptyList()); events.trySend(snapshot) }
         override suspend fun openChannel(owner: PluginInstanceId, request: BusinessInstanceRequest, channel: ChannelId, purpose: CapabilityId,
-            direction: ChannelFlowDirection, resources: IResourceScope): IChannelLease = error("Lifecycle fixture only")
+            direction: ChannelFlowDirection, resources: IResourceScope): IChannelLease =
+            TestChannel(if (wrongChannel) request.copy(id = BusinessInstanceId.new()) else request, binding.sessionId, channel).also { channels.add(it) }
         override suspend fun close() { closes++; if (failClose) throw java.io.IOException("Synthetic protocol close failure");
             snapshot = ProtocolSessionSnapshot(snapshot.binding, ProtocolSessionPhase.Closed, emptyList()); events.close(); usage.release() }
     }
-    private class Wire : ITransportConnection {
+    internal class TestChannel(private val request: BusinessInstanceRequest, override val sessionId: SessionId,
+        override val channelId: ChannelId) : IChannelMessageLease {
+        override val ownerId get() = request.id
+        override val generation get() = request.generation
+        var sends = 0; var releases = 0; var failRelease = false
+        override suspend fun send(payload: ByteArray) { currentCoroutineContext().ensureActive(); sends++ }
+        override fun receive(): Flow<ByteArray> = flowOf(byteArrayOf(42))
+        override fun receiveMessages(): Flow<ChannelMessage> = flowOf(ChannelMessage(byteArrayOf(42), ChannelSequence.from(22uL, 16)))
+        override suspend fun release() { releases++; if (failRelease) throw java.io.IOException("Synthetic channel release failure") }
+    }
+    internal class Wire : ITransportConnection {
         override val id = ConnectionId.new()
         override val descriptor = TransportProviderDescriptor(TransportProviderId.parse("test.wan"), TransportDeliveryMode.ByteStream, 4096)
         override var state = TransportConnectionState.Connected; var closes = 0
