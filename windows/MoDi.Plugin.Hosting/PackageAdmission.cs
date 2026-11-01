@@ -3,7 +3,7 @@ using MoDi.App.Contracts.Plugins;
 
 namespace MoDi.Plugin.Hosting;
 
-public enum PluginSourceKind { GitHubRepository, NpmPackage }
+public enum PluginSourceKind { GitHubRepository, NpmPackage, LocalFile }
 
 /// <summary>Canonical user-selected source identity, NOT a cryptographic publisher-authenticity assertion.</summary>
 public sealed record PluginSource
@@ -15,6 +15,7 @@ public sealed record PluginSource
     {
         if (input is not { Length: > 0 and <= 512 } || input != input.Trim() || input.Any(char.IsControl))
             throw new InvalidDataException("Invalid source identity");
+        if (input == "local:import") return new(PluginSourceKind.LocalFile, input);
         if (input.StartsWith("npm:", StringComparison.Ordinal))
         {
             var name = input[4..];

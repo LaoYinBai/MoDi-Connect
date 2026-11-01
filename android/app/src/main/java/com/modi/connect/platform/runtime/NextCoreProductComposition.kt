@@ -1,5 +1,6 @@
 package com.modi.connect.platform.runtime
 
+import android.content.Context
 import com.modi.connect.core.connectivity.PeerId
 import com.modi.connect.peers.*
 import com.modi.connect.sessions.*
@@ -11,7 +12,7 @@ import java.io.File
 /** Trusted native composition, outside the generic kernel. C01 owns real Peer/Session roots;
  * remaining plugins are assembled in subsequent takeover slices before production adoption.
  * open performs profile I/O; the native startup owner must call it off the UI dispatcher. */
-internal class NextCoreProductComposition private constructor(val state: NextCoreStateStore) {
+internal class NextCoreProductComposition private constructor(val state: NextCoreStateStore, profile: File, context: Context?) {
     val localPeer = PeerId.parse(state.getSnapshot().localPeer)
     val peers = PeerDirectory(StatePeerMemoryStore(state))
     val sessions = SessionRegistry(localPeer)
@@ -21,14 +22,32 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
         HostPluginDefinition(SessionDirectoryPlugin.declaration, { SessionDirectoryPlugin(sessions, connections) }),
     ))
     private val gate = Any()
+    private val plugins = context?.let { AndroidPluginBackend(it, profile, host) }
+    val pluginImports get() = checkNotNull(plugins) { "Native Context is required for DEX management" }.imports
+    val pluginManagement get() = checkNotNull(plugins) { "Native Context is required for DEX management" }
+    private var initialization: Deferred<Unit>? = null
     private var shutdown: Deferred<Unit>? = null
-    suspend fun initialize() = host.initialize()
+    suspend fun initialize() {
+        val task = synchronized(gate) {
+            check(shutdown == null) { "Product is closing" }
+            initialization ?: run {
+                val root = SupervisorJob()
+                CoroutineScope(root + Dispatchers.IO).async(start = CoroutineStart.LAZY) {
+                    try { if (plugins == null) host.initialize() else plugins.restoreAndInitialize() }
+                    finally { root.complete() }
+                }.also { initialization = it }
+            }
+        }
+        task.start(); task.await()
+    }
     suspend fun shutdown() {
         val task = synchronized(gate) {
             shutdown ?: run {
                 val root = SupervisorJob()
                 CoroutineScope(root + Dispatchers.Default).async(start = CoroutineStart.LAZY) {
                     try {
+                        initialization?.let { try { it.start(); it.await() } catch (_: Exception) { /* Host retains failure. */ } }
+                        plugins?.shutdown()
                         host.shutdown()
                         // Failed cleanup keeps the profile lock; uncertain resources must not get another owner.
                         state.close()
@@ -39,9 +58,12 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
         task.start(); task.await()
     }
     companion object {
-        fun open(ownedProfileRoot: File): NextCoreProductComposition {
+        /** Headless core composition for JVM consumers; it cannot expose Android DEX management. */
+        fun open(ownedProfileRoot: File): NextCoreProductComposition = openCore(ownedProfileRoot, null)
+        fun open(context: Context, ownedProfileRoot: File): NextCoreProductComposition = openCore(ownedProfileRoot, context.applicationContext)
+        private fun openCore(ownedProfileRoot: File, context: Context?): NextCoreProductComposition {
             val state = NextCoreStateStore.open(ownedProfileRoot)
-            return try { NextCoreProductComposition(state) } catch (error: Throwable) { state.close(); throw error }
+            return try { NextCoreProductComposition(state, ownedProfileRoot, context) } catch (error: Throwable) { state.close(); throw error }
         }
     }
 }

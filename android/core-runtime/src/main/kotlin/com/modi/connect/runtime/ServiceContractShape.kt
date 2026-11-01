@@ -11,6 +11,7 @@ import kotlin.coroutines.Continuation
 /** Only shapes actually guarded by the SDK are admitted. This is not arbitrary-code isolation. */
 internal object ServiceContractShape {
     fun validate(contract: Class<*>) {
+        if (IPluginImportCommands::class.java.isAssignableFrom(contract) || IPluginManagementCommands::class.java.isAssignableFrom(contract)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         contract.methods.forEach { method ->
             val suspended = method.parameterTypes.lastOrNull() == Continuation::class.java
             val result = if (suspended) (method.genericParameterTypes.last() as? ParameterizedType)
@@ -40,7 +41,8 @@ internal object ServiceContractShape {
         val cls = raw(type) ?: return false
         if ((cls.isInterface && cls.name.startsWith("com.modi.connect.core.transports.")) || cls in setOf(
             IServicePublisher::class.java, IServiceResolver::class.java, IResourceScope::class.java,
-            IServiceConsumerContext::class.java, IPluginContext::class.java, IBusinessContext::class.java)) return true
+            IServiceConsumerContext::class.java, IPluginContext::class.java, IBusinessContext::class.java, IPluginImportCommands::class.java,
+            IPluginManagementCommands::class.java)) return true
         return cls.genericInterfaces.any { authority(it, seen) } || arguments(type).any { authority(it, seen) }
     }
 }

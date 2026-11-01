@@ -19,5 +19,6 @@
   <ItemGroup>
     <ProjectReference Include="..\MoDi.Desktop\MoDi.Desktop.csproj" />
     <ProjectReference Include="..\MoDi.App.Contracts\MoDi.App.Contracts.csproj" />
+    <ProjectReference Include="../PluginFixtures/LocalProbe/LocalProbe.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

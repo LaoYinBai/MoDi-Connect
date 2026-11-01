@@ -33,7 +33,7 @@ class PluginInventoryStore(root: File, private val platform: String) {
         require(root.isAbsolute && platform in listOf("android-dex", "windows-managed"))
         checkNoLinks(this.root)
         ensureDirectory(this.root)
-        listOf("staging", "inventories", "selected", "data", "ownership").forEach { ensureDirectory(File(this.root, it)) }
+        listOf("staging", "inventories", "selected", "data", "ownership", "decisions").forEach { ensureDirectory(File(this.root, it)) }
     }
     fun prepare(packageSnapshot: VerifiedPluginPackage, source: PluginSource): PreparedPluginPackage {
         require(packageSnapshot.declaration.platform == platform)
@@ -56,6 +56,18 @@ class PluginInventoryStore(root: File, private val platform: String) {
         }
     }
     fun readSelection(id: PluginId): PluginSelection? = writer(id) { readSelectionCore(id) }
+    fun selectionIds(): List<PluginId> {
+        val directory = File(root, "selected"); checkNoLinks(directory)
+        val ids = linkedSetOf<PluginId>()
+        Files.newDirectoryStream(directory.toPath()).use { paths ->
+            for (path in paths) {
+                val name = path.fileName.toString().removeSuffix(".bak")
+                if (!name.endsWith(".json") || name.endsWith(".operation.json")) continue
+                checkNoLinks(path.toFile()); ids.add(PluginId.parse(name.removeSuffix(".json"))); require(ids.size <= 128)
+            }
+        }
+        return ids.sortedBy { it.value }
+    }
     private fun readSelectionCore(id: PluginId): PluginSelection? {
         validateId(id)
         val base = File(root, "selected/${id.value}.json"); checkAtomicPaths(base)
@@ -79,6 +91,59 @@ class PluginInventoryStore(root: File, private val platform: String) {
         return prepared
     }
     fun dataDirectory(id: PluginId): File { validateId(id); return ensureDirectory(File(root, "data/${id.value}")) }
+    private data class Decision(val id: String, val hash: String, val fingerprint: String, val enabled: Boolean)
+    fun recordDecision(candidate: PreparedPluginPackage, review: PackageRiskReview, approval: PackageRiskApproval) = writer(candidate.packageSnapshot.declaration.manifest.id) {
+        require(candidate.inventoryDirectory.absoluteFile == inventory(candidate.packageSnapshot))
+        review.requireBoundTo(candidate.packageSnapshot.sha256); approval.requireBoundTo(review)
+        writeDecision(Decision(candidate.packageSnapshot.declaration.manifest.id.value, candidate.packageSnapshot.sha256, approval.fingerprint, true))
+    }
+    fun hasCurrentApproval(id: PluginId, review: PackageRiskReview): Boolean = writer(id) {
+        val decision = readDecision(id)
+        review.status != PackageRiskStatus.Rejected && decision?.hash == review.packageSha256 &&
+            decision.fingerprint == PackageRiskApproval.acknowledge(review).fingerprint
+    }
+    fun desiredEnabled(id: PluginId): Boolean = writer(id) {
+        val selection = readSelectionCore(id); val decision = readDecision(id)
+        selection != null && selection.packageSha256 == decision?.hash && decision.enabled
+    }
+    fun setDesiredEnabled(id: PluginId, expectedHash: String, enabled: Boolean) = writer(id) {
+        val decision = readDecision(id)
+        require(readSelectionCore(id)?.packageSha256 == expectedHash && decision?.hash == expectedHash)
+        writeDecision(requireNotNull(decision).copy(enabled = enabled))
+    }
+    private fun readDecision(id: PluginId): Decision? {
+        val file = File(root, "decisions/${id.value}.json"); checkAtomicPaths(file)
+        if (!file.exists() && !File(file.path + ".bak").exists()) return null
+        val text = AtomicFile(file).openRead().use { input ->
+            val output = ByteArrayOutputStream(); val buffer = ByteArray(1024)
+            while (true) { val count = input.read(buffer); if (count < 0) break; require(output.size() + count <= 4096); output.write(buffer, 0, count) }
+            output.toByteArray().toString(Charsets.UTF_8)
+        }
+        var schema = 0; var enabled = false; val values = mutableMapOf<String, String>(); val seen = mutableSetOf<String>()
+        JsonReader(StringReader(text)).use { reader ->
+            reader.isLenient = false; reader.beginObject()
+            while (reader.hasNext()) {
+                val name = reader.nextName(); require(seen.add(name))
+                when (name) {
+                    "schemaVersion" -> { require(reader.peek() == JsonToken.NUMBER); schema = reader.nextInt() }
+                    "enabled" -> { require(reader.peek() == JsonToken.BOOLEAN); enabled = reader.nextBoolean() }
+                    "id", "packageSha256", "reviewFingerprint" -> { require(reader.peek() == JsonToken.STRING); values[name] = reader.nextString() }
+                    else -> error("Unknown decision field")
+                }
+            }
+            reader.endObject(); require(reader.peek() == JsonToken.END_DOCUMENT && seen.size == 5 && schema == 1)
+        }
+        require(values["id"] == id.value && Regex("[a-f0-9]{64}").matches(values.getValue("packageSha256")) &&
+            Regex("[a-f0-9]{64}").matches(values.getValue("reviewFingerprint")))
+        return Decision(id.value, values.getValue("packageSha256"), values.getValue("reviewFingerprint"), enabled)
+    }
+    private fun writeDecision(decision: Decision) {
+        val file = File(root, "decisions/${decision.id}.json"); checkAtomicPaths(file)
+        val bytes = JSONObject().put("schemaVersion", 1).put("id", decision.id).put("packageSha256", decision.hash)
+            .put("reviewFingerprint", decision.fingerprint).put("enabled", decision.enabled).toString().toByteArray()
+        val atomic = AtomicFile(file); val output = atomic.startWrite()
+        try { output.write(bytes); atomic.finishWrite(output) } catch (error: Throwable) { atomic.failWrite(output); throw error }
+    }
     fun reserveOwnership(candidate: PreparedPluginPackage) = writer(candidate.packageSnapshot.declaration.manifest.id) {
         require(candidate.inventoryDirectory.absoluteFile == inventory(candidate.packageSnapshot)) { "Foreign inventory cannot reserve a data owner" }
         reserveOwnershipCore(candidate)

@@ -19,6 +19,24 @@ import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class PluginInstallationTest {
+    @Test fun reviewDoesNotExecuteAndConfirmationCannotBeReplayed() = runBlocking {
+        fixture { store, host, make ->
+            val probe = Probe()
+            val coordinator = PluginImportCoordinator(store, manager(host, store) { probe }, { prepared ->
+                PackageRiskReview(prepared.packageSnapshot.sha256, "test.1", "self-authored-only", PackageRiskStatus.RiskDetected, listOf("warning"))
+            })
+            val prepared = store.prepare(make("0.1.0"), PluginSource.parse("local:import"))
+            val bytes = File(prepared.inventoryDirectory, "package.zip").readBytes()
+            val reviewed = coordinator.reviewLocalPackage(bytes)
+            bytes.fill(0)
+            assertEquals(0, probe.starts); assertNull(store.readSelection(id))
+            assertFalse(coordinator.confirmInstall(UUID.randomUUID(), true).isSuccess)
+            assertTrue(coordinator.confirmInstall(reviewed.requestId, true).isSuccess)
+            assertEquals(1, probe.starts)
+            assertFalse(coordinator.confirmInstall(reviewed.requestId, true).isSuccess)
+            coordinator.shutdown(); host.shutdown()
+        }
+    }
     @Test fun dependentPreconditionFailureDoesNotQuarantineUntouchedProvider() = runBlocking {
         fixture { store, host, make ->
             val manager = manager(host, store) { Probe() }; val first = make("0.1.0")

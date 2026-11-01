@@ -17,6 +17,18 @@ import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class PluginInventoryStoreTest {
+    @Test fun approvedEvidenceAndDisabledIntentSurviveReopenButNewRulesDoNotInheritApproval() = fixture { store, root ->
+        val prepared = store.prepare(packageBytes(), source)
+        val review = PackageRiskReview(prepared.packageSnapshot.sha256, "rule.1", "metadata-only", PackageRiskStatus.RiskDetected, listOf("warning"))
+        store.recordDecision(prepared, review, PackageRiskApproval.acknowledge(review)); store.commitSelection(prepared, null)
+        assertTrue(store.desiredEnabled(id)); store.setDesiredEnabled(id, prepared.packageSnapshot.sha256, false)
+        val reopened = PluginInventoryStore(root, "android-dex")
+        assertEquals(listOf(id), reopened.selectionIds()); assertFalse(reopened.desiredEnabled(id)); assertTrue(reopened.hasCurrentApproval(id, review))
+        assertFalse(reopened.hasCurrentApproval(id, PackageRiskReview(prepared.packageSnapshot.sha256, "rule.2", "metadata-only", PackageRiskStatus.RiskDetected, listOf("warning"))))
+        File(root, "decisions/${id.value}.json").writeText("{broken")
+        assertThrows(Exception::class.java) { reopened.desiredEnabled(id) }
+        assertNotNull(reopened.readSelectedPackage(id))
+    }
     @Test fun uninstallPreservesOwnerBindingSoOtherPublisherCannotTakeRetainedData() = fixture { store, _ ->
         val old = store.prepare(packageBytes(), source); store.commitSelection(old, null)
         val data = store.dataDirectory(id); File(data, "private.json").writeText("retained")

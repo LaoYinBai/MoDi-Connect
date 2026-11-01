@@ -10,6 +10,65 @@ namespace MoDi.Runtime.Tests;
 public sealed class PluginInstallationTests
 {
     [Fact]
+    public async Task Import_review_does_not_execute_and_confirmation_cannot_be_replayed()
+    {
+        using var fixture = new InstallationFixture(); var probe = new Probe();
+        await using var coordinator = new PluginImportCoordinator(fixture.Store, fixture.Manager(_ => probe),
+            prepared => new(prepared.Package.Sha256, "test.1", "self-authored-only", PackageRiskStatus.RiskDetected, ["warning"]));
+        var bytes = fixture.Archive("0.1.0");
+        var review = await coordinator.ReviewLocalPackageAsync(bytes, CancellationToken.None);
+        Array.Clear(bytes);
+        Assert.Equal(0, probe.Starts); Assert.Null(fixture.Store.ReadSelection(fixture.Id));
+        Assert.Equal("local:import", review.Source);
+        Assert.False((await coordinator.ConfirmInstallAsync(Guid.NewGuid(), true, CancellationToken.None)).IsSuccess);
+        Assert.True((await coordinator.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None)).IsSuccess);
+        Assert.Equal(1, probe.Starts);
+        Assert.False((await coordinator.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None)).IsSuccess);
+        Assert.Equal(1, probe.Starts);
+        await fixture.Host.ShutdownAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Rejecting_or_disposing_a_review_never_executes_the_package()
+    {
+        using var fixture = new InstallationFixture(); var calls = 0;
+        var coordinator = new PluginImportCoordinator(fixture.Store, fixture.Manager(_ => { calls++; return new Probe(); }),
+            prepared => new(prepared.Package.Sha256, "test.1", "self-authored-only", PackageRiskStatus.NoKnownRisk, []));
+        var review = await coordinator.ReviewLocalPackageAsync(fixture.Archive("0.1.0"), CancellationToken.None);
+        Assert.True((await coordinator.ConfirmInstallAsync(review.RequestId, false, CancellationToken.None)).IsSuccess);
+        var pending = await coordinator.ReviewLocalPackageAsync(fixture.Archive("0.2.0"), CancellationToken.None);
+        await coordinator.DisposeAsync();
+        Assert.False((await coordinator.ConfirmInstallAsync(pending.RequestId, true, CancellationToken.None)).IsSuccess);
+        Assert.Equal(0, calls); Assert.Null(fixture.Store.ReadSelection(fixture.Id));
+        await fixture.Host.ShutdownAsync(CancellationToken.None);
+    }
+    [Fact]
+    public async Task Risk_findings_need_exact_acknowledgement_but_are_not_an_official_whitelist()
+    {
+        using var fixture = new InstallationFixture(); var probe = new Probe(); var manager = fixture.Manager(_ => probe);
+        var package = fixture.Package("0.1.0");
+        var review = new PackageRiskReview(package.Sha256, "test.risk.1", "metadata only", PackageRiskStatus.RiskDetected, ["known-indicator"]);
+        await Assert.ThrowsAsync<ServiceAccessException>(() => manager.InstallAsync(package, fixture.Source, review, CancellationToken.None));
+        Assert.Equal(0, probe.Starts);
+        await manager.InstallAsync(package, fixture.Source, review, CancellationToken.None, PackageRiskApproval.Acknowledge(review));
+        Assert.Equal(1, probe.Starts); Assert.NotNull(fixture.Store.ReadSelection(fixture.Id));
+        Assert.True(review.RequiresInstallationIsolation); Assert.True(review.RequiresOwnedResources);
+        Assert.False(review.ProvesMaliciousCodeIsolation);
+        await fixture.Host.ShutdownAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Acknowledgement_for_different_evidence_cannot_authorize_execution()
+    {
+        using var fixture = new InstallationFixture(); var calls = 0; var manager = fixture.Manager(_ => { calls++; return new Probe(); });
+        var package = fixture.Package("0.1.0");
+        var approved = fixture.Review("0.1.0");
+        var changed = new PackageRiskReview(package.Sha256, "new.rules", "different coverage", PackageRiskStatus.Incomplete, ["unreviewed"]);
+        await Assert.ThrowsAnyAsync<Exception>(() => manager.InstallAsync(package, fixture.Source, changed, CancellationToken.None, PackageRiskApproval.Acknowledge(approved)));
+        Assert.Equal(0, calls); Assert.Null(fixture.Store.ReadSelection(fixture.Id));
+        await fixture.Host.ShutdownAsync(CancellationToken.None);
+    }
+    [Fact]
     public async Task Catalog_review_is_bound_to_selected_bytes_and_failed_attempt_never_certifies_installed_package()
     {
         using var fixture = new InstallationFixture();
@@ -162,6 +221,8 @@ public sealed class PluginInstallationTests
         public PluginId Id { get; } = PluginId.Parse("community.test");
         public PluginSource Source { get; } = PluginSource.Parse("https://github.com/community/plugin");
         private readonly Dictionary<string, VerifiedPluginPackage> _packages = [];
+        private readonly Dictionary<string, byte[]> _archives = [];
+        public byte[] Archive(string version) { Package(version); return _archives[version + "/business"].ToArray(); }
         public InstallationFixture() { Store = new(Root, "windows-managed"); Host.InitializeAsync().GetAwaiter().GetResult(); }
         public PluginInstallationManager Manager(Func<PreparedPluginPackage, IPlugin> create) => new(Host, Store,
             (package, _) => Task.CompletedTask, package => new(package.Package.Declaration.Manifest, () => create(package)));
@@ -183,6 +244,7 @@ public sealed class PluginInstallationTests
                 using (var entry = archive.CreateEntry("value.json").Open()) entry.Write(payload);
             }
             var bytes = memory.ToArray();
+            _archives[key] = bytes;
             return _packages[key] = VerifiedPluginPackage.Read(bytes, Convert.ToHexString(SHA256.HashData(bytes)), "windows-managed");
         }
         public void Dispose()

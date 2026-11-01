@@ -27,6 +27,7 @@ public sealed class PluginSourceMetadataClient : IDisposable
     }
     public async Task<ResolvedPluginArtifact> ResolveAsync(PluginSource source, string platform, CancellationToken cancellationToken)
     {
+        if (source.Kind == PluginSourceKind.LocalFile) throw new InvalidDataException("Local import has no remote metadata endpoint");
         if (platform is not "windows-managed" and not "android-dex") throw new ArgumentException("Unsupported artifact platform");
         var endpoint = source.Kind == PluginSourceKind.GitHubRepository
             ? "https://api.github.com/repos/" + new Uri(source.Identity).AbsolutePath.Trim('/') + "/releases/latest"
@@ -48,6 +49,7 @@ public sealed class PluginSourceMetadataClient : IDisposable
     }
     public static ResolvedPluginArtifact Parse(PluginSource source, string platform, ReadOnlyMemory<byte> bytes)
     {
+        if (source.Kind == PluginSourceKind.LocalFile) throw new InvalidDataException("Local import is not remote provenance");
         if (bytes.Length is 0 or > 1048576 || platform is not "windows-managed" and not "android-dex") throw new InvalidDataException("Invalid metadata budget/platform");
         try
         {

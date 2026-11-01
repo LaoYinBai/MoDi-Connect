@@ -3,6 +3,8 @@ package com.modi.connect.runtime
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.transports.ITransport
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 enum class PluginRuntimeState { Registered, PendingRestart, Initializing, Initialized, Releasing, Released, InitializeFailed, ReleaseFailed }
 data class PluginRuntimeSnapshot(val id: PluginId, val instanceId: PluginInstanceId, val protectedCore: Boolean,
@@ -21,19 +23,24 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
     private var shutdown: Deferred<Unit>? = null
     private var shuttingDown = false
     private var coreSucceeded = false
+    private val observableSnapshots = MutableStateFlow<List<PluginRuntimeSnapshot>>(emptyList())
+    val snapshotChanges = observableSnapshots.asStateFlow()
+    val declarations: List<PluginManifest> get() = synchronized(gate) { entries.values.map { it.definition.manifest } }
+    private fun publishSnapshots() = synchronized(gate) { observableSnapshots.value = entries.values.sortedBy { it.definition.manifest.id.value }.map { it.snapshot } }
 
     init {
         require(trustedCore.size <= 128) { "Core composition budget exceeded" }
         trustedCore.forEach {
             validate(it)
             require(!entries.containsKey(it.manifest.id)) { "Duplicate core identity" }
-            entries[it.manifest.id] = Entry(it, true)
+            entries[it.manifest.id] = Entry(it, true, ::publishSnapshots)
         }
         val reserved = mutableMapOf<CapabilityId, PluginId>()
         trustedCore.forEach { definition -> definition.manifest.providedServices.filterNotNull().forEach { service ->
             require(reserved.put(service.capabilityId, definition.manifest.id) == null) { "Ambiguous protected service" }
         } }
         services = ScopedServiceRegistry(reserved)
+        publishSnapshots()
     }
 
     val coreBootstrapSucceeded: Boolean get() = synchronized(gate) {
@@ -44,20 +51,23 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         entries.values.sortedBy { it.definition.manifest.id.value }.map { it.snapshot }
     }
 
-    fun registerExternal(definition: HostPluginDefinition) {
+    fun registerExternal(definition: HostPluginDefinition, activateAtStartup: Boolean = false) {
         validate(definition)
         synchronized(gate) {
             check(!shuttingDown && entries.size < 128 && !entries.containsKey(definition.manifest.id)) {
                 "Duplicate/protected identity or host no longer accepts registration"
             }
+            check(!activateAtStartup || initialization == null) { "Startup selection already frozen" }
             val reserved = entries.values.filter { it.snapshot.protectedCore }
                 .flatMap { it.definition.manifest.providedServices.filterNotNull().map { it.capabilityId } }.toSet()
             if (definition.manifest.providedServices.filterNotNull().any { it.capabilityId in reserved })
                 throw ServiceAccessException(PluginFailureCode.Unauthorized)
-            val entry = Entry(definition, false)
+            val entry = Entry(definition, false, ::publishSnapshots)
+            entry.activateAtStartup = activateAtStartup
             if (initialization != null && PluginRole.Transport in definition.manifest.roles)
                 entry.snapshot = entry.snapshot.copy(state = PluginRuntimeState.PendingRestart)
             entries[definition.manifest.id] = entry
+            publishSnapshots()
         }
     }
 
@@ -66,7 +76,7 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
             check(!shuttingDown) { "Host is shutting down" }
             initialization ?: run {
                 val core = entries.values.filter { it.snapshot.protectedCore }
-                val transports = entries.values.filter { !it.snapshot.protectedCore && PluginRole.Transport in it.definition.manifest.roles }
+                val startup = entries.values.filter { !it.snapshot.protectedCore && (it.activateAtStartup || PluginRole.Transport in it.definition.manifest.roles) }
                 operation {
                     val order = PluginDependencyGraph.order(core.map { it.definition.manifest })
                     val selected = core.map { it.definition.manifest }
@@ -74,7 +84,14 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
                         throw ServiceAccessException(PluginFailureCode.Incompatible)
                     for (id in order) activateEntry(core.single { it.definition.manifest.id == id }).awaitStarted()
                     synchronized(gate) { coreSucceeded = true }
-                    for (entry in transports) {
+                    val externalOrder = try { PluginDependencyGraph.order((core + startup).map { it.definition.manifest }) }
+                    catch (error: PluginGraphException) {
+                        synchronized(gate) { startup.forEach { it.snapshot = it.snapshot.copy(state = PluginRuntimeState.InitializeFailed,
+                            failure = PluginFailure(PluginFailureCode.DependencyMissing, error.issue.name)) } }
+                        return@operation
+                    }
+                    for (id in externalOrder) {
+                        val entry = startup.singleOrNull { it.definition.manifest.id == id } ?: continue
                         try { activateEntry(entry).awaitStarted() }
                         catch (_: Exception) { /* Failure is retained on the optional entry, not healthy core. */ }
                     }
@@ -110,6 +127,7 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         val entry = entries[id] ?: return@synchronized
         check(!entry.snapshot.protectedCore && PluginRole.Transport !in entry.definition.manifest.roles && entry.snapshot.state == PluginRuntimeState.Released)
         entries.remove(id); activationOrder.removeAll { it === entry }
+        publishSnapshots()
         Unit
     }
 
@@ -275,8 +293,10 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
             .also { it.invokeOnCompletion { root.complete() } }
     }
     private suspend fun Deferred<Unit>.awaitStarted() { start(); await() }
-    private class Entry(val definition: HostPluginDefinition, protectedCore: Boolean) {
+    private class Entry(val definition: HostPluginDefinition, protectedCore: Boolean, val changed: () -> Unit) {
         var snapshot = PluginRuntimeSnapshot(definition.manifest.id, PluginInstanceId.new(), protectedCore, PluginRuntimeState.Registered)
+            set(value) { field = value; changed() }
+        var activateAtStartup = false
         var resources: OwnedResourceScope? = null
         var implementation: IPlugin? = null
         var constructionAttempted = false

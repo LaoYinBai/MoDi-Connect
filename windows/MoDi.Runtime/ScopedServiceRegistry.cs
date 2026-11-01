@@ -63,6 +63,7 @@ public sealed class ScopedServiceRegistry
     private static void ValidateControlContract(Type contract)
     {
         var interfaces = new[] { contract }.Concat(contract.GetInterfaces()).ToArray();
+        if (interfaces.Any(ServiceContractShape.IsManagementControl)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         if (!contract.IsInterface || interfaces.Any(type => !type.IsVisible) ||
             typeof(IDisposable).IsAssignableFrom(contract) || typeof(IAsyncDisposable).IsAssignableFrom(contract))
             throw new ServiceAccessException(PluginFailureCode.Incompatible);

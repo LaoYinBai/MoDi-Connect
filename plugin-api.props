@@ -1,7 +1,7 @@
 <Project>
   <!-- Candidate SDK authority only. App ProductVersion/Build remain in version.json. -->
   <PropertyGroup>
-    <MoDiPluginApiVersion>0.1.6</MoDiPluginApiVersion>
+    <MoDiPluginApiVersion>0.1.7</MoDiPluginApiVersion>
     <MoDiPluginAbiEpoch>1</MoDiPluginAbiEpoch>
   </PropertyGroup>
 </Project>

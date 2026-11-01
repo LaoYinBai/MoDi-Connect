@@ -7,6 +7,7 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../examples/plugins/windows/SamplePlugins.cs" Link="SdkSamplePlugins.cs" />
     <ProjectReference Include="../../MoDi.App.Contracts/MoDi.App.Contracts.csproj" Private="false" />
     <ProjectReference Include="../PrivateProbeDependency/PrivateProbeDependency.csproj" />
   </ItemGroup>

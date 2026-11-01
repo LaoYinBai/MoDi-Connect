@@ -79,18 +79,40 @@ support states: installation isolation, cooperative resource ownership and malic
 `NoKnownRisk` never means absolutely safe. Package declarations cannot grant these guarantees.
 
 `PluginCatalogSnapshot.LastImportReview` describes the latest attempted import, including rejection
-or incomplete review; it never certifies a different selected package. The candidate runtime catalog
-binds selected evidence to exact package hash and retains it in memory only; a restarted catalog
-reports missing evidence rather than inferring a historical review. Persistent review receipts and
-background host-change subscriptions are not established by this presentation change.
-`CanToggle` is host-supplied action eligibility (core/restart-only/unfinished release are rejected by
-the backend too), not authority granted by a disabled button. A source never becomes trusted because
-the UI displays it. Production compatibility catalog still reports external hosting unavailable;
-the candidate installation adapter has not silently replaced the production backend.
+or incomplete review; it never certifies a different selected package. Candidate SDK 0.1.7 adds
+`IPluginImportCommands`: `ReviewLocalPackageAsync` stages and checks captured bytes; a host-issued,
+expiring, single-use request ID binds `ConfirmInstallAsync` to the exact source/package/review.
+Review does not construct the entry. Rejection, cancellation, replay and changed evidence cannot
+execute a candidate. Structural `Rejected` evidence cannot be overridden; other findings require an
+explicit matching acknowledgement. Review never waives compatibility, permission or isolation rules.
 
-Android's equivalent read-only `IPluginCatalogView` and display models live in `ui-client-contracts`.
-The current default explicitly reports that external management is not connected. A replacement UI
-can render the same snapshots; no Android installation commands/approval bypass are added here.
+Native composition owns `PluginInventoryStore`, the actual managed/DEX loader, installation manager,
+review controller and catalog. Windows `NextCoreProductComposition` exposes this backend directly;
+Android's native `open(Context, profile)` supplies `IPluginImportCommands` and
+`IPluginManagementCommands`, including a borrowed StateFlow. Android's context-free headless core
+composition cannot load DEX. These are trusted UI/platform management profiles, denied by ordinary
+plugin service registration even if a package claims a core/UI role. General plugins use scoped SDK
+services, not mutable inventories or administrative commands. UI attachment is finalized in C07;
+these candidate product compositions have not yet replaced both old App entrypoints.
+
+A local decision receipt persists the exact package/review fingerprint and desired enabled state.
+On restart, inventories and current risk/admission are rechecked; changed rules, missing approval,
+corruption and interrupted activation do not execute automatically. Disabled packages stay disabled.
+Receipts are local user decisions, not cryptographic publisher authentication or protection from
+malicious same-user disk writes. Unfinished cleanup remains recovery-required; no automatic rollback
+starts an old implementation while resource state is uncertain. Uninstall retains private plugin data.
+
+Windows catalog notifications coalesce host lifecycle changes and isolate throwing observers; Android
+uses host StateFlow snapshots. Native shutdown drains management operations before releasing the
+kernel/profile. `CanToggle` and catalog flags are presentation only: backend core protection and
+transport restart-only rules remain mandatory. NoKnownRisk does not mean absolutely safe. DEX/ALC
+installation and cooperative resource ownership do not provide a malicious-code sandbox; actual ART,
+minifier and device integration are separate verification gates.
+
+Android's read-only `IPluginCatalogView` display contract remains in `ui-client-contracts`. Its old
+unavailable default is not evidence of the new native backend being mounted by the production UI.
+GitHub/npm metadata resolution exists; the complete source-download-to-confirmation UI path is still
+a remaining C02/C07 task, not implicitly supplied by local package support.
 
 ## Recovery notification platform preparation
 

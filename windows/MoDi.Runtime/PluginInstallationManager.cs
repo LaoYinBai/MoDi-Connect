@@ -18,8 +18,11 @@ public sealed class PluginInstallationManager(PluginRuntimeHost host, PluginInve
 {
     private readonly ConcurrentDictionary<PluginId, SemaphoreSlim> _operations = new();
 
+    public Task<PluginInstallationResult> InstallAsync(VerifiedPluginPackage package, PluginSource source,
+        PackageRiskReview review, CancellationToken cancellationToken) => InstallAsync(package, source, review, cancellationToken, null);
+
     public async Task<PluginInstallationResult> InstallAsync(VerifiedPluginPackage package, PluginSource source,
-        PackageRiskReview review, CancellationToken cancellationToken)
+        PackageRiskReview review, CancellationToken cancellationToken, PackageRiskApproval? approval)
     {
         var id = package.Declaration.Manifest.Id;
         var gate = _operations.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
@@ -29,11 +32,13 @@ public sealed class PluginInstallationManager(PluginRuntimeHost host, PluginInve
             using var operationLock = store.BeginOperation(id);
             RejectProtected(id); RequireRecoveryResolved(id);
             review.RequireBoundTo(package.Sha256);
-            if (review.Status != PackageRiskStatus.NoKnownRisk)
+            approval?.RequireBoundTo(review);
+            if (review.Status == PackageRiskStatus.Rejected || (review.Status != PackageRiskStatus.NoKnownRisk && approval == null))
                 throw new ServiceAccessException(PluginFailureCode.Unavailable);
             var candidate = store.Prepare(package, source);
             await admission(candidate, cancellationToken).ConfigureAwait(false); // Compatibility/permissions/tools are not inferred from hash.
             cancellationToken.ThrowIfCancellationRequested();
+            store.RecordDecision(candidate, review, approval ?? PackageRiskApproval.Acknowledge(review));
             store.ReserveOwnership(candidate);
             store.DataDirectory(id);
             var prior = store.ReadSelectedPackage(id);

@@ -17,15 +17,22 @@ class PluginInstallationManager(private val host: PluginRuntimeHost, private val
     private fun gate(id: PluginId) = synchronized(gates) {
         gates[id] ?: run { check(gates.size < 128); Mutex().also { gates[id] = it } }
     }
-    suspend fun install(packageSnapshot: VerifiedPluginPackage, source: PluginSource, review: PackageRiskReview): PluginInstallationResult = withContext(Dispatchers.IO) {
+    suspend fun install(packageSnapshot: VerifiedPluginPackage, source: PluginSource, review: PackageRiskReview): PluginInstallationResult =
+        install(packageSnapshot, source, review, null)
+    suspend fun install(packageSnapshot: VerifiedPluginPackage, source: PluginSource, review: PackageRiskReview,
+        approval: PackageRiskApproval?): PluginInstallationResult = withContext(Dispatchers.IO) {
         val id = packageSnapshot.declaration.manifest.id
         gate(id).withLock {
             store.beginOperation(id).use {
                 rejectProtected(id); requireRecoveryResolved(id)
                 review.requireBoundTo(packageSnapshot.sha256)
-                require(review.status == PackageRiskStatus.NoKnownRisk) { "Risk review is unavailable/incomplete or requires a separate decision" }
+                approval?.requireBoundTo(review)
+                require(review.status != PackageRiskStatus.Rejected && (review.status == PackageRiskStatus.NoKnownRisk || approval != null)) {
+                    "Current risk evidence requires an explicit bound decision"
+                }
                 val candidate = store.prepare(packageSnapshot, source)
                 admission(candidate); currentCoroutineContext().ensureActive()
+                store.recordDecision(candidate, review, approval ?: PackageRiskApproval.acknowledge(review))
                 store.reserveOwnership(candidate); store.dataDirectory(id)
                 val prior = store.readSelectedPackage(id)
                 val previousHash = prior?.packageSnapshot?.sha256

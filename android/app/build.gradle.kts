@@ -227,6 +227,7 @@ dependencies {
     implementation(project(":core-runtime"))
     implementation(project(":core-peers"))
     implementation(project(":core-state"))
+    implementation(project(":plugin-hosting"))
     implementation(project(":core-sessions"))
     implementation(project(":ui-client-contracts"))
     implementation(project(":ui-android-contracts"))

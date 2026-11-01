@@ -23,6 +23,8 @@ public sealed class PluginRuntimeHost
     private readonly List<Entry> _activationOrder = [];
     private Task? _initialization, _shutdown;
     private bool _shuttingDown, _coreSucceeded;
+    private int _notificationQueued;
+    public event Action? SnapshotChanged;
 
     public PluginRuntimeHost(IEnumerable<HostPluginDefinition> trustedCore)
     {
@@ -31,7 +33,7 @@ public sealed class PluginRuntimeHost
         foreach (var definition in definitions)
         {
             Validate(definition);
-            if (!_entries.TryAdd(definition.Manifest.Id, new Entry(definition, true)))
+            if (!_entries.TryAdd(definition.Manifest.Id, new Entry(definition, true, QueueSnapshotChanged)))
                 throw new InvalidDataException("Duplicate core identity");
         }
         var reserved = definitions.SelectMany(definition => definition.Manifest.ProvidedServices
@@ -48,21 +50,24 @@ public sealed class PluginRuntimeHost
     public IReadOnlyList<PluginManifest> Declarations
     { get { lock (_gate) return Array.AsReadOnly(_entries.Values.Select(entry => entry.Definition.Manifest).ToArray()); } }
 
-    public void RegisterExternal(HostPluginDefinition definition)
+    public void RegisterExternal(HostPluginDefinition definition, bool activateAtStartup = false)
     {
         Validate(definition);
         lock (_gate)
         {
             if (_shuttingDown || _entries.Count >= 128 || _entries.ContainsKey(definition.Manifest.Id))
                 throw new InvalidOperationException("Duplicate/protected identity or host no longer accepts registrations");
+            if (activateAtStartup && _initialization != null) throw new InvalidOperationException("Startup selection is already frozen");
             if (_entries.Values.Where(entry => entry.Snapshot.Protected).Any(entry =>
                 entry.Definition.Manifest.ProvidedServices.Select(service => service.CapabilityId)
                     .Intersect(definition.Manifest.ProvidedServices.Select(service => service.CapabilityId)).Any()))
                 throw new ServiceAccessException(PluginFailureCode.Unauthorized);
-            var entry = new Entry(definition, false);
+            var entry = new Entry(definition, false, QueueSnapshotChanged);
+            entry.ActivateAtStartup = activateAtStartup;
             if (_initialization != null && definition.Manifest.Roles.Contains(PluginRole.Transport))
                 entry.Snapshot = entry.Snapshot with { State = PluginRuntimeState.PendingRestart };
             _entries.Add(definition.Manifest.Id, entry);
+            QueueSnapshotChanged();
         }
     }
 
@@ -72,8 +77,8 @@ public sealed class PluginRuntimeHost
         {
             if (_shuttingDown) return Task.FromException(new InvalidOperationException("Host is shutting down"));
             var core = _entries.Values.Where(entry => entry.Snapshot.Protected).ToArray();
-            var startupTransports = _entries.Values.Where(entry => !entry.Snapshot.Protected &&
-                entry.Definition.Manifest.Roles.Contains(PluginRole.Transport)).ToArray();
+            var startupPlugins = _entries.Values.Where(entry => !entry.Snapshot.Protected &&
+                (entry.ActivateAtStartup || entry.Definition.Manifest.Roles.Contains(PluginRole.Transport))).ToArray();
             return _initialization ??= Task.Run(async () =>
             {
                 var order = PluginDependencyGraph.Order(core.Select(entry => entry.Definition.Manifest));
@@ -82,9 +87,19 @@ public sealed class PluginRuntimeHost
                     throw new ServiceAccessException(PluginFailureCode.Incompatible);
                 foreach (var id in order) await ActivateEntryAsync(_entries[id]).ConfigureAwait(false);
                 lock (_gate) _coreSucceeded = true;
-                foreach (var transport in startupTransports)
+                IReadOnlyList<PluginId> externalOrder;
+                try { externalOrder = PluginDependencyGraph.Order(core.Concat(startupPlugins).Select(entry => entry.Definition.Manifest)); }
+                catch (PluginGraphException error)
                 {
-                    try { await ActivateEntryAsync(transport).ConfigureAwait(false); }
+                    lock (_gate) foreach (var entry in startupPlugins) entry.Snapshot = entry.Snapshot with {
+                        State = PluginRuntimeState.InitializeFailed, Failure = new(PluginFailureCode.DependencyMissing, error.Issue.ToString()) };
+                    return; // Optional invalid selections cannot prevent healthy protected bootstrap.
+                }
+                foreach (var id in externalOrder)
+                {
+                    var entry = startupPlugins.SingleOrDefault(item => item.Definition.Manifest.Id == id);
+                    if (entry == null) continue;
+                    try { await ActivateEntryAsync(entry).ConfigureAwait(false); }
                     catch (Exception) { /* Its observable entry failure does not erase healthy core. */ }
                 }
             });
@@ -116,6 +131,7 @@ public sealed class PluginRuntimeHost
                 entry.Snapshot.State != PluginRuntimeState.Released)
                 throw new InvalidOperationException("Protected/transport/live implementation cannot be removed");
             _entries.Remove(id); _activationOrder.RemoveAll(item => item == entry);
+            QueueSnapshotChanged();
         }
     }
 
@@ -332,13 +348,25 @@ public sealed class PluginRuntimeHost
     }
     private sealed record PluginContext(PluginId PluginId, PluginInstanceId InstanceId,
         IServiceResolver Services, IResourceScope Resources) : IPluginContext;
-    private sealed class Entry(HostPluginDefinition definition, bool protectedCore)
+    private void QueueSnapshotChanged()
+    {
+        if (Interlocked.Exchange(ref _notificationQueued, 1) != 0) return;
+        _ = Task.Run(() =>
+        {
+            Interlocked.Exchange(ref _notificationQueued, 0);
+            foreach (var subscriber in SnapshotChanged?.GetInvocationList() ?? [])
+                try { ((Action)subscriber)(); } catch (Exception) { /* An observer never owns lifecycle success. */ }
+        });
+    }
+    private sealed class Entry(HostPluginDefinition definition, bool protectedCore, Action changed)
     {
         internal HostPluginDefinition Definition { get; } = definition;
-        internal PluginRuntimeSnapshot Snapshot = new(definition.Manifest.Id, default, protectedCore, PluginRuntimeState.Registered, null);
+        private PluginRuntimeSnapshot _snapshot = new(definition.Manifest.Id, default, protectedCore, PluginRuntimeState.Registered, null);
+        internal PluginRuntimeSnapshot Snapshot { get => _snapshot; set { _snapshot = value; changed(); } }
         internal OwnedResourceScope? Resources;
         internal IPlugin? Implementation;
         internal bool ConstructionAttempted;
+        internal bool ActivateAtStartup;
         internal IBusinessPlugin? BusinessFactory;
         internal CancellationTokenSource InitializationCancellation = new();
         internal Task? Initialization, ReleaseImplementation, Release, FaultObservation;

@@ -13,6 +13,8 @@ interface ICustomFlowService { fun read(): ICustomCounterFlow }
 interface ILeakedScopeService { suspend fun read(): IResourceScope }
 
 class AsyncServiceAdmissionTest {
+    @Test fun `management control is not a general plugin service`() = reject(IPluginImportCommands::class.java)
+    @Test fun `catalog control is not a general plugin service`() = reject(IPluginManagementCommands::class.java)
     @Test fun `unmanaged nested job is rejected`() = reject(IDeferredResultService::class.java)
     @Test fun `unwrapped flow returned from suspend is rejected`() = reject(INestedFlowService::class.java)
     @Test fun `unwrapped flow subtype is rejected`() = reject(ICustomFlowService::class.java)

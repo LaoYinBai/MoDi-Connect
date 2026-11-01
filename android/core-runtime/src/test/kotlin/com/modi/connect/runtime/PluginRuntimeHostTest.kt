@@ -3,11 +3,27 @@ package com.modi.connect.runtime
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.transports.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 
 class PluginRuntimeHostTest {
+    @Test fun `startup selections follow dependencies and state flow observes release`() = runBlocking {
+        val order = mutableListOf<String>(); val host = PluginRuntimeHost(emptyList())
+        val provider = manifest("community.z-provider")
+        val consumer = manifest("community.a-consumer", packages = listOf(PackageDependency(provider.id, "*")))
+        val transport = manifest("community.transport", roles = listOf(PluginRole.Transport), packages = listOf(PackageDependency(consumer.id, "*")))
+        host.registerExternal(HostPluginDefinition(consumer, { order.add("consumer"); Probe() }), true)
+        host.registerExternal(HostPluginDefinition(transport, { order.add("transport"); TransportProbe() }), true)
+        host.registerExternal(HostPluginDefinition(provider, { order.add("provider"); Probe() }), true)
+        host.initialize()
+        assertEquals(listOf("provider", "consumer", "transport"), order)
+        assertTrue(host.snapshots.all { !it.protectedCore && it.state == PluginRuntimeState.Initialized })
+        host.shutdown()
+        val stopped = withTimeout(3000) { host.snapshotChanges.first { it.size == 3 && it.all { entry -> entry.state == PluginRuntimeState.Released } } }
+        assertEquals(3, stopped.size)
+    }
     @Test fun `incompatible core dependency fails before any factory runs`() = runBlocking {
         val provider = manifest("core.provider"); var calls = 0
         val consumer = manifest("core.consumer", packages = listOf(PackageDependency(provider.id, ">=9.0.0")))

@@ -339,6 +339,9 @@ MoDi.App.Contracts.Plugins.IPluginContext
   Property MoDi.App.Contracts.Plugins.IServiceResolver Services
   Property MoDi.App.Contracts.Plugins.PluginId PluginId
   Property MoDi.App.Contracts.Plugins.PluginInstanceId InstanceId
+MoDi.App.Contracts.Plugins.IPluginImportCommands
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.OperationResult] ConfirmInstallAsync(System.Guid, Boolean, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.PluginImportReview] ReviewLocalPackageAsync(System.ReadOnlyMemory`1[System.Byte], System.Threading.CancellationToken)
 MoDi.App.Contracts.Plugins.IResourceScope
   Method MoDi.App.Contracts.Plugins.IOwnedWork Run(System.Func`2[System.Threading.CancellationToken,System.Threading.Tasks.Task])
   Method Void Defer(System.Func`1[System.Threading.Tasks.ValueTask])
@@ -443,6 +446,43 @@ MoDi.App.Contracts.Plugins.PluginId
   Method System.String ToString()
   Method System.String get_Value()
   Property System.String Value
+MoDi.App.Contracts.Plugins.PluginImportReview
+  Constructor Void .ctor(System.Guid, System.String, System.String, System.String, System.String, System.String, MoDi.App.Contracts.PluginSafetySnapshot, System.Collections.Generic.IReadOnlyList`1[System.String], Boolean)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.PluginImportReview)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_RequiresRestart()
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.PluginImportReview, MoDi.App.Contracts.Plugins.PluginImportReview)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.PluginImportReview, MoDi.App.Contracts.Plugins.PluginImportReview)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.PluginSafetySnapshot get_Safety()
+  Method MoDi.App.Contracts.Plugins.PluginImportReview <Clone>$()
+  Method System.Collections.Generic.IReadOnlyList`1[System.String] get_RequestedPermissions()
+  Method System.Guid get_RequestId()
+  Method System.String ToString()
+  Method System.String get_PackageSha256()
+  Method System.String get_PluginId()
+  Method System.String get_Publisher()
+  Method System.String get_Source()
+  Method System.String get_Version()
+  Method Void Deconstruct(System.Guid ByRef, System.String ByRef, System.String ByRef, System.String ByRef, System.String ByRef, System.String ByRef, MoDi.App.Contracts.PluginSafetySnapshot ByRef, System.Collections.Generic.IReadOnlyList`1[System.String] ByRef, Boolean ByRef)
+  Method Void set_PackageSha256(System.String)
+  Method Void set_PluginId(System.String)
+  Method Void set_Publisher(System.String)
+  Method Void set_RequestId(System.Guid)
+  Method Void set_RequestedPermissions(System.Collections.Generic.IReadOnlyList`1[System.String])
+  Method Void set_RequiresRestart(Boolean)
+  Method Void set_Safety(MoDi.App.Contracts.PluginSafetySnapshot)
+  Method Void set_Source(System.String)
+  Method Void set_Version(System.String)
+  Property Boolean RequiresRestart
+  Property MoDi.App.Contracts.PluginSafetySnapshot Safety
+  Property System.Collections.Generic.IReadOnlyList`1[System.String] RequestedPermissions
+  Property System.Guid RequestId
+  Property System.String PackageSha256
+  Property System.String PluginId
+  Property System.String Publisher
+  Property System.String Source
+  Property System.String Version
 MoDi.App.Contracts.Plugins.PluginInstanceId
   Constructor Void .ctor(System.Guid)
   Method Boolean Equals(MoDi.App.Contracts.Plugins.PluginInstanceId)

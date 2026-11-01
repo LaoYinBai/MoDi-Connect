@@ -253,6 +253,13 @@ com.modi.connect.core.plugins.IPluginContext
   public abstract com.modi.connect.core.plugins.IServiceResolver com.modi.connect.core.plugins.IPluginContext.getServices()
   public abstract java.lang.String com.modi.connect.core.plugins.IPluginContext.getPluginId-mdt2mBU()
   public abstract java.util.UUID com.modi.connect.core.plugins.IPluginContext.getInstanceId-s23GVWI()
+com.modi.connect.core.plugins.IPluginImportCommands
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginImportCommands.confirmInstall(java.util.UUID,boolean,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportResult>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginImportCommands.reviewLocalPackage(byte[],kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportReview>)
+com.modi.connect.core.plugins.IPluginManagementCommands
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginManagementCommands.setEnabled(java.lang.String,boolean,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportResult>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginManagementCommands.uninstall(java.lang.String,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportResult>)
+  public abstract kotlinx.coroutines.flow.StateFlow<com.modi.connect.core.plugins.PluginCatalogSnapshot> com.modi.connect.core.plugins.IPluginManagementCommands.getSnapshots()
 com.modi.connect.core.plugins.IResourceScope
   public abstract com.modi.connect.core.plugins.IOwnedWork com.modi.connect.core.plugins.IResourceScope.launch(kotlin.jvm.functions.Function1<? super kotlin.coroutines.Continuation<? super kotlin.Unit>, ?>)
   public abstract void com.modi.connect.core.plugins.IResourceScope.defer(kotlin.jvm.functions.Function1<? super kotlin.coroutines.Continuation<? super kotlin.Unit>, ?>)
@@ -306,6 +313,21 @@ com.modi.connect.core.plugins.PluginApiMetadata
   public static final com.modi.connect.core.plugins.PluginApiMetadata com.modi.connect.core.plugins.PluginApiMetadata.INSTANCE
   public static final int com.modi.connect.core.plugins.PluginApiMetadata.abiEpoch
   public static final java.lang.String com.modi.connect.core.plugins.PluginApiMetadata.version
+com.modi.connect.core.plugins.PluginCatalogEntry
+  public com.modi.connect.core.plugins.PluginCatalogEntry(java.lang.String,java.lang.String,java.lang.String,boolean,java.lang.String,boolean,boolean,java.lang.String,com.modi.connect.core.plugins.PluginImportReview)
+  public final boolean com.modi.connect.core.plugins.PluginCatalogEntry.getEnabled()
+  public final boolean com.modi.connect.core.plugins.PluginCatalogEntry.getPendingRestart()
+  public final boolean com.modi.connect.core.plugins.PluginCatalogEntry.getProtectedCore()
+  public final com.modi.connect.core.plugins.PluginImportReview com.modi.connect.core.plugins.PluginCatalogEntry.getReview()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCatalogEntry.getErrorCode()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCatalogEntry.getId()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCatalogEntry.getLifecycle()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCatalogEntry.getPublisher()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCatalogEntry.getVersion()
+com.modi.connect.core.plugins.PluginCatalogSnapshot
+  public com.modi.connect.core.plugins.PluginCatalogSnapshot(java.util.List<com.modi.connect.core.plugins.PluginCatalogEntry>,boolean)
+  public final boolean com.modi.connect.core.plugins.PluginCatalogSnapshot.getManagementAvailable()
+  public final java.util.List<com.modi.connect.core.plugins.PluginCatalogEntry> com.modi.connect.core.plugins.PluginCatalogSnapshot.getEntries()
 com.modi.connect.core.plugins.PluginDeployment
   public static com.modi.connect.core.plugins.PluginDeployment com.modi.connect.core.plugins.PluginDeployment.valueOf(java.lang.String)
   public static com.modi.connect.core.plugins.PluginDeployment[] com.modi.connect.core.plugins.PluginDeployment.values()
@@ -346,6 +368,29 @@ com.modi.connect.core.plugins.PluginId
 com.modi.connect.core.plugins.PluginId$Companion
   public final java.lang.String com.modi.connect.core.plugins.PluginId$Companion.parse-p2OVOQc(java.lang.String)
   public final java.lang.String com.modi.connect.core.plugins.PluginId$Companion.tryParse-GBdmLi8(java.lang.String)
+com.modi.connect.core.plugins.PluginImportResult
+  public final boolean com.modi.connect.core.plugins.PluginImportResult.isSuccess()
+  public final java.lang.String com.modi.connect.core.plugins.PluginImportResult.getCode()
+  public final java.lang.String com.modi.connect.core.plugins.PluginImportResult.getMessage()
+  public static final com.modi.connect.core.plugins.PluginImportResult$Companion com.modi.connect.core.plugins.PluginImportResult.Companion
+com.modi.connect.core.plugins.PluginImportResult$Companion
+  public final com.modi.connect.core.plugins.PluginImportResult com.modi.connect.core.plugins.PluginImportResult$Companion.rejected(java.lang.String,java.lang.String)
+  public final com.modi.connect.core.plugins.PluginImportResult com.modi.connect.core.plugins.PluginImportResult$Companion.success(java.lang.String)
+com.modi.connect.core.plugins.PluginImportReview
+  public com.modi.connect.core.plugins.PluginImportReview(java.util.UUID,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,com.modi.connect.core.plugins.PluginReviewDisposition,java.lang.String,java.lang.String,java.util.List<java.lang.String>,java.util.List<java.lang.String>,boolean)
+  public final boolean com.modi.connect.core.plugins.PluginImportReview.getProvesMaliciousCodeIsolation()
+  public final boolean com.modi.connect.core.plugins.PluginImportReview.getRequiresRestart()
+  public final com.modi.connect.core.plugins.PluginReviewDisposition com.modi.connect.core.plugins.PluginImportReview.getStatus()
+  public final java.lang.String com.modi.connect.core.plugins.PluginImportReview.getCoverage()
+  public final java.lang.String com.modi.connect.core.plugins.PluginImportReview.getPackageSha256()
+  public final java.lang.String com.modi.connect.core.plugins.PluginImportReview.getPluginId()
+  public final java.lang.String com.modi.connect.core.plugins.PluginImportReview.getPublisher()
+  public final java.lang.String com.modi.connect.core.plugins.PluginImportReview.getRuleVersion()
+  public final java.lang.String com.modi.connect.core.plugins.PluginImportReview.getSource()
+  public final java.lang.String com.modi.connect.core.plugins.PluginImportReview.getVersion()
+  public final java.util.List<java.lang.String> com.modi.connect.core.plugins.PluginImportReview.getFindings()
+  public final java.util.List<java.lang.String> com.modi.connect.core.plugins.PluginImportReview.getRequestedPermissions()
+  public final java.util.UUID com.modi.connect.core.plugins.PluginImportReview.getRequestId()
 com.modi.connect.core.plugins.PluginInstanceId
   public boolean com.modi.connect.core.plugins.PluginInstanceId.equals(java.lang.Object)
   public final java.util.UUID com.modi.connect.core.plugins.PluginInstanceId.getValue()
@@ -376,6 +421,15 @@ com.modi.connect.core.plugins.PluginManifest
 com.modi.connect.core.plugins.PluginManifestValidator
   public final java.util.Set<com.modi.connect.core.plugins.ManifestIssue> com.modi.connect.core.plugins.PluginManifestValidator.checkShape(com.modi.connect.core.plugins.PluginManifest)
   public static final com.modi.connect.core.plugins.PluginManifestValidator com.modi.connect.core.plugins.PluginManifestValidator.INSTANCE
+com.modi.connect.core.plugins.PluginReviewDisposition
+  public static com.modi.connect.core.plugins.PluginReviewDisposition com.modi.connect.core.plugins.PluginReviewDisposition.valueOf(java.lang.String)
+  public static com.modi.connect.core.plugins.PluginReviewDisposition[] com.modi.connect.core.plugins.PluginReviewDisposition.values()
+  public static final com.modi.connect.core.plugins.PluginReviewDisposition com.modi.connect.core.plugins.PluginReviewDisposition.Incomplete
+  public static final com.modi.connect.core.plugins.PluginReviewDisposition com.modi.connect.core.plugins.PluginReviewDisposition.NoKnownRisk
+  public static final com.modi.connect.core.plugins.PluginReviewDisposition com.modi.connect.core.plugins.PluginReviewDisposition.NotReviewed
+  public static final com.modi.connect.core.plugins.PluginReviewDisposition com.modi.connect.core.plugins.PluginReviewDisposition.Rejected
+  public static final com.modi.connect.core.plugins.PluginReviewDisposition com.modi.connect.core.plugins.PluginReviewDisposition.RiskDetected
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.plugins.PluginReviewDisposition> com.modi.connect.core.plugins.PluginReviewDisposition.getEntries()
 com.modi.connect.core.plugins.PluginRole
   public static com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.valueOf(java.lang.String)
   public static com.modi.connect.core.plugins.PluginRole[] com.modi.connect.core.plugins.PluginRole.values()

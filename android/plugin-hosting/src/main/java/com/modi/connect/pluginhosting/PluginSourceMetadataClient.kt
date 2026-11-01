@@ -26,6 +26,7 @@ class PluginSourceMetadataClient : Closeable {
         .readTimeout(10, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
         .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE).cookieJar(CookieJar.NO_COOKIES).build()
     suspend fun resolve(source: PluginSource, platform: String): ResolvedPluginArtifact = withContext(Dispatchers.IO) {
+        require(source.kind != PluginSourceKind.LocalFile) { "Local import has no remote metadata endpoint" }
         require(platform in listOf("windows-managed", "android-dex"))
         val endpoint = if (source.kind == PluginSourceKind.GitHubRepository)
             "https://api.github.com/repos/${URI(source.identity).path.trim('/')}/releases/latest"
@@ -63,6 +64,7 @@ class PluginSourceMetadataClient : Closeable {
 
     companion object {
         fun parse(source: PluginSource, platform: String, bytes: ByteArray): ResolvedPluginArtifact {
+            require(source.kind != PluginSourceKind.LocalFile) { "Local import is not remote provenance" }
             try {
                 require(platform in listOf("windows-managed", "android-dex"))
                 val root = PluginPackageDeclaration.parseStrictObject(bytes, 1048576)

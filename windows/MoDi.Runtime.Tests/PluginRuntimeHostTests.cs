@@ -6,6 +6,21 @@ namespace MoDi.Runtime.Tests;
 public sealed class PluginRuntimeHostTests
 {
     [Fact]
+    public async Task Selected_startup_plugins_follow_dependencies_without_promoting_them_to_core()
+    {
+        var order = new List<string>(); var host = new PluginRuntimeHost([]);
+        var provider = PluginDependencyGraphTests.Manifest("community.z-provider");
+        var consumer = PluginDependencyGraphTests.Manifest("community.a-consumer") with { PackageDependencies = [new(provider.Id, "*")] };
+        var transport = PluginDependencyGraphTests.Manifest("community.transport") with { Roles = [PluginRole.Transport], PackageDependencies = [new(consumer.Id, "*")] };
+        host.RegisterExternal(new(consumer, () => { order.Add("consumer"); return new CoreProbe(); }), true);
+        host.RegisterExternal(new(transport, () => { order.Add("transport"); return new TransportProbe(); }), true);
+        host.RegisterExternal(new(provider, () => { order.Add("provider"); return new CoreProbe(); }), true);
+        await host.InitializeAsync();
+        Assert.Equal(new[] { "provider", "consumer", "transport" }, order);
+        Assert.All(host.Snapshots, item => { Assert.False(item.Protected); Assert.Equal(PluginRuntimeState.Initialized, item.State); });
+        await host.ShutdownAsync(CancellationToken.None);
+    }
+    [Fact]
     public async Task Incompatible_selected_core_versions_fail_before_any_factory_runs()
     {
         var calls = 0;

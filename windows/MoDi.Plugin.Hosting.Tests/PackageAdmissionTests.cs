@@ -7,6 +7,14 @@ namespace MoDi.Plugin.Hosting.Tests;
 public sealed class PackageAdmissionTests
 {
     [Fact]
+    public void Local_import_has_an_honest_origin_without_a_file_path_or_forged_repository()
+    {
+        var source = PluginSource.Parse("local:import");
+        Assert.Equal(PluginSourceKind.LocalFile, source.Kind);
+        Assert.Equal("local:import", source.Identity);
+        Assert.Throws<InvalidDataException>(() => PluginSource.Parse("local:import/../../payload"));
+    }
+    [Fact]
     public void Shared_source_vectors_match_android_binding_rules()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

@@ -90,7 +90,7 @@ object DexPluginLoader {
             while (true) {
                 val entry = zip.nextEntry ?: break
                 require(++count <= 16 && names.add(entry.name) &&
-                    Regex("classes(?:(?:[2-9]|[1-9][0-9]+))?\\.dex").matches(entry.name)) { "Only bounded DEX entries are allowed in this managed probe" }
+                    Regex("classes(?:(?:[2-9]|[1-9][0-9]+))?\\.dex").matches(entry.name)) { "Only bounded DEX entries are allowed in a managed artifact" }
                 val buffer = ByteArray(8192)
                 while (true) {
                     val read = zip.read(buffer)

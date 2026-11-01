@@ -1,0 +1,121 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using MoDi.App.Contracts.Plugins;
+using MoDi.Desktop.Composition;
+using MoDi.Desktop.Tests.TestDoubles;
+using Xunit;
+
+namespace MoDi.Desktop.Tests.Composition;
+
+public sealed class ProductPluginManagementTests
+{
+    [Fact]
+    public async Task Real_package_uses_product_review_install_business_and_uninstall_without_a_private_test_factory()
+    {
+        using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);
+        await product.InitializeAsync(CancellationToken.None);
+        var review = await product.PluginImports.ReviewLocalPackageAsync(Package(), CancellationToken.None);
+        Assert.DoesNotContain(product.Host.Snapshots, entry => entry.Id.Value == "sample.product-local");
+        Assert.True((await product.PluginImports.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None)).IsSuccess);
+        var id = PluginId.Parse("sample.product-local");
+        Assert.False(product.Host.Snapshots.Single(entry => entry.Id == id).Protected);
+        var one = product.Host.CreateBusiness(id, BusinessScope.Local); var two = product.Host.CreateBusiness(id, BusinessScope.Local);
+        await one.StartAsync(); await two.StartAsync(); await one.StopAsync(CancellationToken.None);
+        Assert.Equal(BusinessInstanceState.Running, two.Snapshot.State);
+        Assert.True((await product.PluginCatalog.UninstallAsync(id.Value, CancellationToken.None)).IsSuccess);
+        Assert.Equal(BusinessInstanceState.Stopped, two.Snapshot.State);
+        Assert.DoesNotContain(product.PluginCatalog.Snapshot.Entries, entry => entry.Id == id.Value);
+    }
+    [Fact]
+    public async Task Confirmed_inventory_restores_but_disabled_plugin_stays_disabled_after_restart()
+    {
+        using var temp = TempDirectory.Create();
+        var id = PluginId.Parse("sample.product-local");
+        await using (var first = NextCoreProductComposition.Open(temp.Path))
+        {
+            await first.InitializeAsync(CancellationToken.None);
+            var review = await first.PluginImports.ReviewLocalPackageAsync(Package(), CancellationToken.None);
+            Assert.True((await first.PluginImports.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None)).IsSuccess);
+            Assert.NotNull(first.PluginCatalog.Snapshot.Entries.Single(entry => entry.Id == id.Value).Safety);
+        }
+        await using (var second = NextCoreProductComposition.Open(temp.Path))
+        {
+            await second.InitializeAsync(CancellationToken.None);
+            Assert.Equal(MoDi.Runtime.PluginRuntimeState.Initialized, second.Host.Snapshots.Single(item => item.Id == id).State);
+            Assert.True((await second.PluginCatalog.SetEnabledAsync(id.Value, false, CancellationToken.None)).IsSuccess);
+        }
+        await using (var third = NextCoreProductComposition.Open(temp.Path))
+        {
+            await third.InitializeAsync(CancellationToken.None);
+            Assert.NotEqual(MoDi.Runtime.PluginRuntimeState.Initialized, third.Host.Snapshots.Single(item => item.Id == id).State);
+            Assert.True((await third.PluginCatalog.SetEnabledAsync(id.Value, true, CancellationToken.None)).IsSuccess);
+        }
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Missing_approval_or_interrupted_activation_does_not_execute_on_restart(bool interrupted)
+    {
+        using var temp = TempDirectory.Create(); var id = PluginId.Parse("sample.product-local");
+        await using (var first = NextCoreProductComposition.Open(temp.Path))
+        {
+            await first.InitializeAsync(CancellationToken.None);
+            var review = await first.PluginImports.ReviewLocalPackageAsync(Package(), CancellationToken.None);
+            Assert.True((await first.PluginImports.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None)).IsSuccess);
+        }
+        var inventory = new MoDi.Plugin.Hosting.PluginInventoryStore(Path.Combine(temp.Path, "nextcore2/plugins"), "windows-managed");
+        if (interrupted)
+        {
+            var selected = inventory.ReadSelection(id)!;
+            inventory.WriteOperation(new(1, id.Value, null, selected.PackageSha256, MoDi.Plugin.Hosting.PluginInstallStage.Activating));
+        }
+        else File.Delete(Path.Combine(temp.Path, "nextcore2/plugins/decisions", id.Value + ".json"));
+        await using var restarted = NextCoreProductComposition.Open(temp.Path);
+        await restarted.InitializeAsync(CancellationToken.None);
+        Assert.True(restarted.Host.CoreBootstrapSucceeded);
+        Assert.DoesNotContain(restarted.Host.Snapshots, item => item.Id == id);
+        Assert.NotNull(inventory.ReadSelectedPackage(id)); // Recovery evidence/data was not erased.
+        Assert.Null(restarted.PluginCatalog.Snapshot.Entries.Single(item => item.Id == id.Value).Safety);
+    }
+    [Fact]
+    public async Task Catalog_observes_background_release_and_closed_commands_cannot_restart_plugin()
+    {
+        using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);
+        await product.InitializeAsync(CancellationToken.None);
+        var review = await product.PluginImports.ReviewLocalPackageAsync(Package(), CancellationToken.None);
+        Assert.True((await product.PluginImports.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None)).IsSuccess);
+        var id = PluginId.Parse("sample.product-local"); var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        product.PluginCatalog.SnapshotChanged += _ => throw new ApplicationException("observer isolation");
+        product.PluginCatalog.SnapshotChanged += snapshot => {
+            if (snapshot.Entries.Any(entry => entry.Id == id.Value && !entry.IsEnabled)) released.TrySetResult();
+        };
+        await product.Host.DeactivateExternalAsync(id, CancellationToken.None);
+        await released.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await product.ShutdownAsync(CancellationToken.None);
+        Assert.False((await product.PluginCatalog.SetEnabledAsync(id.Value, true, CancellationToken.None)).IsSuccess);
+        Assert.False((await product.PluginImports.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None)).IsSuccess);
+    }
+    private static byte[] Package()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "version.json"))) root = root.Parent;
+        Assert.NotNull(root);
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        var output = Path.Combine(root.FullName, "windows/PluginFixtures/LocalProbe/bin", configuration, "net10.0");
+        var files = new[] { "MoDi.Probe.Local.dll", "MoDi.Probe.Private.dll" }.ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(output, name)));
+        var manifest = JsonSerializer.SerializeToUtf8Bytes(new {
+            schemaVersion = 1, id = "sample.product-local", publisher = "community.samples", version = "0.1.0", apiRange = "^0.1.7",
+            platform = "windows-managed", roles = new[] { "business" }, deployment = "single-end",
+            entry = new { assembly = "MoDi.Probe.Local", type = "MoDi.Samples.LocalPlugin" },
+            files = files.Select(pair => new { path = pair.Key, size = pair.Value.Length, sha256 = Convert.ToHexString(SHA256.HashData(pair.Value)) }),
+        });
+        using var memory = new MemoryStream();
+        using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true))
+        {
+            using (var entry = zip.CreateEntry("plugin.json").Open()) entry.Write(manifest);
+            foreach (var pair in files) { using var entry = zip.CreateEntry(pair.Key).Open(); entry.Write(pair.Value); }
+        }
+        return memory.ToArray();
+    }
+}

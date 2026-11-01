@@ -6,7 +6,7 @@ namespace MoDi.Plugin.Hosting;
 
 /// <summary>
 /// Code loading adapter, not a second Runtime, authorization system or security sandbox.
-/// Used only after host admission; P02 executes self-authored fixtures only.
+/// Used only after host admission; native composition requires exact inventory review and explicit confirmation.
 /// Logical unload awaits plugin release. Collection of code is cooperative and separately observed.
 /// </summary>
 public sealed class ManagedPluginLoad

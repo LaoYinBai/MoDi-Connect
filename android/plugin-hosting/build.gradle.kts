@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":core-contracts"))
     implementation(project(":core-runtime"))
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
     androidTestImplementation(project(":core-runtime"))
     androidTestImplementation(project(":core-peers"))
     androidTestImplementation(project(":core-sessions"))

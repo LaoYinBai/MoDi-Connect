@@ -5,7 +5,7 @@ import java.net.URI
 import java.util.Collections
 import java.util.Locale
 
-enum class PluginSourceKind { GitHubRepository, NpmPackage }
+enum class PluginSourceKind { GitHubRepository, NpmPackage, LocalFile }
 
 /** User-selected canonical origin, not authenticated publisher identity. No network or script execution. */
 class PluginSource private constructor(val kind: PluginSourceKind, val identity: String) {
@@ -14,6 +14,7 @@ class PluginSource private constructor(val kind: PluginSourceKind, val identity:
     companion object {
         fun parse(input: String): PluginSource {
             require(input.length in 1..512 && input == input.trim() && input.none(Char::isISOControl))
+            if (input == "local:import") return PluginSource(PluginSourceKind.LocalFile, input)
             if (input.startsWith("npm:")) {
                 val name = input.removePrefix("npm:")
                 require(Regex("(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*").matches(name)) { "Invalid npm identity" }

@@ -19,7 +19,7 @@ public sealed class PreparedPluginPackage
 
 /// <summary>Host-only data store. Preparing never executes/selects code. Selection is committed only by the lifecycle coordinator.
 /// Files are never overwritten in an installed inventory. Re-read verifies bytes; directories are not a malicious-code sandbox.</summary>
-public sealed class PluginInventoryStore
+public sealed partial class PluginInventoryStore
 {
     private readonly string _root, _platform;
     private static readonly JsonSerializerOptions Json = new() { MaxDepth = 4, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
@@ -30,7 +30,7 @@ public sealed class PluginInventoryStore
         _root = Path.GetFullPath(root); _platform = platform;
         CheckUnlinked(_root);
         Directory.CreateDirectory(_root); CheckUnlinked(_root);
-        foreach (var part in new[] { "staging", "inventories", "selected", "data", "ownership" }) EnsureDirectory(Path.Combine(_root, part));
+        foreach (var part in new[] { "staging", "inventories", "selected", "data", "ownership", "decisions" }) EnsureDirectory(Path.Combine(_root, part));
     }
 
     public PreparedPluginPackage Prepare(VerifiedPluginPackage package, PluginSource source)

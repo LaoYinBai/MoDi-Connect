@@ -1,7 +1,9 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using MoDi.App.Contracts;
 using MoDi.App.Contracts.Connectivity;
+using MoDi.App.Contracts.Plugins;
 using MoDi.Peers;
 using MoDi.Runtime;
 using MoDi.State;
@@ -15,14 +17,18 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
 {
     private readonly object _gate = new();
     private Task? _shutdown;
+    private Task? _initialization;
     internal NextCoreStateStore State { get; }
     internal PeerDirectory Peers { get; }
     internal MoDi.Sessions.SessionRegistry Sessions { get; }
     internal MoDi.Sessions.ConnectionLeasePool Connections { get; }
     internal PluginRuntimeHost Host { get; }
     internal PeerId LocalPeer { get; }
+    private readonly ManagedPluginBackend _plugins;
+    internal IPluginImportCommands PluginImports => _plugins.Imports;
+    internal IPluginCatalogService PluginCatalog => _plugins.Catalog;
 
-    private NextCoreProductComposition(NextCoreStateStore state)
+    private NextCoreProductComposition(NextCoreStateStore state, string profile)
     {
         State = state; LocalPeer = PeerId.Parse(state.GetSnapshot().LocalPeer);
         Peers = new PeerDirectory(memory: new StatePeerMemoryStore(state));
@@ -31,13 +37,23 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
             new(PeerDirectoryPlugin.Declaration, () => new PeerDirectoryPlugin(Peers)),
             new(MoDi.Sessions.SessionDirectoryPlugin.Declaration, () => new MoDi.Sessions.SessionDirectoryPlugin(Sessions, Connections)),
         ]);
+        _plugins = new ManagedPluginBackend(profile, Host);
     }
     internal static NextCoreProductComposition Open(string ownedProfileRoot)
     {
         var state = NextCoreStateStore.Open(ownedProfileRoot);
-        try { return new(state); } catch { state.Dispose(); throw; }
+        try { return new(state, ownedProfileRoot); } catch { state.Dispose(); throw; }
     }
-    internal Task InitializeAsync(CancellationToken token) => Host.InitializeAsync().WaitAsync(token);
+    internal Task InitializeAsync(CancellationToken token)
+    {
+        Task operation;
+        lock (_gate)
+        {
+            if (_shutdown != null) throw new InvalidOperationException("Product is closing");
+            operation = _initialization ??= Task.Run(() => _plugins.RestoreAndInitializeAsync(Host));
+        }
+        return token.CanBeCanceled ? operation.WaitAsync(token) : operation;
+    }
     internal Task ShutdownAsync(CancellationToken token)
     {
         Task cleanup; lock (_gate) cleanup = _shutdown ??= ShutdownCoreAsync();
@@ -45,6 +61,8 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
     }
     private async Task ShutdownCoreAsync()
     {
+        await _plugins.DisposeAsync().ConfigureAwait(false);
+        if (_initialization != null) try { await _initialization.ConfigureAwait(false); } catch { /* Host retains bootstrap failures. */ }
         await Host.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
         // A failed plugin stop retains the writer lock: another owner must not reuse uncertain resources.
         State.Dispose();

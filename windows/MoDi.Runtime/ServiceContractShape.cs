@@ -5,6 +5,7 @@ namespace MoDi.Runtime;
 /// <summary>Admits only shapes the scope wrappers can actually retain; not a malicious-code sandbox.</summary>
 internal static class ServiceContractShape
 {
+    internal static bool IsManagementControl(Type type) => type == typeof(IPluginImportCommands) || type == typeof(MoDi.App.Contracts.IPluginCatalogService);
     internal static void Validate(Type contract)
     {
         foreach (var method in new[] { contract }.Concat(contract.GetInterfaces()).SelectMany(type => type.GetMethods()))
@@ -19,7 +20,7 @@ internal static class ServiceContractShape
     private static bool HasAuthority(Type type, HashSet<Type> seen)
     {
         if (!seen.Add(type)) return false;
-        if (new[] { type }.Concat(type.GetInterfaces()).Any(item => (item.IsInterface && item.Namespace == "MoDi.App.Contracts.Transports") ||
+        if (new[] { type }.Concat(type.GetInterfaces()).Any(item => IsManagementControl(item) || (item.IsInterface && item.Namespace == "MoDi.App.Contracts.Transports") ||
             item == typeof(IServicePublisher) || item == typeof(IServiceResolver) || item == typeof(IResourceScope) ||
             item == typeof(IServiceConsumerContext) || item == typeof(IPluginContext) || item == typeof(IBusinessContext))) return true;
         return type.GenericTypeArguments.Any(item => HasAuthority(item, seen)) ||
