@@ -20,10 +20,13 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val sessions = SessionRegistry(localPeer)
     val connections = ConnectionLeasePool(sessions)
     val protocol = ApprovedProtocolPlugin()
+    val sessionControl: SessionDirectoryPlugin = SessionDirectoryPlugin(sessions, connections, protocol,
+        { host.snapshots.single { it.id.value == "core.protocol" && it.state == PluginRuntimeState.Initialized }.instanceId },
+        { binding -> plugins?.companions?.revokeBinding(binding); Unit })
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(PeerDirectoryPlugin.declaration, { PeerDirectoryPlugin(peers) }),
         HostPluginDefinition(ApprovedProtocolPlugin.declaration, { protocol }),
-        HostPluginDefinition(SessionDirectoryPlugin.declaration, { SessionDirectoryPlugin(sessions, connections) }),
+        HostPluginDefinition(SessionDirectoryPlugin.declaration, { sessionControl }),
         HostPluginDefinition(PluginDataPlugin.declaration, { PluginDataPlugin { id ->
             if (host.snapshots.any { it.id == id && it.protectedCore }) File(profile, "nextcore2/builtin-data/${id.value}")
             else File(profile, "nextcore2/plugins/data/${id.value}")

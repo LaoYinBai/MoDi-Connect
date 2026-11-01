@@ -165,4 +165,11 @@ public sealed class PluginCompanionTests
             (_, _, _) => throw new Exception("Must not install"), getLocalCapabilities: () => [new(Capability, "1.2.0")]);
         Assert.Equal(PluginCompanionPhase.Ready, (await Receive(c, Binding())).Phase);
     }
+    [Fact]
+    public async Task Late_session_cleanup_is_idempotent_after_management_shutdown_and_cannot_reopen_requests()
+    {
+        var h = new Harness(); var c = h.Create(); var binding = Binding(); await Receive(c, binding);
+        await c.DisposeAsync(); await c.RevokeBindingAsync(binding, default); await c.RevokeBindingAsync(binding, default);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => Receive(c, binding)); Assert.Equal(0, h.Downloads);
+    }
 }

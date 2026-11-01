@@ -108,7 +108,8 @@ class PluginCompanionCoordinator(
     }
     /** Native session owner: revoke first, then drain exactly this binding/generation's operations. */
     suspend fun revokeBinding(binding: ProtocolSessionBinding) {
-        val snapshot = synchronized(gate) { check(!closing); entries.values.filter { it.read().binding == binding } }
+        // Cleanup may arrive after management shutdown; revocation never admits new work.
+        val snapshot = synchronized(gate) { entries.values.filter { it.read().binding == binding } }
         snapshot.forEach { it.end(PluginCompanionPhase.Revoked); it.lifetime.cancel() }
         snapshot.forEach { it.operation.withLock { } }
     }

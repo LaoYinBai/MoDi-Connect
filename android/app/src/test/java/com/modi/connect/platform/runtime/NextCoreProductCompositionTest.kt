@@ -11,6 +11,26 @@ import com.modi.connect.core.sessions.ISessionDirectory
 import com.modi.connect.runtime.HostPluginDefinition
 
 class NextCoreProductCompositionTest {
+    @Test fun `real product core session rejects missing approved protocol and cleans only its attempt`() = runBlocking {
+        val directory = Files.createTempDirectory("nextcore-product").toFile(); val product = NextCoreProductComposition.open(directory)
+        try {
+            product.initialize(); val peer = PeerId.parse("remote"); val wire = AdmissionWire()
+            val error = runCatching { product.sessionControl.openRegisteredConnection(product.connections.register(peer, wire), peer) }.exceptionOrNull()
+            assertTrue(error is com.modi.connect.core.protocols.ProtocolCapabilityUnavailableException)
+            assertTrue(product.sessions.getSnapshot().sessions.isEmpty()); assertTrue(product.sessionControl.getProtocolSessions().isEmpty())
+            assertEquals(1, wire.closes); assertTrue(product.host.coreBootstrapSucceeded)
+        } finally { product.shutdown(); removeOwned(directory) }
+    }
+    private class AdmissionWire : com.modi.connect.core.transports.ITransportConnection {
+        override val id = ConnectionId.new()
+        override val descriptor = com.modi.connect.core.transports.TransportProviderDescriptor(TransportProviderId.parse("test.wan"),
+            com.modi.connect.core.transports.TransportDeliveryMode.Message, 1024)
+        override var state = com.modi.connect.core.transports.TransportConnectionState.Connected
+        var closes = 0
+        override suspend fun send(payload: ByteArray): com.modi.connect.core.transports.TransportSendReceipt = error("Missing protocol must not send")
+        override fun receive(): kotlinx.coroutines.flow.Flow<ByteArray> = error("Missing protocol must not receive")
+        override suspend fun close() { closes++; state = com.modi.connect.core.transports.TransportConnectionState.Closed }
+    }
     @Test fun `public data service is scoped private and durable without exposing a host path`() = runBlocking {
         val directory = Files.createTempDirectory("nextcore-product").toFile()
         var current: NextCoreProductComposition? = null

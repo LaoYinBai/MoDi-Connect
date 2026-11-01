@@ -11,6 +11,26 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class NextCoreProductCompositionTests
 {
     [Fact]
+    public async Task Product_core_session_uses_actual_approved_binary_and_cleans_its_missing_protocol_attempt()
+    {
+        using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);
+        await product.InitializeAsync(default); var peer = PeerId.Parse("remote"); var wire = new AdmissionWire();
+        await Assert.ThrowsAsync<MoDi.App.Contracts.Protocols.ProtocolCapabilityUnavailableException>(() => product.SessionControl.OpenRegisteredConnectionAsync(
+            product.Connections.Register(peer, wire), peer, default));
+        Assert.Empty(product.Sessions.GetSnapshot().Sessions); Assert.Empty(product.SessionControl.GetProtocolSessions());
+        Assert.Equal(1, wire.Closes); Assert.True(product.Host.CoreBootstrapSucceeded);
+    }
+    private sealed class AdmissionWire : MoDi.App.Contracts.Transports.ITransportConnection
+    {
+        public ConnectionId Id { get; } = ConnectionId.New();
+        public MoDi.App.Contracts.Transports.TransportProviderDescriptor Descriptor { get; } = new(TransportProviderId.Parse("test.wan"), MoDi.App.Contracts.Transports.TransportDeliveryMode.Message, 1024);
+        public MoDi.App.Contracts.Transports.TransportConnectionState State { get; private set; } = MoDi.App.Contracts.Transports.TransportConnectionState.Connected;
+        public int Closes;
+        public Task<MoDi.App.Contracts.Transports.TransportSendReceipt> SendAsync(ReadOnlyMemory<byte> bytes, CancellationToken token) => throw new Exception("Missing protocol must not send");
+        public IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken token) => throw new Exception("Missing protocol must not receive");
+        public Task CloseAsync(CancellationToken token) { Closes++; State = MoDi.App.Contracts.Transports.TransportConnectionState.Closed; return Task.CompletedTask; }
+    }
+    [Fact]
     public async Task Product_companion_manager_uses_actual_protocol_authority_not_discovery_or_supplied_ids()
     {
         using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);

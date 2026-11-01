@@ -82,13 +82,15 @@ public sealed class ProtocolSessionOwnerTests
     internal sealed class Protocol : IProtocolControl
     {
         public bool Missing, WrongBinding; public bool Authority = true; public SessionLease? Lease; public TaskCompletionSource? Opening;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<ProtocolSessionBinding, SessionLease> _sessions = new();
         public ProtocolAvailability GetSnapshot() => new("test-only", "test-only", "test-only", []);
-        public bool IsCurrentAuthenticated(ProtocolSessionBinding binding) => Authority && Lease?.GetSnapshot() is { Phase: ProtocolSessionPhase.Authenticated } snapshot && snapshot.Binding == binding;
+        public bool IsCurrentAuthenticated(ProtocolSessionBinding binding) => Authority && _sessions.TryGetValue(binding, out var session) &&
+            session.GetSnapshot() is { Phase: ProtocolSessionPhase.Authenticated } snapshot && snapshot.Binding == binding;
         public async Task<IProtocolSessionLease> OpenSessionAsync(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, CancellationToken token)
         {
             if (Missing) throw new ProtocolCapabilityUnavailableException("TEST_MISSING");
             if (Opening != null) { Opening.TrySetResult(); await Task.Delay(Timeout.Infinite, token); }
-            return Lease = new(WrongBinding ? binding with { ExpectedPeer = PeerId.Parse("wrong") } : binding, usage);
+            Lease = new(WrongBinding ? binding with { ExpectedPeer = PeerId.Parse("wrong") } : binding, usage); _sessions[binding] = Lease; return Lease;
         }
     }
     internal sealed class SessionLease(ProtocolSessionBinding binding, IProtocolConnectionUsage usage) : IProtocolSessionLease

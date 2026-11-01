@@ -108,6 +108,26 @@ an optional message facet, so the audio/provider integration must select a suppo
 contract rather than assuming a cast survives that proxy. These are application integration gates
 before handing off the next protocol, not claims that production audio has migrated already.
 
+## Protected Session plugin integration
+
+The native product composition now supplies the actual approved protocol instance, its host load
+identity and the companion-revocation hook to `core.sessions` (`SessionDirectoryPlugin`). Its
+`CoreSessionLifecycle` stores ownership entries, not a second copy of authenticated state. Each
+pending/active attempt receives a separately releasable child scope; the registry is bounded at 128.
+A single owned cleanup loop reaps terminated sessions and returns their parent slots. Failed cleanup
+is retained per entry and surfaced as Failed; it cannot prevent a different device's own cleanup.
+
+The native `OpenRegisteredConnectionAsync` / `openRegisteredConnection` consumer does **not** obtain
+or probe a transport. Its caller must dispatch an already confirmed target or authorized listener.
+Read-only directory services do not export this control surface. Product tests using the actual
+approved 0.1.1 binary prove missing-session admission sends/receives nothing and cleans its attempt
+while core bootstrap remains available; controlled test protocol leases prove concurrent devices,
+pending-auth shutdown and repeated lifetimes. None of these tests claims a new approved handshake.
+
+The companion revocation cleanup remains idempotent even after its management port has shut down;
+new install requests stay rejected. Confirmed-target dispatch, recovery/notification policy and full
+transport/Audio/UI/main-entry takeover are still subsequent parts of the frozen plan.
+
 ## Next approved delivery
 
 Deliver versioned NuGet/JVM artifacts, public APIs, source/vector identities, file sizes/SHA-256,

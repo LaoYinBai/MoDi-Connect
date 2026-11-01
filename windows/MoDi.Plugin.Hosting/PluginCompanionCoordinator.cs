@@ -135,7 +135,8 @@ public sealed class PluginCompanionCoordinator(
     /// <summary>Native session-owner revocation. Cancel first, then drain every operation of this exact generation.</summary>
     public async Task RevokeBindingAsync(ProtocolSessionBinding binding, CancellationToken cancellationToken)
     {
-        Entry[] entries; lock (_gate) { ObjectDisposedException.ThrowIf(_closing, this); entries = _entries.Values.Where(item => item.Read().Binding == binding).ToArray(); }
+        // Late cleanup remains idempotent after shutdown; this path can only revoke/drain, never create work.
+        Entry[] entries; lock (_gate) entries = _entries.Values.Where(item => item.Read().Binding == binding).ToArray();
         foreach (var entry in entries) { entry.End(PluginCompanionPhase.Revoked); await entry.Lifetime.CancelAsync().ConfigureAwait(false); }
         foreach (var entry in entries) { await entry.Operation.WaitAsync(cancellationToken).ConfigureAwait(false); entry.Operation.Release(); }
     }

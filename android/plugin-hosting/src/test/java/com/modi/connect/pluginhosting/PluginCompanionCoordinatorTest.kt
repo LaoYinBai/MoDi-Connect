@@ -101,4 +101,9 @@ class PluginCompanionCoordinatorTest {
             getLocalCapabilities = { listOf(ProvidedService(capability, "1.2.0")) })
         assertEquals(PluginCompanionPhase.Ready, receive(c, binding()).phase); c.shutdown()
     } }
+    @Test fun `late session cleanup is idempotent after manager shutdown but cannot reopen requests`() = runBlocking { withTimeout(5000) {
+        val h = Harness(); val c = h.create(); val binding = binding(); receive(c, binding)
+        c.shutdown(); c.revokeBinding(binding); c.revokeBinding(binding)
+        assertTrue(runCatching { receive(c, binding) }.isFailure); assertEquals(0, h.downloads)
+    } }
 }

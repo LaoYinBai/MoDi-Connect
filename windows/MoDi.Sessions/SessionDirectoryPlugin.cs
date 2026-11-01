@@ -1,22 +1,35 @@
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Sessions;
+using MoDi.App.Contracts.Connectivity;
+using MoDi.App.Contracts.Protocols;
 
 namespace MoDi.Sessions;
 
 /// <summary>Core composition exports caller-scoped activity, never transport or session mutation authority.</summary>
-public sealed class SessionDirectoryPlugin(SessionRegistry sessions, ConnectionLeasePool connections) : IPlugin, IServicePlugin
+public sealed class SessionDirectoryPlugin(SessionRegistry sessions, ConnectionLeasePool connections, IProtocolControl? protocol = null,
+    Func<PluginInstanceId>? protocolOwner = null, Func<ProtocolSessionBinding, CancellationToken, Task>? revokeCompanions = null) : IPlugin, IServicePlugin
 {
     private readonly object _gate = new();
     private Task? _stop;
+    private CoreSessionLifecycle? _lifecycle;
     public static PluginManifest Declaration => new()
     {
-        Id = PluginId.Parse("core.sessions"), Publisher = "modi.core", Version = "0.1.0", ApiRange = "^0.1.4",
+        Id = PluginId.Parse("core.sessions"), Publisher = "modi.core", Version = "0.1.0", ApiRange = "^0.1.12",
         Roles = [PluginRole.CoreService], ProvidedServices = [new(CapabilityId.Parse("session.directory"), "0.1.0"), new(CapabilityId.Parse("session.updates"), "0.1.0")],
     };
     public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested(); context.Resources.Defer(() => new ValueTask(StopAsync())); return Task.CompletedTask;
+        cancellationToken.ThrowIfCancellationRequested();
+        if ((protocol == null) != (protocolOwner == null)) throw new ArgumentException("Incomplete native protocol composition");
+        context.Resources.Defer(() => new ValueTask(StopAsync()));
+        if (protocol != null) _lifecycle = new(sessions, protocol, protocolOwner!, revokeCompanions ?? ((_, _) => Task.CompletedTask), context);
+        return Task.CompletedTask;
     }
+    /// <summary>Native confirmed-target/listener dispatcher only; never offered by the read-only directory service.</summary>
+    public Task<ProtocolSessionOwner> OpenRegisteredConnectionAsync(ConnectionLeasePool.ConnectionOwner connection, PeerId peer, CancellationToken token) =>
+        (_lifecycle ?? throw new ServiceAccessException(PluginFailureCode.Unavailable)).OpenAsync(connection, peer, token);
+    public IReadOnlyList<ProtocolSessionSnapshot> GetProtocolSessions() => _lifecycle?.GetSnapshots() ?? [];
+    public Task ReapClosedSessionsAsync(CancellationToken token) => _lifecycle?.ReapAsync(token) ?? Task.CompletedTask;
     public void RegisterServices(IServicePublisher publisher)
     {
         publisher.Publish<ISessionDirectory>(CapabilityId.Parse("session.directory"), context => sessions.CreateView(context.InstanceId));
@@ -31,7 +44,12 @@ public sealed class SessionDirectoryPlugin(SessionRegistry sessions, ConnectionL
     {
         lock (_gate) return _stop ??= Task.Run(async () =>
         {
-            sessions.RequestStop(); await connections.CloseAsync(CancellationToken.None).ConfigureAwait(false); sessions.CompleteStop();
+            var failures = new List<Exception>();
+            if (_lifecycle != null) try { await _lifecycle.StopAsync().ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
+            sessions.RequestStop();
+            try { await connections.CloseAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
+            try { sessions.CompleteStop(); } catch (Exception error) { failures.Add(error); }
+            if (failures.Count > 0) throw new AggregateException(failures);
         });
     }
 }
