@@ -59,6 +59,31 @@ do not prove a new wire handshake, cryptography, cross-device channels, ART/R8 o
 The application's pairing/invitation producer and final native session/channel consumer integration
 remain subsequent takeover consumers; keep them behind the same explicit capability gate.
 
+### Native authentication consumer
+
+`MoDi.Sessions.ProtocolSessionOwner` / Android `sessions.ProtocolSessionOwner` uses a real pool byte
+usage and creates its own two-party topology handle. Its caller must first obtain the physical owner
+through confirmed-target/listener policy. It never performs discovery, connection or wire decoding.
+Successful admission requires the exact owned binding, an Authenticated snapshot **and** the protocol's
+current live authority. A cached snapshot cannot override revocation. Missing/bad admission releases
+only the newly owned connection/topology; errors during cleanup remain observable, not Closed.
+Failure before byte acquisition leaves the original registered physical owner with its caller;
+the consumer never closes a foreign connection merely because admission was attempted.
+
+The native consumer owns `IProtocolSessionLease.WatchAsync` / `watch()` so connection-generation,
+identity or authority revocation is not inferred from UI polling. Producers supply validated current
+state/capability changes for this binding, terminate on close and honor subscriber cancellation; they
+must not run consumers under internal locks or turn subscriber cancellation into Session close.
+Owner close first cancels/joins initialization and its state reader, invokes the exact-binding
+companion revocation hook, closes the protocol lease, releases its byte usage and removes its own
+topology only after convergence. The state reader signals a retained close task without joining
+itself. Caller cancellation does not abandon owned cleanup.
+
+These native lifecycle consumers are being integrated in C04; business Channel brokerage, confirmed
+target/listener dispatch, full product wiring and pairing/invitation consumption are still subsequent
+parts. Controlled test leases prove the application contract, not the existence of a new approved
+binary, a new handshake or real cross-device authentication.
+
 ## Next approved delivery
 
 Deliver versioned NuGet/JVM artifacts, public APIs, source/vector identities, file sizes/SHA-256,

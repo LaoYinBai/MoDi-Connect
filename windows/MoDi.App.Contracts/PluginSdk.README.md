@@ -169,7 +169,7 @@ try {
 } finally { data.release() }
 ```
 
-## Coordinated installation (candidate SDK 0.1.9)
+## Coordinated installation
 
 `PluginDeployment.SingleEnd` never asks the peer to install anything. For `Coordinated`, the native
 planner compares each `RemoteCapabilityRequirement` with **negotiated** peer services using the

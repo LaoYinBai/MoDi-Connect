@@ -39,6 +39,9 @@ public interface IProtocolControl : IHostControl
 public interface IProtocolSessionLease : IHostControl
 {
     ProtocolSessionSnapshot GetSnapshot();
+    /// <summary>Current binding's validated state/capability changes, ending on close. Not peer-supplied claims.
+    /// A consumer cancellation stops only this subscription; it does not close the shared session.</summary>
+    IAsyncEnumerable<ProtocolSessionSnapshot> WatchAsync(CancellationToken cancellationToken);
     Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
         CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken cancellationToken);
     Task CloseAsync(CancellationToken cancellationToken);

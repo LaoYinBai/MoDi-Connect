@@ -41,6 +41,8 @@ interface IProtocolControl : IHostControl {
 }
 interface IProtocolSessionLease : IHostControl {
     fun getSnapshot(): ProtocolSessionSnapshot
+    /** Current binding's validated state/capability changes, ending on close. Subscription cancellation is not Session close. */
+    fun watch(): Flow<ProtocolSessionSnapshot>
     suspend fun openChannel(owner: PluginInstanceId, request: BusinessInstanceRequest, channel: ChannelId,
         purpose: CapabilityId, direction: ChannelFlowDirection, resources: IResourceScope): IChannelLease
     suspend fun close()

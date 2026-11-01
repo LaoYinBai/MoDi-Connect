@@ -558,6 +558,7 @@ com.modi.connect.core.protocols.IProtocolSessionLease
   public abstract com.modi.connect.core.protocols.ProtocolSessionSnapshot com.modi.connect.core.protocols.IProtocolSessionLease.getSnapshot()
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolSessionLease.close(kotlin.coroutines.Continuation<? super kotlin.Unit>)
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolSessionLease.openChannel-OROXIf4(java.util.UUID,com.modi.connect.core.plugins.BusinessInstanceRequest,java.lang.String,java.lang.String,com.modi.connect.core.channels.ChannelFlowDirection,com.modi.connect.core.plugins.IResourceScope,kotlin.coroutines.Continuation<? super com.modi.connect.core.channels.IChannelLease>)
+  public abstract kotlinx.coroutines.flow.Flow<com.modi.connect.core.protocols.ProtocolSessionSnapshot> com.modi.connect.core.protocols.IProtocolSessionLease.watch()
 com.modi.connect.core.protocols.IProtocolStatus
   public abstract com.modi.connect.core.protocols.ProtocolAvailability com.modi.connect.core.protocols.IProtocolStatus.getSnapshot()
 com.modi.connect.core.protocols.ProtocolAvailability

@@ -703,6 +703,7 @@ MoDi.App.Contracts.Protocols.IProtocolControl
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.IProtocolSessionLease] OpenSessionAsync(MoDi.App.Contracts.Protocols.ProtocolSessionBinding, MoDi.App.Contracts.Protocols.IProtocolConnectionUsage, System.Threading.CancellationToken)
 MoDi.App.Contracts.Protocols.IProtocolSessionLease
   Method MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot GetSnapshot()
+  Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot] WatchAsync(System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task CloseAsync(System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelLease] OpenChannelAsync(MoDi.App.Contracts.Plugins.PluginInstanceId, MoDi.App.Contracts.Plugins.BusinessInstanceRequest, MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, MoDi.App.Contracts.Plugins.IResourceScope, System.Threading.CancellationToken)
 MoDi.App.Contracts.Protocols.IProtocolStatus
