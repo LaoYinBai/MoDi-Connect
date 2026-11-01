@@ -3,6 +3,9 @@ package com.modi.connect.core.plugins
 interface IServicePlugin { fun registerServices(publisher: IServicePublisher) }
 interface IServicePublisher {
     fun <T : Any> publish(capability: CapabilityId, contract: Class<T>, factory: (IServiceConsumerContext) -> T): IServiceRegistration
+    /** Register lazy suspend creation; acquisition waits within its own cancellable binding.
+     * Register owned effects on context.resources before suspending for I/O. */
+    fun <T : Any> publishAsyncFactory(capability: CapabilityId, contract: Class<T>, factory: suspend (IServiceBindingContext) -> T): IServiceRegistration
 }
 interface IServiceRegistration { suspend fun release() }
 interface IServiceConsumerContext {

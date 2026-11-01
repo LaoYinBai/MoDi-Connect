@@ -103,7 +103,7 @@ public sealed partial class ProtocolSessionOwner
         public BusinessInstanceRequest Request { get; } = request;
         public BusinessInstanceId OwnerId => Request.Id;
         public ExecutionGeneration Generation => Request.Generation;
-        public SessionId SessionId => parent._bytes!.Binding.SessionId;
+        public SessionId SessionId => Parent._bytes!.Binding.SessionId;
         public ChannelId ChannelId { get; } = channel;
         private void Enter()
         {

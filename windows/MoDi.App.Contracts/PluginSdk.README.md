@@ -169,6 +169,39 @@ try {
 } finally { data.release() }
 ```
 
+## Asynchronous service creation
+
+`IServicePublisher.PublishAsyncFactory<T>` / `publishAsyncFactory` registers a lazy async factory.
+Registration itself is synchronous and executes no factory; the existing `AcquireAsync<T>` / `acquire`
+awaits the result before exposing any service. This uses the same admission, dependency/range checks,
+provider/consumer binding, scoped proxy and retained cleanup as ordinary `Publish` / `publish`.
+It does not introduce another service container or grant access to native management/transport ports.
+
+The factory receives `IServiceBindingContext` with the **host-assigned** consumer plugin/load/business
+identity and this lease's resources. Register owned effects on `context.Resources` / `context.resources`
+before awaiting I/O. C# receives a token linked to the caller and binding; Kotlin gets a structured
+cancellable coroutine. Stop of either owner cancels creation and waits for real exit/cleanup; a late
+result is not granted after revocation. A different consumer can acquire while one factory is waiting.
+No `.Result`, `GetAwaiter().GetResult()`, `runBlocking` or fake pre-granted channel is needed.
+
+```csharp
+// Illustrative provider-owned implementation; IPreparedService is the provider's own public contract.
+publisher.PublishAsyncFactory<IPreparedService>(capability, async (binding, token) => {
+    var implementation = new PreparedService();
+    binding.Resources.Defer(() => implementation.ReleaseAsync());
+    await implementation.PrepareAsync(token);
+    return implementation;
+});
+```
+
+Channel providers can now await real native Channel negotiation inside this binding. A consumer
+requiring message metadata acquires a declared `IChannelMessageLease` service explicitly; acquiring a
+proxy typed only as `IChannelLease` does not promise it retains extra interfaces. SDK integration tests
+run acquisition -> native broker -> owned protocol Channel -> scoped metadata/message I/O -> single
+consumer release -> other consumer continues, using controlled protocol leases, not a fake production
+binary. Cancellation is not successful Stop: on JVM, a cancelled Deferred can expose only its
+`CancellationException`; retained owner cleanup outcomes remain authoritative for cleanup failure.
+
 ## Coordinated installation
 
 `PluginDeployment.SingleEnd` never asks the peer to install anything. For `Coordinated`, the native

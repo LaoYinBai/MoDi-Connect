@@ -77,13 +77,19 @@ public sealed class ScopedServiceRegistry
         CapabilityId capability, Func<IServiceConsumerContext, T> factory) where T : class
     {
         ArgumentNullException.ThrowIfNull(factory);
+        return PublishFactory(manifest, instance, scope, capability, (context, _) => Task.FromResult(factory(context)));
+    }
+    private IServiceRegistration PublishFactory<T>(PluginManifest manifest, PluginInstanceId instance, OwnedResourceScope scope,
+        CapabilityId capability, Func<IServiceBindingContext, CancellationToken, Task<T>> factory) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(factory);
         ValidateControlContract(typeof(T));
         var declaration = manifest.ProvidedServices.SingleOrDefault(service => service.CapabilityId == capability);
         if (declaration == null ||
             (_reserved.TryGetValue(capability, out var protectedOwner) && protectedOwner != manifest.Id))
             throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         var version = declaration.ContractVersion;
-        var entry = new Entry(instance, capability, version, typeof(T), context => factory(context), scope);
+        var entry = new Entry(instance, capability, version, typeof(T), async (context, token) => await factory(context, token).ConfigureAwait(false), scope);
         var registration = new Registration(this, entry);
         entry.Cleanup = scope.TrackCleanup(() => new ValueTask(registration.ReleaseAsync(CancellationToken.None)));
         lock (_gate)
@@ -126,8 +132,12 @@ public sealed class ScopedServiceRegistry
             cancellationToken.ThrowIfCancellationRequested();
             lease.CheckActive();
             using (lease.EnterCall())
-                lease.SetTarget((T)(entry.Factory(new BindingContext(context.PluginId, context.InstanceId, context.Business, lease.Resources))
-                    ?? throw new InvalidOperationException("Service factory returned null")));
+            using (var factoryLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lease.Resources.StoppingToken))
+            {
+                factoryLifetime.Token.ThrowIfCancellationRequested();
+                var target = await entry.Factory(new BindingContext(context.PluginId, context.InstanceId, context.Business, lease.Resources), factoryLifetime.Token).ConfigureAwait(false);
+                lease.SetTarget((T)(target ?? throw new InvalidOperationException("Service factory returned null")));
+            }
             cancellationToken.ThrowIfCancellationRequested();
             lease.CheckActive();
             return lease;
@@ -160,13 +170,13 @@ public sealed class ScopedServiceRegistry
     }
 
     private sealed class Entry(PluginInstanceId provider, CapabilityId capability, string version, Type contract,
-        Func<IServiceConsumerContext, object> factory, OwnedResourceScope scope)
+        Func<IServiceBindingContext, CancellationToken, Task<object>> factory, OwnedResourceScope scope)
     {
         internal PluginInstanceId Provider { get; } = provider;
         internal CapabilityId Capability { get; } = capability;
         internal string Version { get; } = version;
         internal Type Contract { get; } = contract;
-        internal Func<IServiceConsumerContext, object> Factory { get; } = factory;
+        internal Func<IServiceBindingContext, CancellationToken, Task<object>> Factory { get; } = factory;
         internal OwnedResourceScope Scope { get; } = scope;
         internal int Active, Consumers;
         internal bool Released;
@@ -182,6 +192,8 @@ public sealed class ScopedServiceRegistry
     {
         public IServiceRegistration Publish<T>(CapabilityId capability, Func<IServiceConsumerContext, T> factory) where T : class =>
             registry.Publish(manifest, instance, resources, capability, factory);
+        public IServiceRegistration PublishAsyncFactory<T>(CapabilityId capability, Func<IServiceBindingContext, CancellationToken, Task<T>> factory) where T : class =>
+            registry.PublishFactory(manifest, instance, resources, capability, factory);
     }
     private sealed class Resolver(ScopedServiceRegistry registry, PluginManifest manifest, ConsumerContext context, OwnedResourceScope resources) : IServiceResolver
     {

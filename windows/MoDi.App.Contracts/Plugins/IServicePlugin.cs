@@ -10,6 +10,10 @@ public interface IServicePublisher
 {
     IServiceRegistration Publish<T>(CapabilityId capability,
         Func<IServiceConsumerContext, T> factory) where T : class;
+    /// <summary>Registers a lazy async factory, not an already created service. Acquire awaits creation
+    /// within one cancellable binding; register owned effects on context.Resources before awaiting I/O.</summary>
+    IServiceRegistration PublishAsyncFactory<T>(CapabilityId capability,
+        Func<IServiceBindingContext, CancellationToken, Task<T>> factory) where T : class;
 }
 
 public interface IServiceRegistration

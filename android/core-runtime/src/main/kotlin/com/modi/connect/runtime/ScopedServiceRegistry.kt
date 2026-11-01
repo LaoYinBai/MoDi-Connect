@@ -29,6 +29,8 @@ class ScopedServiceRegistry(
         return object : IServicePublisher {
             override fun <T : Any> publish(capability: CapabilityId, contract: Class<T>, factory: (IServiceConsumerContext) -> T) =
                 publishService(manifest, instance, resources, capability, contract, factory)
+            override fun <T : Any> publishAsyncFactory(capability: CapabilityId, contract: Class<T>, factory: suspend (IServiceBindingContext) -> T) =
+                publishFactory(manifest, instance, resources, capability, contract, factory)
         }
     }
 
@@ -77,7 +79,10 @@ class ScopedServiceRegistry(
     }
 
     private fun <T : Any> publishService(manifest: PluginManifest, instance: PluginInstanceId, scope: OwnedResourceScope,
-        capability: CapabilityId, contract: Class<T>, factory: (IServiceConsumerContext) -> T): IServiceRegistration {
+        capability: CapabilityId, contract: Class<T>, factory: (IServiceConsumerContext) -> T): IServiceRegistration =
+        publishFactory(manifest, instance, scope, capability, contract) { factory(it) }
+    private fun <T : Any> publishFactory(manifest: PluginManifest, instance: PluginInstanceId, scope: OwnedResourceScope,
+        capability: CapabilityId, contract: Class<T>, factory: suspend (IServiceBindingContext) -> T): IServiceRegistration {
         validateContract(contract)
         val declaration = manifest.providedServices.singleOrNull { it?.capabilityId == capability }
             ?: throw ServiceAccessException(PluginFailureCode.Unauthorized)
@@ -123,7 +128,11 @@ class ScopedServiceRegistry(
             val call = lease.enterCall()
             try {
                 val binding = BindingContext(context.pluginId, context.instanceId, context.business, lease.resources)
-                lease.bind(contract, contract.cast(entry.factory(binding)))
+                val target = kotlinx.coroutines.coroutineScope {
+                    val handle = lease.resources.stoppingSignal.invokeOnCompletion { cancel(CancellationException("Service binding stopping")) }
+                    try { kotlinx.coroutines.currentCoroutineContext().ensureActive(); entry.factory(binding) } finally { handle.dispose() }
+                }
+                lease.bind(contract, contract.cast(target))
             } finally { call.close() }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             lease.checkActive()
@@ -152,7 +161,7 @@ class ScopedServiceRegistry(
     }
 
     private class Entry(val provider: PluginInstanceId, val capability: CapabilityId, val version: String,
-        val contract: Class<*>, val factory: (IServiceConsumerContext) -> Any, val scope: OwnedResourceScope) {
+        val contract: Class<*>, val factory: suspend (IServiceBindingContext) -> Any, val scope: OwnedResourceScope) {
         @Volatile var active = false
         @Volatile var released = false
         val consumers = AtomicInteger()

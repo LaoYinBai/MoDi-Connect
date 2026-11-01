@@ -377,6 +377,7 @@ MoDi.App.Contracts.Plugins.IServiceLease`1
 MoDi.App.Contracts.Plugins.IServicePlugin
   Method Void RegisterServices(MoDi.App.Contracts.Plugins.IServicePublisher)
 MoDi.App.Contracts.Plugins.IServicePublisher
+  Method MoDi.App.Contracts.Plugins.IServiceRegistration PublishAsyncFactory[T](MoDi.App.Contracts.Plugins.CapabilityId, System.Func`3[MoDi.App.Contracts.Plugins.IServiceBindingContext,System.Threading.CancellationToken,System.Threading.Tasks.Task`1[T]])
   Method MoDi.App.Contracts.Plugins.IServiceRegistration Publish[T](MoDi.App.Contracts.Plugins.CapabilityId, System.Func`2[MoDi.App.Contracts.Plugins.IServiceConsumerContext,T])
 MoDi.App.Contracts.Plugins.IServiceRegistration
   Method System.Threading.Tasks.Task ReleaseAsync(System.Threading.CancellationToken)

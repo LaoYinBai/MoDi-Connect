@@ -294,6 +294,7 @@ com.modi.connect.core.plugins.IServicePlugin
   public abstract void com.modi.connect.core.plugins.IServicePlugin.registerServices(com.modi.connect.core.plugins.IServicePublisher)
 com.modi.connect.core.plugins.IServicePublisher
   public abstract <T> com.modi.connect.core.plugins.IServiceRegistration com.modi.connect.core.plugins.IServicePublisher.publish-NCd9GkQ(java.lang.String,java.lang.Class<T>,kotlin.jvm.functions.Function1<? super com.modi.connect.core.plugins.IServiceConsumerContext, ? extends T>)
+  public abstract <T> com.modi.connect.core.plugins.IServiceRegistration com.modi.connect.core.plugins.IServicePublisher.publishAsyncFactory-NCd9GkQ(java.lang.String,java.lang.Class<T>,kotlin.jvm.functions.Function2<? super com.modi.connect.core.plugins.IServiceBindingContext, ? super kotlin.coroutines.Continuation<? super T>, ?>)
 com.modi.connect.core.plugins.IServiceRegistration
   public abstract java.lang.Object com.modi.connect.core.plugins.IServiceRegistration.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
 com.modi.connect.core.plugins.IServiceResolver
