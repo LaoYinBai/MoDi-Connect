@@ -336,6 +336,11 @@ MoDi.App.Contracts.Plugins.IOwnedWork
 MoDi.App.Contracts.Plugins.IPlugin
   Method System.Threading.Tasks.Task InitializeAsync(MoDi.App.Contracts.Plugins.IPluginContext, System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task ReleaseAsync(System.Threading.CancellationToken)
+MoDi.App.Contracts.Plugins.IPluginCompanionCommands
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.PluginCompanionSnapshot] CancelAsync(System.Guid, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.PluginCompanionSnapshot] ConfirmInstallAsync(System.Guid, Boolean, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.PluginCompanionSnapshot] RespondAsync(System.Guid, Boolean, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.PluginCompanionSnapshot]] GetSnapshotsAsync(System.Threading.CancellationToken)
 MoDi.App.Contracts.Plugins.IPluginContext
   Method MoDi.App.Contracts.Plugins.IResourceScope get_Resources()
   Method MoDi.App.Contracts.Plugins.IServiceResolver get_Services()
@@ -417,6 +422,50 @@ MoDi.App.Contracts.Plugins.PluginApiMetadata
   Method System.String get_Version()
   Property Int32 AbiEpoch
   Property System.String Version
+MoDi.App.Contracts.Plugins.PluginCompanionPhase
+  Field Int32 value__
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase AwaitingCapability
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase AwaitingConfirmation
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase AwaitingConsent
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase Cancelled
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase Declined
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase Expired
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase Failed
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase Installing
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase Ready
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase Reviewing
+  Field MoDi.App.Contracts.Plugins.PluginCompanionPhase Revoked
+MoDi.App.Contracts.Plugins.PluginCompanionSnapshot
+  Constructor Void .ctor(System.Guid, MoDi.App.Contracts.Protocols.ProtocolSessionBinding, MoDi.App.Contracts.Plugins.PluginId, System.String, MoDi.App.Contracts.Plugins.PluginCompanionPhase, MoDi.App.Contracts.Plugins.PluginImportReview, System.String)
+  Method Boolean Equals(MoDi.App.Contracts.Plugins.PluginCompanionSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Plugins.PluginCompanionSnapshot, MoDi.App.Contracts.Plugins.PluginCompanionSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Plugins.PluginCompanionSnapshot, MoDi.App.Contracts.Plugins.PluginCompanionSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.PluginCompanionPhase get_Phase()
+  Method MoDi.App.Contracts.Plugins.PluginCompanionSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Plugins.PluginId get_PluginId()
+  Method MoDi.App.Contracts.Plugins.PluginImportReview get_Review()
+  Method MoDi.App.Contracts.Protocols.ProtocolSessionBinding get_Binding()
+  Method System.Guid get_RequestId()
+  Method System.String ToString()
+  Method System.String get_FailureCode()
+  Method System.String get_Source()
+  Method Void Deconstruct(System.Guid ByRef, MoDi.App.Contracts.Protocols.ProtocolSessionBinding ByRef, MoDi.App.Contracts.Plugins.PluginId ByRef, System.String ByRef, MoDi.App.Contracts.Plugins.PluginCompanionPhase ByRef, MoDi.App.Contracts.Plugins.PluginImportReview ByRef, System.String ByRef)
+  Method Void set_Binding(MoDi.App.Contracts.Protocols.ProtocolSessionBinding)
+  Method Void set_FailureCode(System.String)
+  Method Void set_Phase(MoDi.App.Contracts.Plugins.PluginCompanionPhase)
+  Method Void set_PluginId(MoDi.App.Contracts.Plugins.PluginId)
+  Method Void set_RequestId(System.Guid)
+  Method Void set_Review(MoDi.App.Contracts.Plugins.PluginImportReview)
+  Method Void set_Source(System.String)
+  Property MoDi.App.Contracts.Plugins.PluginCompanionPhase Phase
+  Property MoDi.App.Contracts.Plugins.PluginId PluginId
+  Property MoDi.App.Contracts.Plugins.PluginImportReview Review
+  Property MoDi.App.Contracts.Protocols.ProtocolSessionBinding Binding
+  Property System.Guid RequestId
+  Property System.String FailureCode
+  Property System.String Source
 MoDi.App.Contracts.Plugins.PluginDataLimits
   Field Int32 MaximumKeys
   Field Int32 MaximumStoredBytes

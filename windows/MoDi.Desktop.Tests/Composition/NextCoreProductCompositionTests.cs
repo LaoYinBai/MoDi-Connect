@@ -11,6 +11,18 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class NextCoreProductCompositionTests
 {
     [Fact]
+    public async Task Product_companion_manager_uses_actual_protocol_authority_not_discovery_or_supplied_ids()
+    {
+        using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);
+        await product.InitializeAsync(CancellationToken.None);
+        var binding = new MoDi.App.Contracts.Protocols.ProtocolSessionBinding(product.LocalPeer, PeerId.Parse("candidate"),
+            SessionId.Parse("not-authenticated"), ConnectionId.New(), ExecutionGeneration.From(1));
+        await Assert.ThrowsAsync<ServiceAccessException>(() => product.PluginCompanionControl.ReceiveAsync(Guid.NewGuid(), binding,
+            PluginId.Parse("community.companion"), "https://github.com/community/plugin",
+            [new(CapabilityId.Parse("community.example"), "^1.0.0", PluginId.Parse("community.companion"))], CancellationToken.None));
+        Assert.Empty(await product.PluginCompanions.GetSnapshotsAsync(default));
+    }
+    [Fact]
     public async Task Public_data_service_is_owner_bound_revoked_with_consumer_and_persists_across_product_restart()
     {
         using var temp = TempDirectory.Create();

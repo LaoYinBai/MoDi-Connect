@@ -4,6 +4,8 @@ import android.content.Context
 import com.modi.connect.core.plugins.*
 import com.modi.connect.pluginhosting.*
 import com.modi.connect.runtime.*
+import com.modi.connect.core.protocols.IProtocolControl
+import com.modi.connect.pluginhosting.PluginCompanionCoordinator
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -13,7 +15,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Native package loading and trusted management. Same-UID DEX is not a malicious-code sandbox. */
-internal class AndroidPluginBackend(context: Context, profile: File, private val host: PluginRuntimeHost) : IPluginManagementCommands {
+internal class AndroidPluginBackend(context: Context, profile: File, private val host: PluginRuntimeHost, protocol: IProtocolControl) : IPluginManagementCommands {
     private val context = context.applicationContext
     private val inventory = PluginInventoryStore(File(profile, "nextcore2/plugins"), "android-dex")
     private val owner = SupervisorJob()
@@ -32,6 +34,11 @@ internal class AndroidPluginBackend(context: Context, profile: File, private val
     val imports = PluginImportCoordinator(inventory, manager, { DexPackageRiskReviewer.review(this.context, it) }, reviewChanged = { id, review ->
         synchronized(evidence) { if (id != null) evidence[id] = review }; publish()
     })
+    val companions = PluginCompanionCoordinator(protocol::isCurrentAuthenticated, imports::reviewScopedSource, imports::confirmInstall,
+        getLocalCapabilities = {
+            val active = host.snapshots.filter { it.state == PluginRuntimeState.Initialized && it.failure == null }.map { it.id }.toSet()
+            host.declarations.filter { it.id in active }.flatMap { it.providedServices.filterNotNull() }
+        })
     init { scope.launch { host.snapshotChanges.collect { publish() } } }
 
     suspend fun restoreAndInitialize() = withContext(Dispatchers.IO) {
@@ -134,7 +141,7 @@ internal class AndroidPluginBackend(context: Context, profile: File, private val
         } catch (_: Exception) { observable.value = PluginCatalogSnapshot(emptyList(), false) }
     }
     suspend fun shutdown() {
-        closing.set(true); imports.shutdown()
+        closing.set(true); companions.shutdown(); imports.shutdown()
         commands.withLock { owner.cancel() }; owner.join()
     }
 }

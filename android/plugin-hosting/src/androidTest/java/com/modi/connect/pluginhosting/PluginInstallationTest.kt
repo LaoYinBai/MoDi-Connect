@@ -21,7 +21,9 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 
 @RunWith(AndroidJUnit4::class)
 class PluginInstallationTest {
-    @Test fun remoteSourceReviewDoesNotExecuteBeforeBoundConfirmation() = runBlocking {
+    @Test fun remoteSourceReviewDoesNotExecuteBeforeBoundConfirmation() = sourceReview(false)
+    @Test fun revokedScopedReviewCannotExecuteThroughRawConfirmationPort() = sourceReview(true)
+    private fun sourceReview(revoke: Boolean) = runBlocking {
         fixture { store, host, make ->
             val probe = Probe(); val prepared = store.prepare(make("0.1.0"), source)
             val bytes = File(prepared.inventoryDirectory, "package.zip").readBytes()
@@ -36,10 +38,14 @@ class PluginInstallationTest {
             val coordinator = PluginImportCoordinator(store, manager(host, store) { probe }, { packageSnapshot ->
                 PackageRiskReview(packageSnapshot.packageSnapshot.sha256, "test.1", "synthetic-only", PackageRiskStatus.NoKnownRisk, emptyList())
             }, sources = client)
-            val review = coordinator.reviewSource(source.identity)
+            var current = true; val owner = kotlinx.coroutines.Job()
+            val review = if (revoke) coordinator.reviewScopedSource(source.identity, { current }, owner) else coordinator.reviewSource(source.identity)
             assertEquals(source.identity, review.source); assertEquals(0, probe.starts); assertNull(store.readSelection(id))
-            assertTrue(coordinator.confirmInstall(review.requestId, true).isSuccess)
-            assertEquals(1, probe.starts); assertEquals(source.identity, store.readSelection(id)!!.source)
+            if (revoke) current = false
+            assertEquals(!revoke, coordinator.confirmInstall(review.requestId, true).isSuccess)
+            if (revoke) { assertEquals(0, probe.starts); assertNull(store.readSelection(id)) }
+            else { assertEquals(1, probe.starts); assertEquals(source.identity, store.readSelection(id)!!.source) }
+            owner.cancel()
             coordinator.shutdown(); client.close(); host.shutdown()
         }
     }

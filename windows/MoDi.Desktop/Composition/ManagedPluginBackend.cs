@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using MoDi.App.Contracts.Plugins;
 using MoDi.Plugin.Hosting;
 using MoDi.Runtime;
+using MoDi.App.Contracts.Protocols;
 
 namespace MoDi.Desktop.Composition;
 
@@ -17,6 +18,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
     internal PluginInventoryStore Inventory { get; }
     internal PluginImportCoordinator Imports { get; }
     internal RuntimePluginCatalogService Catalog { get; }
+    internal PluginCompanionCoordinator Companions { get; }
     internal Dictionary<PluginId, string> RestoreFailures { get; } = [];
 
     internal async Task RestoreAndInitializeAsync(PluginRuntimeHost host)
@@ -70,7 +72,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
         await host.InitializeAsync().ConfigureAwait(false);
     }
 
-    internal ManagedPluginBackend(string profile, PluginRuntimeHost host)
+    internal ManagedPluginBackend(string profile, PluginRuntimeHost host, IProtocolControl protocol)
     {
         Inventory = new PluginInventoryStore(Path.Combine(profile, "nextcore2", "plugins"), "windows-managed");
         var manager = new PluginInstallationManager(host, Inventory, (prepared, token) =>
@@ -84,6 +86,12 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
             return Task.CompletedTask;
         }, CreateDefinition);
         Imports = new PluginImportCoordinator(Inventory, manager, ManagedPackageRiskReviewer.Review);
+        Companions = new PluginCompanionCoordinator(protocol.IsCurrentAuthenticated, Imports.ReviewScopedSourceAsync,
+            Imports.ConfirmInstallAsync, getLocalCapabilities: () =>
+            {
+                var active = host.Snapshots.Where(item => item.State == PluginRuntimeState.Initialized && item.Failure == null).Select(item => item.Id).ToHashSet();
+                return host.Declarations.Where(item => active.Contains(item.Id)).SelectMany(item => item.ProvidedServices).ToArray();
+            });
         // The native UI supplies bytes to the review/confirmation port. ImportAsync must not
         // silently run an unreviewed picker result or claim that a canceled chooser installed it.
         Catalog = new RuntimePluginCatalogService(host, Inventory, manager,
@@ -105,6 +113,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        await Companions.DisposeAsync().ConfigureAwait(false);
         await Imports.DisposeAsync().ConfigureAwait(false);
         Imports.ReviewChanged -= Catalog.RecordReview; await Catalog.DisposeAsync().ConfigureAwait(false);
     }

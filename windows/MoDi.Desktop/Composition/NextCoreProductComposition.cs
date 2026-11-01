@@ -33,6 +33,8 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
     private readonly ManagedPluginBackend _plugins;
     internal IPluginImportCommands PluginImports => _plugins.Imports;
     internal IPluginCatalogService PluginCatalog => _plugins.Catalog;
+    internal IPluginCompanionCommands PluginCompanions => _plugins.Companions;
+    internal PluginCompanionCoordinator PluginCompanionControl => _plugins.Companions;
 
     private NextCoreProductComposition(NextCoreStateStore state, string profile)
     {
@@ -46,7 +48,7 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
             new(MoDi.Sessions.SessionDirectoryPlugin.Declaration, () => new MoDi.Sessions.SessionDirectoryPlugin(Sessions, Connections)),
             new(PluginDataPlugin.Declaration, () => new PluginDataPlugin(id => OwnedDataPath(id, profile))),
         ]);
-        _plugins = new ManagedPluginBackend(profile, Host);
+        _plugins = new ManagedPluginBackend(profile, Host, Protocol);
     }
     private string OwnedDataPath(PluginId id, string profile) => Host.Snapshots.Any(entry => entry.Id == id && entry.Protected)
         ? Path.Combine(profile, "nextcore2", "builtin-data", id.Value) : _plugins.Inventory.DataPath(id);

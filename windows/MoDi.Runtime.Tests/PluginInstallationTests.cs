@@ -213,6 +213,18 @@ public sealed class PluginInstallationTests
         Assert.Equal(1, probe.Starts); Assert.Equal(fixture.Source.Identity, fixture.Store.ReadSelection(fixture.Id)!.Source);
         await fixture.Host.ShutdownAsync(CancellationToken.None);
     }
+    [Fact]
+    public async Task Scoped_review_cannot_be_confirmed_after_peer_context_revocation_even_through_raw_import_port()
+    {
+        using var fixture = new InstallationFixture(); var bytes = fixture.Archive("0.1.0"); var probe = new Probe(); var current = true;
+        using var client = new PluginSourceMetadataClient(new PublicSourceHandler(bytes, fixture.Package("0.1.0").Sha256));
+        await using var coordinator = new PluginImportCoordinator(fixture.Store, fixture.Manager(_ => probe),
+            package => new(package.Package.Sha256, "test.1", "synthetic-only", PackageRiskStatus.NoKnownRisk, []), sources: client);
+        var review = await coordinator.ReviewScopedSourceAsync(fixture.Source.Identity, () => current, CancellationToken.None, CancellationToken.None);
+        current = false;
+        Assert.False((await coordinator.ConfirmInstallAsync(review.RequestId, true, CancellationToken.None)).IsSuccess);
+        Assert.Equal(0, probe.Starts); Assert.Null(fixture.Store.ReadSelection(fixture.Id)); await fixture.Host.ShutdownAsync(CancellationToken.None);
+    }
     private sealed class PublicSourceHandler(byte[] bytes, string hash) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)

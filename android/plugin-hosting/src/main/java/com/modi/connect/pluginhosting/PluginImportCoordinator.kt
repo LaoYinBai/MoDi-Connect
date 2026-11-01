@@ -31,20 +31,27 @@ class PluginImportCoordinator(private val store: PluginInventoryStore, private v
             stage(packageSnapshot, PluginSource.parse("local:import"))
         }
     }
-    override suspend fun reviewSource(source: String): PluginImportReview = operation {
+    override suspend fun reviewSource(source: String): PluginImportReview = reviewSourceCore(source, null, null)
+    /** Native owner control, not a general SDK service. The nonce keeps its revocation condition. */
+    suspend fun reviewScopedSource(source: String, isCurrent: () -> Boolean, ownerLifetime: Job): PluginImportReview =
+        reviewSourceCore(source, isCurrent, ownerLifetime)
+    private suspend fun reviewSourceCore(source: String, isCurrent: (() -> Boolean)?, ownerLifetime: Job?): PluginImportReview = owned(ownerLifetime) { operation {
         val identity = PluginSource.parse(source)
         require(identity.kind != PluginSourceKind.LocalFile) { "Use the local byte import port" }
         removeExpired(); requireCapacity(1)
+        check(isCurrent?.invoke() != false) { "Review owner is no longer current" }
         val artifact = sourcesClient.resolve(identity, "android-dex")
         val packageSnapshot = sourcesClient.download(artifact, (67108864 - pendingBytes).toInt())
-        stage(packageSnapshot, identity)
-    }
-    private suspend fun stage(packageSnapshot: VerifiedPluginPackage, source: PluginSource): PluginImportReview {
+        stage(packageSnapshot, identity, isCurrent, ownerLifetime)
+    } }
+    private suspend fun stage(packageSnapshot: VerifiedPluginPackage, source: PluginSource,
+        isCurrent: (() -> Boolean)? = null, ownerLifetime: Job? = null): PluginImportReview {
         requireCapacity(packageSnapshot.archiveSize); currentCoroutineContext().ensureActive()
         val prepared = store.prepare(packageSnapshot, source)
         val review = reviewer(prepared); review.requireBoundTo(packageSnapshot.sha256); currentCoroutineContext().ensureActive()
         val id = UUID.randomUUID(); val manifest = packageSnapshot.declaration.manifest
-        pending[id] = Pending(prepared, review, now(), packageSnapshot.archiveSize); pendingBytes += packageSnapshot.archiveSize
+        check(isCurrent?.invoke() != false && ownerLifetime?.isActive != false) { "Review owner is no longer current" }
+        pending[id] = Pending(prepared, review, now(), packageSnapshot.archiveSize, isCurrent, ownerLifetime); pendingBytes += packageSnapshot.archiveSize
         notifyReview(null, review)
         return PluginImportReview(id, manifest.id.value, manifest.version, manifest.publisher, source.identity,
             packageSnapshot.sha256, PluginReviewDisposition.valueOf(review.status.name), review.coverage, review.ruleVersion,
@@ -61,14 +68,25 @@ class PluginImportCoordinator(private val store: PluginInventoryStore, private v
                 val item = pending.remove(requestId) ?: return@operation PluginImportResult.rejected("PLUGIN_REVIEW_EXPIRED", "请重新检查插件后再确认")
                 pendingBytes -= item.size
                 if (!accepted) return@operation PluginImportResult.success("已取消，未运行插件")
+                if (item.ownerLifetime?.isActive == false || item.isCurrent?.invoke() == false)
+                    return@operation PluginImportResult.rejected("PLUGIN_REVIEW_SCOPE_REVOKED", "请求所属会话已失效，请重新发起")
                 val approval = PackageRiskApproval.acknowledge(item.review)
                 val current = reviewer(item.packageSnapshot); approval.requireBoundTo(current)
-                val result = manager.install(item.packageSnapshot.packageSnapshot, item.packageSnapshot.source, current, approval)
+                val result = owned(item.ownerLifetime) {
+                    check(item.isCurrent?.invoke() != false) { "Review owner is no longer current" }
+                    manager.install(item.packageSnapshot.packageSnapshot, item.packageSnapshot.source, current, approval)
+                }
                 notifyReview(result.id, current)
                 PluginImportResult.success(if (result.pendingRestart) "重启后生效" else "已安装")
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { PluginImportResult.rejected("PLUGIN_IMPORT_REJECTED", "插件未完成安装，请检查审查、依赖和恢复状态") }
+    }
+    private suspend fun <T> owned(owner: Job?, body: suspend () -> T): T = coroutineScope {
+        if (owner == null) return@coroutineScope body()
+        check(owner.isActive) { "Review owner is no longer active" }
+        val handle = owner.invokeOnCompletion { cancel(CancellationException("Review owner ended")) }
+        try { body() } finally { handle.dispose() }
     }
     private suspend fun <T> operation(body: suspend () -> T): T = coroutineScope {
         val cancellation = stopping.invokeOnCompletion { cancel() }
@@ -95,5 +113,6 @@ class PluginImportCoordinator(private val store: PluginInventoryStore, private v
         }
         task.start(); task.await()
     }
-    private data class Pending(val packageSnapshot: PreparedPluginPackage, val review: PackageRiskReview, val created: Long, val size: Int)
+    private data class Pending(val packageSnapshot: PreparedPluginPackage, val review: PackageRiskReview, val created: Long, val size: Int,
+        val isCurrent: (() -> Boolean)? = null, val ownerLifetime: Job? = null)
 }

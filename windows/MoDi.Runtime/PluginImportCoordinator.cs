@@ -45,32 +45,43 @@ public sealed class PluginImportCoordinator(PluginInventoryStore store, PluginIn
         finally { _operation.Release(); if (notification != null) Notify(null, notification); }
     }
 
-    public async Task<PluginImportReview> ReviewSourceAsync(string source, CancellationToken cancellationToken)
+    public Task<PluginImportReview> ReviewSourceAsync(string source, CancellationToken cancellationToken) =>
+        ReviewSourceCoreAsync(source, null, CancellationToken.None, cancellationToken);
+    /// <summary>Trusted owner control, not an SDK service. Nonce retains both the live predicate and
+    /// owner's cancellation token, so a raw UI confirmation cannot bypass revocation of that owner.</summary>
+    public Task<PluginImportReview> ReviewScopedSourceAsync(string source, Func<bool> isCurrent,
+        CancellationToken ownerLifetime, CancellationToken cancellationToken) =>
+        ReviewSourceCoreAsync(source, isCurrent ?? throw new ArgumentNullException(nameof(isCurrent)), ownerLifetime, cancellationToken);
+    private async Task<PluginImportReview> ReviewSourceCoreAsync(string source, Func<bool>? isCurrent,
+        CancellationToken ownerLifetime, CancellationToken cancellationToken)
     {
         var identity = PluginSource.Parse(source);
         if (identity.Kind == PluginSourceKind.LocalFile) throw new InvalidDataException("Use the explicit local byte import port");
         ThrowIfClosing();
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token, ownerLifetime);
         await _operation.WaitAsync(linked.Token).ConfigureAwait(false);
         PackageRiskReview? notification = null;
         try
         {
             ThrowIfClosing(); RemoveExpired(); RequireCapacity(1);
+            if (isCurrent?.Invoke() == false) throw new ServiceAccessException(PluginFailureCode.Unavailable);
             var artifact = await _sources.ResolveAsync(identity, "windows-managed", linked.Token).ConfigureAwait(false);
             var package = await _sources.DownloadAsync(artifact, linked.Token, checked((int)(134217728 - _pendingBytes))).ConfigureAwait(false);
-            return await Task.Run(() => Stage(package, identity, linked.Token, out notification), CancellationToken.None).ConfigureAwait(false);
+            return await Task.Run(() => Stage(package, identity, linked.Token, out notification, isCurrent, ownerLifetime), CancellationToken.None).ConfigureAwait(false);
         }
         finally { _operation.Release(); if (notification != null) Notify(null, notification); }
     }
-    private PluginImportReview Stage(VerifiedPluginPackage package, PluginSource source, CancellationToken token, out PackageRiskReview? review)
+    private PluginImportReview Stage(VerifiedPluginPackage package, PluginSource source, CancellationToken token, out PackageRiskReview? review,
+        Func<bool>? isCurrent = null, CancellationToken ownerLifetime = default)
     {
         RequireCapacity(package.ArchiveSize); token.ThrowIfCancellationRequested();
         var prepared = store.Prepare(package, source);
         review = reviewer(prepared); review.RequireBoundTo(package.Sha256); token.ThrowIfCancellationRequested();
+        if (isCurrent?.Invoke() == false) throw new ServiceAccessException(PluginFailureCode.Unavailable);
         var id = Guid.NewGuid(); var manifest = package.Declaration.Manifest;
         var result = new PluginImportReview(id, manifest.Id.Value, manifest.Version, manifest.Publisher,
             source.Identity, package.Sha256, Safety(review), manifest.RequestedPermissions, manifest.Roles.Contains(PluginRole.Transport));
-        _pending.Add(id, new(prepared, review, _clock.GetTimestamp(), package.ArchiveSize)); _pendingBytes += package.ArchiveSize;
+        _pending.Add(id, new(prepared, review, _clock.GetTimestamp(), package.ArchiveSize, isCurrent, ownerLifetime)); _pendingBytes += package.ArchiveSize;
         return result;
     }
     private void RequireCapacity(int size)
@@ -90,9 +101,13 @@ public sealed class PluginImportCoordinator(PluginInventoryStore store, PluginIn
             if (!_pending.Remove(requestId, out var pending)) return OperationResult.Failure("PLUGIN_REVIEW_EXPIRED", "请重新检查插件后再确认");
             _pendingBytes -= pending.Size;
             if (!accepted) return OperationResult.Success("已取消，未运行插件");
+            if (pending.OwnerLifetime.IsCancellationRequested || pending.IsCurrent?.Invoke() == false)
+                return OperationResult.Failure("PLUGIN_REVIEW_SCOPE_REVOKED", "请求所属会话已失效，请重新发起");
+            using var execution = CancellationTokenSource.CreateLinkedTokenSource(linked.Token, pending.OwnerLifetime);
             var approval = PackageRiskApproval.Acknowledge(pending.Review);
             var current = reviewer(pending.Package); approval.RequireBoundTo(current);
-            var result = await manager.InstallAsync(pending.Package.Package, pending.Package.Source, current, linked.Token, approval).ConfigureAwait(false);
+            if (pending.IsCurrent?.Invoke() == false) return OperationResult.Failure("PLUGIN_REVIEW_SCOPE_REVOKED", "请求所属会话已失效");
+            var result = await manager.InstallAsync(pending.Package.Package, pending.Package.Source, current, execution.Token, approval).ConfigureAwait(false);
             notification = (result.Id, current);
             return OperationResult.Success(result.PendingRestart ? "重启后生效" : "已安装");
         }
@@ -135,5 +150,6 @@ public sealed class PluginImportCoordinator(PluginInventoryStore store, PluginIn
         if (sources == null) _sources.Dispose();
         // Keep the CTS allocated: racing rejected calls can inspect a canceled token, never disposed state.
     }
-    private sealed record Pending(PreparedPluginPackage Package, PackageRiskReview Review, long Created, int Size);
+    private sealed record Pending(PreparedPluginPackage Package, PackageRiskReview Review, long Created, int Size,
+        Func<bool>? IsCurrent = null, CancellationToken OwnerLifetime = default);
 }

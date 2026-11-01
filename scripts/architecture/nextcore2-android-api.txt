@@ -256,6 +256,11 @@ com.modi.connect.core.plugins.IOwnedWork
 com.modi.connect.core.plugins.IPlugin
   public abstract java.lang.Object com.modi.connect.core.plugins.IPlugin.initialize(com.modi.connect.core.plugins.IPluginContext,kotlin.coroutines.Continuation<? super kotlin.Unit>)
   public abstract java.lang.Object com.modi.connect.core.plugins.IPlugin.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+com.modi.connect.core.plugins.IPluginCompanionCommands
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginCompanionCommands.cancel(java.util.UUID,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginCompanionSnapshot>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginCompanionCommands.confirmInstall(java.util.UUID,boolean,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginCompanionSnapshot>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginCompanionCommands.getSnapshots(kotlin.coroutines.Continuation<? super java.util.List<com.modi.connect.core.plugins.PluginCompanionSnapshot>>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginCompanionCommands.respond(java.util.UUID,boolean,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginCompanionSnapshot>)
 com.modi.connect.core.plugins.IPluginContext
   public abstract com.modi.connect.core.plugins.IResourceScope com.modi.connect.core.plugins.IPluginContext.getResources()
   public abstract com.modi.connect.core.plugins.IServiceResolver com.modi.connect.core.plugins.IPluginContext.getServices()
@@ -341,6 +346,40 @@ com.modi.connect.core.plugins.PluginCatalogSnapshot
   public com.modi.connect.core.plugins.PluginCatalogSnapshot(java.util.List<com.modi.connect.core.plugins.PluginCatalogEntry>,boolean)
   public final boolean com.modi.connect.core.plugins.PluginCatalogSnapshot.getManagementAvailable()
   public final java.util.List<com.modi.connect.core.plugins.PluginCatalogEntry> com.modi.connect.core.plugins.PluginCatalogSnapshot.getEntries()
+com.modi.connect.core.plugins.PluginCompanionPhase
+  public static com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.valueOf(java.lang.String)
+  public static com.modi.connect.core.plugins.PluginCompanionPhase[] com.modi.connect.core.plugins.PluginCompanionPhase.values()
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.AwaitingCapability
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.AwaitingConfirmation
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.AwaitingConsent
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.Cancelled
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.Declined
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.Expired
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.Failed
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.Installing
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.Ready
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.Reviewing
+  public static final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionPhase.Revoked
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.plugins.PluginCompanionPhase> com.modi.connect.core.plugins.PluginCompanionPhase.getEntries()
+com.modi.connect.core.plugins.PluginCompanionSnapshot
+  public boolean com.modi.connect.core.plugins.PluginCompanionSnapshot.equals(java.lang.Object)
+  public final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionSnapshot.component5()
+  public final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.plugins.PluginCompanionSnapshot.getPhase()
+  public final com.modi.connect.core.plugins.PluginCompanionSnapshot com.modi.connect.core.plugins.PluginCompanionSnapshot.copy-5myNPVY(java.util.UUID,com.modi.connect.core.protocols.ProtocolSessionBinding,java.lang.String,java.lang.String,com.modi.connect.core.plugins.PluginCompanionPhase,com.modi.connect.core.plugins.PluginImportReview,java.lang.String)
+  public final com.modi.connect.core.plugins.PluginImportReview com.modi.connect.core.plugins.PluginCompanionSnapshot.component6()
+  public final com.modi.connect.core.plugins.PluginImportReview com.modi.connect.core.plugins.PluginCompanionSnapshot.getReview()
+  public final com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.plugins.PluginCompanionSnapshot.component2()
+  public final com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.plugins.PluginCompanionSnapshot.getBinding()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCompanionSnapshot.component3-mdt2mBU()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCompanionSnapshot.component4()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCompanionSnapshot.component7()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCompanionSnapshot.getFailureCode()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCompanionSnapshot.getPluginId-mdt2mBU()
+  public final java.lang.String com.modi.connect.core.plugins.PluginCompanionSnapshot.getSource()
+  public final java.util.UUID com.modi.connect.core.plugins.PluginCompanionSnapshot.component1()
+  public final java.util.UUID com.modi.connect.core.plugins.PluginCompanionSnapshot.getRequestId()
+  public int com.modi.connect.core.plugins.PluginCompanionSnapshot.hashCode()
+  public java.lang.String com.modi.connect.core.plugins.PluginCompanionSnapshot.toString()
 com.modi.connect.core.plugins.PluginDataLimits
   public static final com.modi.connect.core.plugins.PluginDataLimits com.modi.connect.core.plugins.PluginDataLimits.INSTANCE
   public static final int com.modi.connect.core.plugins.PluginDataLimits.maximumKeys

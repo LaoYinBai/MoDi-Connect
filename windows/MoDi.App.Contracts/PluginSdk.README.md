@@ -169,6 +169,42 @@ try {
 } finally { data.release() }
 ```
 
+## Coordinated installation (candidate SDK 0.1.9)
+
+`PluginDeployment.SingleEnd` never asks the peer to install anything. For `Coordinated`, the native
+planner compares each `RemoteCapabilityRequirement` with **negotiated** peer services using the
+same contract-range solver as admission. A compatible implementation already on the peer satisfies
+the requirement even when its package ID differs. A missing `CompanionPlugin` is only a suggestion;
+the host never guesses a GitHub repository or npm package from that ID.
+
+The native `PluginCompanionCoordinator` in each platform's package-hosting module consumes requests
+only on a current `ProtocolSessionBinding`, checked through the actual protocol authority. The
+selected trusted UI receives `IPluginCompanionCommands`; ordinary plugins cannot publish/acquire
+this `IHostControl` service. Session topology, discovery observations and supplied IDs grant nothing.
+
+The local flow is `AwaitingConsent -> Reviewing -> AwaitingConfirmation -> Installing ->
+AwaitingCapability -> Ready`. The first decision permits download/static review; the second is
+bound to the exact local archive, hash, source, review and nonce. No code runs during review.
+`Ready` here means **this local half** actually published the requested compatible services on the
+same authenticated binding. It is not proof that the other half is ready and grants no business
+Channel. Only the session/protocol owner may negotiate both sides and allocate such a channel.
+Transport installation can remain `AwaitingCapability` until restart; an installed package is not
+automatically an available capability.
+
+Cancel, expiry (10 minutes), session/generation revocation and shutdown revoke the review owner,
+including attempts to confirm its raw nonce through the ordinary import port. Operations are
+request-owned; closing one does not cancel another. Shutdown waits for actual owned work to finish,
+not just token cancellation. Cancellation does not uninstall an already committed package or pretend
+to roll back a completed lifecycle transition: the inventory/catalog remain authoritative.
+The host retains at most 32 request IDs, including terminal ones, until restart to prevent delayed
+retransmissions from recycling consent. IDs cannot be rebound to different peers/sources/requirements.
+
+These are application contracts, **not a new packet format**. The approved 0.1.1 binary has no
+NextCore authenticated-session/companion exchange support, so the native production receiver rejects
+requests before any download. The following session-consumer slice must feed validated incoming
+requests and capability changes through the approved protocol port; real cross-device exchange and
+Android ART execution remain unverified. No app-defined wire envelope or legacy HELLO fallback is used.
+
 ## Recovery notification platform preparation
 
 `RecoveryOperation` still owns the five-attempt budget and its one exhaustion callback. The Windows

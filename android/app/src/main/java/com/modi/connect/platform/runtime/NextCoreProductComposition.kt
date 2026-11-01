@@ -30,9 +30,12 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
         } }),
     ))
     private val gate = Any()
-    private val plugins = context?.let { AndroidPluginBackend(it, profile, host) }
+    private val plugins = context?.let { AndroidPluginBackend(it, profile, host, protocol) }
     val pluginImports get() = checkNotNull(plugins) { "Native Context is required for DEX management" }.imports
     val pluginManagement get() = checkNotNull(plugins) { "Native Context is required for DEX management" }
+    val pluginCompanions: com.modi.connect.core.plugins.IPluginCompanionCommands
+        get() = checkNotNull(plugins) { "Native Context is required for DEX management" }.companions
+    val pluginCompanionControl get() = checkNotNull(plugins) { "Native Context is required for DEX management" }.companions
     private var initialization: Deferred<Unit>? = null
     private var shutdown: Deferred<Unit>? = null
     suspend fun initialize() {
