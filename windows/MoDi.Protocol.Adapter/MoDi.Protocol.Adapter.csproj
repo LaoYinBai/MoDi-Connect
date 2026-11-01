@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MoDi.App.Contracts/MoDi.App.Contracts.csproj" />
+    <PackageReference Include="MoDi.Protocol" Version="0.1.1" />
+    <EmbeddedResource Include="../../third_party/modi-protocol/protocol-artifacts.v1.json" LogicalName="approved-protocol.json" />
+  </ItemGroup>
+  <Target Name="VerifyApprovedProtocolArtifact" BeforeTargets="CoreCompile">
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)/../../scripts/protocol/Verify-ProtocolArtifacts.ps1&quot; -RepositoryRoot &quot;$(MSBuildProjectDirectory)/../..&quot; -ResolvedNuGetPackageRoot &quot;$(NuGetPackageRoot)modi.protocol/0.1.1&quot;" />
+  </Target>
+</Project>

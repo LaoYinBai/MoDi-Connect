@@ -12,7 +12,7 @@ class PluginCatalogSnapshot(entries: List<PluginCatalogEntry>, val managementAva
 }
 
 /** Selected trusted UI/platform only, not an ordinary published service for third-party role claims. */
-interface IPluginManagementCommands {
+interface IPluginManagementCommands : IHostControl {
     val snapshots: StateFlow<PluginCatalogSnapshot>
     suspend fun setEnabled(id: String, enabled: Boolean): PluginImportResult
     suspend fun uninstall(id: String): PluginImportResult

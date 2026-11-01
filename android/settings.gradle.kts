@@ -38,6 +38,7 @@ dependencyResolutionManagement {
 rootProject.name = "MoDi"
 include(":app")
 include(":core-contracts")
+include(":protocol-adapter")
 include(":ui-client-contracts")
 include(":ui-android-contracts")
 include(":ui-official")

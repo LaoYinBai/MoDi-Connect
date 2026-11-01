@@ -4,7 +4,11 @@ This is a local NextCore candidate, not a stable public SDK or a production plug
 Package/API identity comes from `plugin-api.props`, independently of the application version.
 Assembly name and ABI epoch are retained for compatible binary consumption.
 
-Supported candidate contracts are the reviewed Plugins, Channels and Transports API baseline.
+Supported candidate contracts are the reviewed Plugins, Channels, Transports, Peers, Sessions and
+protocol-consumer API baseline. Candidate 0.1.8 adds generic `IHostControl` profiles and an approved
+binary consumer boundary; see [protocol ownership and delivery contract](Protocols/README.md).
+Native control profiles are denied by ordinary service publication/acquisition using that generic
+marker, including derived types, rather than feature-specific names in the kernel.
 Candidate 0.1.6 adds optional `IChannelMessageLease` (same usage, one receive consumer) for normalized
 payload and explicitly sized channel sequence metadata. It does not change the raw `IChannelLease` API,
 define a wire envelope, authenticate a peer, or grant an unsupported protocol capability. Providers must

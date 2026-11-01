@@ -7,6 +7,7 @@ import com.modi.connect.sessions.*
 import com.modi.connect.state.*
 import com.modi.connect.runtime.*
 import com.modi.connect.pluginhosting.PluginDataPlugin
+import com.modi.connect.protocoladapter.ApprovedProtocolPlugin
 import kotlinx.coroutines.*
 import java.io.File
 
@@ -18,8 +19,10 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val peers = PeerDirectory(StatePeerMemoryStore(state))
     val sessions = SessionRegistry(localPeer)
     val connections = ConnectionLeasePool(sessions)
+    val protocol = ApprovedProtocolPlugin()
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(PeerDirectoryPlugin.declaration, { PeerDirectoryPlugin(peers) }),
+        HostPluginDefinition(ApprovedProtocolPlugin.declaration, { protocol }),
         HostPluginDefinition(SessionDirectoryPlugin.declaration, { SessionDirectoryPlugin(sessions, connections) }),
         HostPluginDefinition(PluginDataPlugin.declaration, { PluginDataPlugin { id ->
             if (host.snapshots.any { it.id == id && it.protectedCore }) File(profile, "nextcore2/builtin-data/${id.value}")

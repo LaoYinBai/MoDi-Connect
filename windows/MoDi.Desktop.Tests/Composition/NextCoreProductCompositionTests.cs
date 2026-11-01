@@ -90,6 +90,8 @@ public sealed class NextCoreProductCompositionTests
         Assert.True(product.Host.CoreBootstrapSucceeded);
         var peers = Assert.Single(product.Host.Snapshots, entry => entry.Id.Value == "core.peers");
         var sessions = Assert.Single(product.Host.Snapshots, entry => entry.Id.Value == "core.sessions");
+        Assert.True(product.Host.Snapshots.Single(entry => entry.Id.Value == "core.protocol").Protected);
+        Assert.Equal("0.1.1", product.Protocol.GetSnapshot().ArtifactVersion);
         Assert.True(peers.Protected); Assert.True(sessions.Protected);
         Assert.Equal(MoDi.Runtime.PluginRuntimeState.Initialized, peers.State);
         await Assert.ThrowsAsync<InvalidOperationException>(() => product.Host.DeactivateExternalAsync(peers.Id, CancellationToken.None));

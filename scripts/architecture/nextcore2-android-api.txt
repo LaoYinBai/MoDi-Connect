@@ -1,3 +1,10 @@
+com.modi.connect.core.channels.ChannelFlowDirection
+  public static com.modi.connect.core.channels.ChannelFlowDirection com.modi.connect.core.channels.ChannelFlowDirection.valueOf(java.lang.String)
+  public static com.modi.connect.core.channels.ChannelFlowDirection[] com.modi.connect.core.channels.ChannelFlowDirection.values()
+  public static final com.modi.connect.core.channels.ChannelFlowDirection com.modi.connect.core.channels.ChannelFlowDirection.Duplex
+  public static final com.modi.connect.core.channels.ChannelFlowDirection com.modi.connect.core.channels.ChannelFlowDirection.ReceiveOnly
+  public static final com.modi.connect.core.channels.ChannelFlowDirection com.modi.connect.core.channels.ChannelFlowDirection.SendOnly
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.channels.ChannelFlowDirection> com.modi.connect.core.channels.ChannelFlowDirection.getEntries()
 com.modi.connect.core.channels.ChannelMessage
   public com.modi.connect.core.channels.ChannelMessage(byte[],com.modi.connect.core.channels.ChannelSequence)
   public final byte[] com.modi.connect.core.channels.ChannelMessage.getPayload()
@@ -242,6 +249,7 @@ com.modi.connect.core.plugins.IBusinessInstance
   public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstance.stop(kotlin.coroutines.Continuation<? super kotlin.Unit>)
 com.modi.connect.core.plugins.IBusinessPlugin
   public abstract com.modi.connect.core.plugins.IBusinessInstance com.modi.connect.core.plugins.IBusinessPlugin.createInstance(com.modi.connect.core.plugins.IBusinessContext)
+com.modi.connect.core.plugins.IHostControl
 com.modi.connect.core.plugins.IOwnedWork
   public abstract java.lang.Object com.modi.connect.core.plugins.IOwnedWork.awaitCompletion(kotlin.coroutines.Continuation<? super kotlin.Unit>)
   public abstract void com.modi.connect.core.plugins.IOwnedWork.requestCancel()
@@ -495,6 +503,65 @@ com.modi.connect.core.plugins.TransportProviderId
 com.modi.connect.core.plugins.TransportProviderId$Companion
   public final java.lang.String com.modi.connect.core.plugins.TransportProviderId$Companion.parse-6l5eJns(java.lang.String)
   public final java.lang.String com.modi.connect.core.plugins.TransportProviderId$Companion.tryParse-RN64mVs(java.lang.String)
+com.modi.connect.core.protocols.IProtocolConnectionUsage
+  public abstract boolean com.modi.connect.core.protocols.IProtocolConnectionUsage.isActive()
+  public abstract com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.IProtocolConnectionUsage.getBinding()
+  public abstract com.modi.connect.core.transports.TransportProviderDescriptor com.modi.connect.core.protocols.IProtocolConnectionUsage.getDescriptor()
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolConnectionUsage.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolConnectionUsage.send(byte[],kotlin.coroutines.Continuation<? super com.modi.connect.core.transports.TransportSendReceipt>)
+  public abstract java.util.UUID com.modi.connect.core.protocols.IProtocolConnectionUsage.getOwnerId-s23GVWI()
+  public abstract kotlinx.coroutines.flow.Flow<byte[]> com.modi.connect.core.protocols.IProtocolConnectionUsage.receive()
+com.modi.connect.core.protocols.IProtocolControl
+  public abstract boolean com.modi.connect.core.protocols.IProtocolControl.isCurrentAuthenticated(com.modi.connect.core.protocols.ProtocolSessionBinding)
+  public abstract com.modi.connect.core.protocols.ProtocolAvailability com.modi.connect.core.protocols.IProtocolControl.getSnapshot()
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolControl.openSession(com.modi.connect.core.protocols.ProtocolSessionBinding,com.modi.connect.core.protocols.IProtocolConnectionUsage,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.IProtocolSessionLease>)
+com.modi.connect.core.protocols.IProtocolSessionLease
+  public abstract com.modi.connect.core.protocols.ProtocolSessionSnapshot com.modi.connect.core.protocols.IProtocolSessionLease.getSnapshot()
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolSessionLease.close(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolSessionLease.openChannel-OROXIf4(java.util.UUID,com.modi.connect.core.plugins.BusinessInstanceRequest,java.lang.String,java.lang.String,com.modi.connect.core.channels.ChannelFlowDirection,com.modi.connect.core.plugins.IResourceScope,kotlin.coroutines.Continuation<? super com.modi.connect.core.channels.IChannelLease>)
+com.modi.connect.core.protocols.IProtocolStatus
+  public abstract com.modi.connect.core.protocols.ProtocolAvailability com.modi.connect.core.protocols.IProtocolStatus.getSnapshot()
+com.modi.connect.core.protocols.ProtocolAvailability
+  public com.modi.connect.core.protocols.ProtocolAvailability(java.lang.String,java.lang.String,java.lang.String,java.util.List<com.modi.connect.core.plugins.ProvidedService>,com.modi.connect.core.plugins.PluginFailure)
+  public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.protocols.ProtocolAvailability.getFailure()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolAvailability.getArtifactVersion()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolAvailability.getSourceCommit()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolAvailability.getVectorSha256()
+  public final java.util.List<com.modi.connect.core.plugins.ProvidedService> com.modi.connect.core.protocols.ProtocolAvailability.getSupportedFeatures()
+com.modi.connect.core.protocols.ProtocolCapabilityUnavailableException
+  public com.modi.connect.core.protocols.ProtocolCapabilityUnavailableException(java.lang.String)
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolCapabilityUnavailableException.getCode()
+com.modi.connect.core.protocols.ProtocolSessionBinding
+  public boolean com.modi.connect.core.protocols.ProtocolSessionBinding.equals(java.lang.Object)
+  public final com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.ProtocolSessionBinding.copy-HMjjsGo(java.lang.String,java.lang.String,java.lang.String,java.util.UUID,long)
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolSessionBinding.component1-zd3fvDs()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolSessionBinding.component2-zd3fvDs()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolSessionBinding.component3-4aabC8E()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolSessionBinding.getExpectedPeer-zd3fvDs()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolSessionBinding.getLocalPeer-zd3fvDs()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolSessionBinding.getSessionId-4aabC8E()
+  public final java.util.UUID com.modi.connect.core.protocols.ProtocolSessionBinding.component4-s2ajHvo()
+  public final java.util.UUID com.modi.connect.core.protocols.ProtocolSessionBinding.getConnectionId-s2ajHvo()
+  public final long com.modi.connect.core.protocols.ProtocolSessionBinding.component5-YaKnq-g()
+  public final long com.modi.connect.core.protocols.ProtocolSessionBinding.getConnectionGeneration-YaKnq-g()
+  public int com.modi.connect.core.protocols.ProtocolSessionBinding.hashCode()
+  public java.lang.String com.modi.connect.core.protocols.ProtocolSessionBinding.toString()
+com.modi.connect.core.protocols.ProtocolSessionPhase
+  public static com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.valueOf(java.lang.String)
+  public static com.modi.connect.core.protocols.ProtocolSessionPhase[] com.modi.connect.core.protocols.ProtocolSessionPhase.values()
+  public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Authenticated
+  public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Authenticating
+  public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Closed
+  public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Closing
+  public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Failed
+  public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Revoked
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.protocols.ProtocolSessionPhase> com.modi.connect.core.protocols.ProtocolSessionPhase.getEntries()
+com.modi.connect.core.protocols.ProtocolSessionSnapshot
+  public com.modi.connect.core.protocols.ProtocolSessionSnapshot(com.modi.connect.core.protocols.ProtocolSessionBinding,com.modi.connect.core.protocols.ProtocolSessionPhase,java.util.List<com.modi.connect.core.plugins.ProvidedService>,com.modi.connect.core.plugins.PluginFailure)
+  public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.protocols.ProtocolSessionSnapshot.getFailure()
+  public final com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.ProtocolSessionSnapshot.getBinding()
+  public final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionSnapshot.getPhase()
+  public final java.util.List<com.modi.connect.core.plugins.ProvidedService> com.modi.connect.core.protocols.ProtocolSessionSnapshot.getPeerCapabilities()
 com.modi.connect.core.sessions.ConnectionOwnerPhase
   public static com.modi.connect.core.sessions.ConnectionOwnerPhase com.modi.connect.core.sessions.ConnectionOwnerPhase.valueOf(java.lang.String)
   public static com.modi.connect.core.sessions.ConnectionOwnerPhase[] com.modi.connect.core.sessions.ConnectionOwnerPhase.values()

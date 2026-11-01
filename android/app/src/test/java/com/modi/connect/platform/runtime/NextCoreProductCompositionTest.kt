@@ -76,6 +76,8 @@ class NextCoreProductCompositionTest {
             assertTrue(product.host.coreBootstrapSucceeded)
             assertTrue(product.host.snapshots.single { it.id.value == "core.peers" }.protectedCore)
             assertTrue(product.host.snapshots.single { it.id.value == "core.sessions" }.protectedCore)
+            assertTrue(product.host.snapshots.single { it.id.value == "core.protocol" }.protectedCore)
+            assertEquals("0.1.1", product.protocol.getSnapshot().artifactVersion)
             assertTrue(product.sessions.getSnapshot().sessions.isEmpty())
         } finally { product.shutdown(); removeOwned(directory) }
     }

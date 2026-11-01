@@ -7,7 +7,7 @@ public sealed record PluginImportReview(Guid RequestId, string PluginId, string 
 
 /// <summary>Trusted UI/platform control profile, never handed to arbitrary plugins by role claims.
 /// Reviewing only stages and statically checks bytes; only explicit confirmation can execute that exact package.</summary>
-public interface IPluginImportCommands
+public interface IPluginImportCommands : IHostControl
 {
     Task<PluginImportReview> ReviewLocalPackageAsync(ReadOnlyMemory<byte> packageBytes, CancellationToken cancellationToken);
     Task<PluginImportReview> ReviewSourceAsync(string source, CancellationToken cancellationToken);

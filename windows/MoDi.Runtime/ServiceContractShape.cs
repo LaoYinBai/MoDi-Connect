@@ -5,7 +5,7 @@ namespace MoDi.Runtime;
 /// <summary>Admits only shapes the scope wrappers can actually retain; not a malicious-code sandbox.</summary>
 internal static class ServiceContractShape
 {
-    internal static bool IsManagementControl(Type type) => type == typeof(IPluginImportCommands) || type == typeof(MoDi.App.Contracts.IPluginCatalogService);
+    internal static bool IsManagementControl(Type type) => typeof(IHostControl).IsAssignableFrom(type);
     internal static void Validate(Type contract)
     {
         foreach (var method in new[] { contract }.Concat(contract.GetInterfaces()).SelectMany(type => type.GetMethods()))

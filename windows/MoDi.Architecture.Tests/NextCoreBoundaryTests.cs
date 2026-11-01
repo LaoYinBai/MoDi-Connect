@@ -6,6 +6,10 @@ public sealed class NextCoreBoundaryTests
     [InlineData("Contract", "using Avalonia.Controls; public interface ILeak { Control View { get; } }")]
     [InlineData("Contract", "import android.content.Context\ninterface ILeak { val context: Context }")]
     [InlineData("Business", "using MoDi.Transports.Lan; class AudioPlugin { }")]
+    [InlineData("ProtocolConsumer", "using MoDi.Runtime; class CodecPlugin { }")]
+    [InlineData("ProtocolConsumer", "using MoDi.Transports.Lan; class CodecPlugin { }")]
+    [InlineData("ProtocolConsumer", "using System.Net.Sockets; class CodecPlugin { }")]
+    [InlineData("ProtocolConsumer", "import com.modi.connect.transports.p2p.P2pUdpConnector")]
     [InlineData("Runtime", "using MoDi.Presentation; class Kernel { }")]
     [InlineData("Runtime", "using MoDi.Peers; class Kernel { }")]
     [InlineData("Runtime", "import com.modi.connect.peers.PeerDirectory")]
@@ -42,9 +46,9 @@ public sealed class NextCoreBoundaryTests
     public void Current_candidate_contract_trees_have_no_illegal_dependencies()
     {
         string[] roots = ["windows/MoDi.App.Contracts/Plugins", "windows/MoDi.App.Contracts/Transports",
-            "windows/MoDi.App.Contracts/Channels", "windows/MoDi.App.Contracts/Peers", "windows/MoDi.App.Contracts/Sessions", "android/core-contracts/src/main/kotlin/com/modi/connect/core/plugins",
+            "windows/MoDi.App.Contracts/Channels", "windows/MoDi.App.Contracts/Peers", "windows/MoDi.App.Contracts/Sessions", "windows/MoDi.App.Contracts/Protocols", "android/core-contracts/src/main/kotlin/com/modi/connect/core/plugins",
             "android/core-contracts/src/main/kotlin/com/modi/connect/core/transports", "android/core-contracts/src/main/kotlin/com/modi/connect/core/channels",
-            "android/core-contracts/src/main/kotlin/com/modi/connect/core/peers", "android/core-contracts/src/main/kotlin/com/modi/connect/core/sessions"];
+            "android/core-contracts/src/main/kotlin/com/modi/connect/core/peers", "android/core-contracts/src/main/kotlin/com/modi/connect/core/sessions", "android/core-contracts/src/main/kotlin/com/modi/connect/core/protocols"];
         foreach (var root in roots)
         foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve(root), "*", SearchOption.AllDirectories)
                      .Where(path => path.EndsWith(".cs") || path.EndsWith(".kt")))
@@ -95,5 +99,16 @@ public sealed class NextCoreBoundaryTests
             Assert.Empty(NextCoreDependencyPolicy.Violations("P2p", File.ReadAllText(path)));
         foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/transport-p2p-android/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
             Assert.Empty(NextCoreDependencyPolicy.Violations("P2p", File.ReadAllText(path)));
+    }
+    [Fact]
+    public void Protocol_consumer_uses_only_public_sdk_and_approved_binary_not_concrete_platforms_or_kernel()
+    {
+        var project = ProjectFile.Load("windows/MoDi.Protocol.Adapter/MoDi.Protocol.Adapter.csproj");
+        Assert.Equal(["../MoDi.App.Contracts/MoDi.App.Contracts.csproj"], project.ProjectReferences.Select(reference => reference.Include));
+        Assert.Equal(["MoDi.Protocol"], project.PackageReferences.Select(reference => reference.Id));
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("windows/MoDi.Protocol.Adapter"), "*.cs", SearchOption.TopDirectoryOnly))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("ProtocolConsumer", File.ReadAllText(path)));
+        foreach (var path in Directory.EnumerateFiles(RepositoryLayout.Resolve("android/protocol-adapter/src/main/kotlin"), "*.kt", SearchOption.AllDirectories))
+            Assert.Empty(NextCoreDependencyPolicy.Violations("ProtocolConsumer", File.ReadAllText(path)));
     }
 }

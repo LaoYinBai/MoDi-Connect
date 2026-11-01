@@ -10,6 +10,8 @@ using MoDi.State;
 using MoDi.Plugin.Hosting;
 using System.IO;
 using System.Linq;
+using MoDi.App.Contracts.Protocols;
+using MoDi.Protocol.Adapter;
 
 namespace MoDi.Desktop.Composition;
 
@@ -27,6 +29,7 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
     internal MoDi.Sessions.ConnectionLeasePool Connections { get; }
     internal PluginRuntimeHost Host { get; }
     internal PeerId LocalPeer { get; }
+    internal IProtocolControl Protocol { get; }
     private readonly ManagedPluginBackend _plugins;
     internal IPluginImportCommands PluginImports => _plugins.Imports;
     internal IPluginCatalogService PluginCatalog => _plugins.Catalog;
@@ -36,8 +39,10 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
         State = state; LocalPeer = PeerId.Parse(state.GetSnapshot().LocalPeer);
         Peers = new PeerDirectory(memory: new StatePeerMemoryStore(state));
         Sessions = new(LocalPeer); Connections = new(Sessions);
+        var protocol = new ApprovedProtocolPlugin(); Protocol = protocol;
         Host = new PluginRuntimeHost([
             new(PeerDirectoryPlugin.Declaration, () => new PeerDirectoryPlugin(Peers)),
+            new(ApprovedProtocolPlugin.Declaration, () => protocol),
             new(MoDi.Sessions.SessionDirectoryPlugin.Declaration, () => new MoDi.Sessions.SessionDirectoryPlugin(Sessions, Connections)),
             new(PluginDataPlugin.Declaration, () => new PluginDataPlugin(id => OwnedDataPath(id, profile))),
         ]);

@@ -11,10 +11,12 @@ interface INestedFlowService { suspend fun read(): Flow<Int> }
 interface ICustomCounterFlow : Flow<Int>
 interface ICustomFlowService { fun read(): ICustomCounterFlow }
 interface ILeakedScopeService { suspend fun read(): IResourceScope }
+interface INativeControlProfile : IHostControl { suspend fun inspect(): Int }
 
 class AsyncServiceAdmissionTest {
     @Test fun `management control is not a general plugin service`() = reject(IPluginImportCommands::class.java)
     @Test fun `catalog control is not a general plugin service`() = reject(IPluginManagementCommands::class.java)
+    @Test fun `generic native profile marker prevents privilege publication`() = reject(INativeControlProfile::class.java)
     @Test fun `unmanaged nested job is rejected`() = reject(IDeferredResultService::class.java)
     @Test fun `unwrapped flow returned from suspend is rejected`() = reject(INestedFlowService::class.java)
     @Test fun `unwrapped flow subtype is rejected`() = reject(ICustomFlowService::class.java)
