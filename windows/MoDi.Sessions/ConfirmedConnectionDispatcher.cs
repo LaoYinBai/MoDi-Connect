@@ -1,0 +1,90 @@
+using MoDi.App.Contracts.Peers;
+using MoDi.App.Contracts.Plugins;
+using MoDi.App.Contracts.Protocols;
+using MoDi.App.Contracts.Transports;
+
+namespace MoDi.Sessions;
+
+/// <summary>Native connection policy. Discovery is not a call to this entry; only a current,
+/// caller-owned confirmation may dispatch. Endpoint/claim remain untrusted until the protocol authenticates.</summary>
+public sealed class ConfirmedConnectionDispatcher(IPeerDirectory peers, TransportRuntime transports, ConnectionLeasePool pool,
+    SessionDirectoryPlugin sessions, IProtocolControl protocol, Func<PluginInstanceId, bool> isCurrentCaller) : IPlugin
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<Guid, IChildResourceScope> _pending = [];
+    private IResourceScope? _resources; private bool _closing;
+    private long _generation;
+    public static PluginManifest Declaration => new() { Id = PluginId.Parse("core.connections"), Publisher = "modi.core", Version = "0.1.0",
+        ApiRange = "^0.1.12", Roles = [PluginRole.CoreService], PackageDependencies = [new(PluginId.Parse("core.sessions"), "*"), new(PluginId.Parse("core.transports"), "*")] };
+    public Task InitializeAsync(IPluginContext context, CancellationToken token)
+    { token.ThrowIfCancellationRequested(); _resources = context.Resources; context.Resources.Defer(() => new ValueTask(ReleaseAsync(default))); return Task.CompletedTask; }
+    private ConfirmedPeerTarget Require(PluginInstanceId caller, Guid id)
+    {
+        if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        var target = peers.GetSnapshot().Targets.SingleOrDefault(item => item.ConfirmationId == id && item.OwnerId == caller && item.Availability == TargetAvailability.Available);
+        if (target?.ExpectedPeer == null) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        return target;
+    }
+    public async Task<ProtocolSessionOwner> ConnectAsync(PluginInstanceId caller, Guid confirmation, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested(); var target = Require(caller, confirmation);
+        var status = protocol.GetSnapshot();
+        if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions"))
+            throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION");
+        IChildResourceScope call;
+        lock (_gate)
+        {
+            if (_closing || _resources == null || _pending.Count >= 128 || _pending.ContainsKey(confirmation)) throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            call = _resources.CreateChild(); _pending.Add(confirmation, call);
+        }
+        ProtocolSessionOwner? result = null; Exception? failure = null;
+        try
+        {
+            var work = call.Resources.Run(async owned => {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(owned, token);
+                ITransportConnection? wire = null; ConnectionLeasePool.ConnectionOwner? registered = null; ProtocolSessionOwner? opened = null;
+                try
+                {
+                    if (Require(caller, confirmation) != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    wire = await transports.ConnectAsync(target.Provider, new(target.ExpectedPeer!.Value, target.Endpoint,
+                        ConnectionIntent.ExplicitTarget, ExecutionGeneration.From(Interlocked.Increment(ref _generation))), linked.Token).ConfigureAwait(false);
+                    linked.Token.ThrowIfCancellationRequested();
+                    if (Require(caller, confirmation) != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    registered = pool.Register(target.ExpectedPeer.Value, wire);
+                    opened = await sessions.OpenRegisteredConnectionAsync(registered, target.ExpectedPeer.Value, linked.Token).ConfigureAwait(false);
+                    linked.Token.ThrowIfCancellationRequested();
+                    if (Require(caller, confirmation) != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    result = opened;
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                    try
+                    {
+                        if (opened != null) await opened.CloseAsync(default).ConfigureAwait(false);
+                        else if (registered != null) await registered.RevokeAsync(new(PluginFailureCode.Unavailable, "Confirmed connection failed"), default).ConfigureAwait(false);
+                        else if (wire != null) await wire.CloseAsync(default).ConfigureAwait(false);
+                    }
+                    catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+                }
+            });
+            await work.Completion.ConfigureAwait(false);
+            await call.DisposeAsync().ConfigureAwait(false);
+            lock (_gate) _pending.Remove(confirmation);
+            if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            return result ?? throw new InvalidOperationException("Missing authenticated result");
+        }
+        catch
+        {
+            await call.DisposeAsync().ConfigureAwait(false); // Failure retains parent ownership and blocks reuse.
+            lock (_gate) _pending.Remove(confirmation);
+            throw;
+        }
+    }
+    public async Task ReleaseAsync(CancellationToken token)
+    {
+        IChildResourceScope[] calls; lock (_gate) { _closing = true; calls = _pending.Values.ToArray(); }
+        var cleanup = Task.WhenAll(calls.Select(call => call.DisposeAsync().AsTask()));
+        if (token.CanBeCanceled) await cleanup.WaitAsync(token).ConfigureAwait(false); else await cleanup.ConfigureAwait(false);
+    }
+}

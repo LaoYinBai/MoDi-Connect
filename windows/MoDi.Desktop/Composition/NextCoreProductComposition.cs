@@ -31,6 +31,7 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
     internal PeerId LocalPeer { get; }
     internal IProtocolControl Protocol { get; }
     internal MoDi.Sessions.TransportRuntime Transports { get; }
+    internal MoDi.Sessions.ConfirmedConnectionDispatcher ConnectionControl { get; }
     internal MoDi.Sessions.SessionDirectoryPlugin SessionControl { get; }
     private readonly ManagedPluginBackend _plugins;
     internal IPluginImportCommands PluginImports => _plugins.Imports;
@@ -46,7 +47,9 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
         var protocol = new ApprovedProtocolPlugin(); Protocol = protocol;
         Transports = new(IsCurrentPlugin);
         SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync);
+        ConnectionControl = new(Peers, Transports, Connections, SessionControl, protocol, IsCurrentPlugin);
         Host = new PluginRuntimeHost([
+            new(MoDi.Sessions.ConfirmedConnectionDispatcher.Declaration, () => ConnectionControl),
             new(MoDi.Sessions.TransportRuntime.Declaration, () => Transports),
             new(PeerDirectoryPlugin.Declaration, () => new PeerDirectoryPlugin(Peers)),
             new(ApprovedProtocolPlugin.Declaration, () => protocol),
