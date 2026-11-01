@@ -12,6 +12,7 @@ import java.util.zip.ZipInputStream
 /** Exact-byte archive snapshot, not a source/authenticity or code-safety assertion. Android heap budget is explicit. */
 class VerifiedPluginPackage private constructor(private val archive: ByteArray, val sha256: String,
     val declaration: PluginPackageDeclaration, private val files: Map<String, ByteArray>) {
+    val archiveSize: Int get() = archive.size
     companion object {
         fun read(archive: ByteArray, expectedSha256: String, expectedPlatform: String): VerifiedPluginPackage {
             require(archive.size in 1..67108864 && Regex("[a-fA-F0-9]{64}").matches(expectedSha256)) { "Invalid archive budget/hash" }

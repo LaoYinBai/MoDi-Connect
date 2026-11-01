@@ -16,9 +16,33 @@ import java.io.IOException
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import okhttp3.*
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 @RunWith(AndroidJUnit4::class)
 class PluginInstallationTest {
+    @Test fun remoteSourceReviewDoesNotExecuteBeforeBoundConfirmation() = runBlocking {
+        fixture { store, host, make ->
+            val probe = Probe(); val prepared = store.prepare(make("0.1.0"), source)
+            val bytes = File(prepared.inventoryDirectory, "package.zip").readBytes()
+            val metadata = JSONObject().put("tag_name", "v0.1.0").put("draft", false).put("assets", JSONArray().put(
+                JSONObject().put("name", "modi-plugin-android-dex.zip").put("browser_download_url", "https://example.org/plugin.zip")
+                    .put("digest", "sha256:${prepared.packageSnapshot.sha256}"))).toString()
+            val client = PluginSourceMetadataClient(OkHttpClient.Builder().addInterceptor { chain ->
+                require(chain.request().header("Authorization") == null && chain.request().header("Cookie") == null)
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("test")
+                    .body(if (chain.request().url.host == "api.github.com") metadata.toResponseBody() else bytes.toResponseBody()).build()
+            }.build())
+            val coordinator = PluginImportCoordinator(store, manager(host, store) { probe }, { packageSnapshot ->
+                PackageRiskReview(packageSnapshot.packageSnapshot.sha256, "test.1", "synthetic-only", PackageRiskStatus.NoKnownRisk, emptyList())
+            }, sources = client)
+            val review = coordinator.reviewSource(source.identity)
+            assertEquals(source.identity, review.source); assertEquals(0, probe.starts); assertNull(store.readSelection(id))
+            assertTrue(coordinator.confirmInstall(review.requestId, true).isSuccess)
+            assertEquals(1, probe.starts); assertEquals(source.identity, store.readSelection(id)!!.source)
+            coordinator.shutdown(); client.close(); host.shutdown()
+        }
+    }
     @Test fun reviewDoesNotExecuteAndConfirmationCannotBeReplayed() = runBlocking {
         fixture { store, host, make ->
             val probe = Probe()

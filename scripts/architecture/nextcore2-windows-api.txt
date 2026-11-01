@@ -342,6 +342,7 @@ MoDi.App.Contracts.Plugins.IPluginContext
 MoDi.App.Contracts.Plugins.IPluginImportCommands
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.OperationResult] ConfirmInstallAsync(System.Guid, Boolean, System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.PluginImportReview] ReviewLocalPackageAsync(System.ReadOnlyMemory`1[System.Byte], System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.PluginImportReview] ReviewSourceAsync(System.String, System.Threading.CancellationToken)
 MoDi.App.Contracts.Plugins.IResourceScope
   Method MoDi.App.Contracts.Plugins.IOwnedWork Run(System.Func`2[System.Threading.CancellationToken,System.Threading.Tasks.Task])
   Method Void Defer(System.Func`1[System.Threading.Tasks.ValueTask])

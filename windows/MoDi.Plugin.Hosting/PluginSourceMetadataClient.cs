@@ -15,7 +15,7 @@ public sealed record ResolvedPluginArtifact(PluginSource Source, string Version,
 }
 
 /// <summary>Dedicated public metadata client: no updater/PAT/cookie reuse, redirects, package manager or code loading.</summary>
-public sealed class PluginSourceMetadataClient : IDisposable
+public sealed partial class PluginSourceMetadataClient : IDisposable
 {
     private readonly HttpClient _http;
     public PluginSourceMetadataClient(HttpMessageHandler? handler = null)

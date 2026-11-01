@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Trusted UI control port, never general package authority. Review stages bytes but does not load code. */
 class PluginImportCoordinator(private val store: PluginInventoryStore, private val manager: PluginInstallationManager,
     private val reviewer: (PreparedPluginPackage) -> PackageRiskReview, private val now: () -> Long = System::nanoTime,
-    private val reviewChanged: (PluginId?, PackageRiskReview) -> Unit = { _, _ -> })
+    private val reviewChanged: (PluginId?, PackageRiskReview) -> Unit = { _, _ -> }, sources: PluginSourceMetadataClient? = null)
     : IPluginImportCommands {
     private val gate = Mutex()
     private val closing = AtomicBoolean()
@@ -19,23 +19,39 @@ class PluginImportCoordinator(private val store: PluginInventoryStore, private v
     private var stop: Deferred<Unit>? = null
     private val pending = linkedMapOf<UUID, Pending>()
     private var pendingBytes = 0L
+    private val sourcesClient = sources ?: PluginSourceMetadataClient()
+    private val ownsSources = sources == null
     override suspend fun reviewLocalPackage(packageBytes: ByteArray): PluginImportReview {
         require(packageBytes.size in 1..67108864) { "Plugin archive budget exceeded" }
         return operation {
             removeExpired()
-            check(pending.size < 4 && pendingBytes + packageBytes.size <= 67108864) { "Complete or cancel an existing review first" }
+            requireCapacity(packageBytes.size)
             val captured = packageBytes.copyOf()
             val packageSnapshot = VerifiedPluginPackage.read(captured, VerifiedPluginPackage.digest(captured), "android-dex")
-            val prepared = store.prepare(packageSnapshot, PluginSource.parse("local:import"))
-            val review = reviewer(prepared); review.requireBoundTo(packageSnapshot.sha256)
-            currentCoroutineContext().ensureActive()
-            val id = UUID.randomUUID(); val manifest = packageSnapshot.declaration.manifest
-            pending[id] = Pending(prepared, review, now(), captured.size); pendingBytes += captured.size
-            notifyReview(null, review)
-            PluginImportReview(id, manifest.id.value, manifest.version, manifest.publisher, prepared.source.identity,
-                packageSnapshot.sha256, PluginReviewDisposition.valueOf(review.status.name), review.coverage, review.ruleVersion,
-                review.findings, manifest.requestedPermissions, PluginRole.Transport in manifest.roles)
+            stage(packageSnapshot, PluginSource.parse("local:import"))
         }
+    }
+    override suspend fun reviewSource(source: String): PluginImportReview = operation {
+        val identity = PluginSource.parse(source)
+        require(identity.kind != PluginSourceKind.LocalFile) { "Use the local byte import port" }
+        removeExpired(); requireCapacity(1)
+        val artifact = sourcesClient.resolve(identity, "android-dex")
+        val packageSnapshot = sourcesClient.download(artifact, (67108864 - pendingBytes).toInt())
+        stage(packageSnapshot, identity)
+    }
+    private suspend fun stage(packageSnapshot: VerifiedPluginPackage, source: PluginSource): PluginImportReview {
+        requireCapacity(packageSnapshot.archiveSize); currentCoroutineContext().ensureActive()
+        val prepared = store.prepare(packageSnapshot, source)
+        val review = reviewer(prepared); review.requireBoundTo(packageSnapshot.sha256); currentCoroutineContext().ensureActive()
+        val id = UUID.randomUUID(); val manifest = packageSnapshot.declaration.manifest
+        pending[id] = Pending(prepared, review, now(), packageSnapshot.archiveSize); pendingBytes += packageSnapshot.archiveSize
+        notifyReview(null, review)
+        return PluginImportReview(id, manifest.id.value, manifest.version, manifest.publisher, source.identity,
+            packageSnapshot.sha256, PluginReviewDisposition.valueOf(review.status.name), review.coverage, review.ruleVersion,
+            review.findings, manifest.requestedPermissions, PluginRole.Transport in manifest.roles)
+    }
+    private fun requireCapacity(size: Int) {
+        check(pending.size < 4 && pendingBytes + size <= 67108864) { "Complete or cancel an existing review first" }
     }
     override suspend fun confirmInstall(requestId: UUID, accepted: Boolean): PluginImportResult {
         if (closing.get()) return PluginImportResult.rejected("PLUGIN_IMPORT_CLOSED", "插件管理正在关闭")
@@ -72,7 +88,7 @@ class PluginImportCoordinator(private val store: PluginInventoryStore, private v
             stop ?: run {
                 val root = SupervisorJob()
                 CoroutineScope(root + Dispatchers.IO).async(start = CoroutineStart.LAZY) {
-                    try { stopping.complete(Unit); gate.withLock { pending.clear(); pendingBytes = 0 } }
+                    try { stopping.complete(Unit); gate.withLock { pending.clear(); pendingBytes = 0 }; if (ownsSources) sourcesClient.close() }
                     finally { root.complete() }
                 }.also { stop = it }
             }

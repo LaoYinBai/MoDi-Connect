@@ -11,6 +11,7 @@ public sealed class VerifiedPluginPackage
     private VerifiedPluginPackage(byte[] archive, string sha256, PluginPackageDeclaration declaration, Dictionary<string, byte[]> files)
     { _archive = archive; Sha256 = sha256; Declaration = declaration; _files = files; }
     public string Sha256 { get; }
+    public int ArchiveSize => _archive.Length;
     public PluginPackageDeclaration Declaration { get; }
 
     public static VerifiedPluginPackage Read(ReadOnlyMemory<byte> archive, string expectedSha256, string expectedPlatform)

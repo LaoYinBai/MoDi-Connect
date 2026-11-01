@@ -8,7 +8,7 @@ namespace MoDi.Runtime;
 /// <summary>One explicit review/confirmation path. No code executes during review, no trust from a manifest claim.
 /// The trusted UI receives this port directly; it is not a general plugin service capability.</summary>
 public sealed class PluginImportCoordinator(PluginInventoryStore store, PluginInstallationManager manager,
-    Func<PreparedPluginPackage, PackageRiskReview> reviewer, TimeProvider? timeProvider = null)
+    Func<PreparedPluginPackage, PackageRiskReview> reviewer, TimeProvider? timeProvider = null, PluginSourceMetadataClient? sources = null)
     : IPluginImportCommands, IAsyncDisposable
 {
     private readonly SemaphoreSlim _operation = new(1, 1);
@@ -19,6 +19,7 @@ public sealed class PluginImportCoordinator(PluginInventoryStore store, PluginIn
     private Task? _stop;
     private int _closing;
     private long _pendingBytes;
+    private readonly PluginSourceMetadataClient _sources = sources ?? new();
     public PluginFailure? LastDiagnostic { get; private set; }
     public event Action<PluginId?, PackageRiskReview>? ReviewChanged;
 
@@ -32,27 +33,49 @@ public sealed class PluginImportCoordinator(PluginInventoryStore store, PluginIn
         try
         {
             ThrowIfClosing(); RemoveExpired();
-            if (_pending.Count >= 4 || _pendingBytes + packageBytes.Length > 134217728)
-                throw new InvalidOperationException("Complete or cancel a pending review first");
+            RequireCapacity(packageBytes.Length);
             var captured = packageBytes.ToArray();
             return await Task.Run(() =>
             {
                 linked.Token.ThrowIfCancellationRequested();
                 var package = VerifiedPluginPackage.Read(captured, Convert.ToHexString(SHA256.HashData(captured)), "windows-managed");
-                var prepared = store.Prepare(package, PluginSource.Parse("local:import"));
-                var review = reviewer(prepared); review.RequireBoundTo(package.Sha256);
-                linked.Token.ThrowIfCancellationRequested();
-                var id = Guid.NewGuid(); var manifest = package.Declaration.Manifest;
-                var result = new PluginImportReview(id, manifest.Id.Value, manifest.Version, manifest.Publisher,
-                    prepared.Source.Identity, package.Sha256, Safety(review), manifest.RequestedPermissions,
-                    manifest.Roles.Contains(PluginRole.Transport));
-                _pending.Add(id, new(prepared, review, _clock.GetTimestamp(), captured.Length));
-                _pendingBytes += captured.Length;
-                notification = review;
-                return result;
+                return Stage(package, PluginSource.Parse("local:import"), linked.Token, out notification);
             }, CancellationToken.None).ConfigureAwait(false);
         }
         finally { _operation.Release(); if (notification != null) Notify(null, notification); }
+    }
+
+    public async Task<PluginImportReview> ReviewSourceAsync(string source, CancellationToken cancellationToken)
+    {
+        var identity = PluginSource.Parse(source);
+        if (identity.Kind == PluginSourceKind.LocalFile) throw new InvalidDataException("Use the explicit local byte import port");
+        ThrowIfClosing();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        await _operation.WaitAsync(linked.Token).ConfigureAwait(false);
+        PackageRiskReview? notification = null;
+        try
+        {
+            ThrowIfClosing(); RemoveExpired(); RequireCapacity(1);
+            var artifact = await _sources.ResolveAsync(identity, "windows-managed", linked.Token).ConfigureAwait(false);
+            var package = await _sources.DownloadAsync(artifact, linked.Token, checked((int)(134217728 - _pendingBytes))).ConfigureAwait(false);
+            return await Task.Run(() => Stage(package, identity, linked.Token, out notification), CancellationToken.None).ConfigureAwait(false);
+        }
+        finally { _operation.Release(); if (notification != null) Notify(null, notification); }
+    }
+    private PluginImportReview Stage(VerifiedPluginPackage package, PluginSource source, CancellationToken token, out PackageRiskReview? review)
+    {
+        RequireCapacity(package.ArchiveSize); token.ThrowIfCancellationRequested();
+        var prepared = store.Prepare(package, source);
+        review = reviewer(prepared); review.RequireBoundTo(package.Sha256); token.ThrowIfCancellationRequested();
+        var id = Guid.NewGuid(); var manifest = package.Declaration.Manifest;
+        var result = new PluginImportReview(id, manifest.Id.Value, manifest.Version, manifest.Publisher,
+            source.Identity, package.Sha256, Safety(review), manifest.RequestedPermissions, manifest.Roles.Contains(PluginRole.Transport));
+        _pending.Add(id, new(prepared, review, _clock.GetTimestamp(), package.ArchiveSize)); _pendingBytes += package.ArchiveSize;
+        return result;
+    }
+    private void RequireCapacity(int size)
+    {
+        if (_pending.Count >= 4 || _pendingBytes + size > 134217728) throw new InvalidOperationException("Complete or cancel a pending review first");
     }
 
     public async Task<OperationResult> ConfirmInstallAsync(Guid requestId, bool accepted, CancellationToken cancellationToken)
@@ -109,6 +132,7 @@ public sealed class PluginImportCoordinator(PluginInventoryStore store, PluginIn
         await _operation.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try { _pending.Clear(); _pendingBytes = 0; }
         finally { _operation.Release(); }
+        if (sources == null) _sources.Dispose();
         // Keep the CTS allocated: racing rejected calls can inspect a canceled token, never disposed state.
     }
     private sealed record Pending(PreparedPluginPackage Package, PackageRiskReview Review, long Created, int Size);

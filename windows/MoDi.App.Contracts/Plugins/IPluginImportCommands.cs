@@ -10,5 +10,6 @@ public sealed record PluginImportReview(Guid RequestId, string PluginId, string 
 public interface IPluginImportCommands
 {
     Task<PluginImportReview> ReviewLocalPackageAsync(ReadOnlyMemory<byte> packageBytes, CancellationToken cancellationToken);
+    Task<PluginImportReview> ReviewSourceAsync(string source, CancellationToken cancellationToken);
     Task<OperationResult> ConfirmInstallAsync(Guid requestId, bool accepted, CancellationToken cancellationToken);
 }

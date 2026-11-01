@@ -256,6 +256,7 @@ com.modi.connect.core.plugins.IPluginContext
 com.modi.connect.core.plugins.IPluginImportCommands
   public abstract java.lang.Object com.modi.connect.core.plugins.IPluginImportCommands.confirmInstall(java.util.UUID,boolean,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportResult>)
   public abstract java.lang.Object com.modi.connect.core.plugins.IPluginImportCommands.reviewLocalPackage(byte[],kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportReview>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IPluginImportCommands.reviewSource(java.lang.String,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportReview>)
 com.modi.connect.core.plugins.IPluginManagementCommands
   public abstract java.lang.Object com.modi.connect.core.plugins.IPluginManagementCommands.setEnabled(java.lang.String,boolean,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportResult>)
   public abstract java.lang.Object com.modi.connect.core.plugins.IPluginManagementCommands.uninstall(java.lang.String,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.PluginImportResult>)

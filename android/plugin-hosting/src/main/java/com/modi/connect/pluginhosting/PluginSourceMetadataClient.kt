@@ -21,10 +21,13 @@ data class ResolvedPluginArtifact(val source: PluginSource, val version: String,
 }
 
 /** Dedicated public metadata client. No updater credentials/cookies, redirects, package managers or installation scripts. */
-class PluginSourceMetadataClient : Closeable {
-    private val client = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).connectTimeout(10, TimeUnit.SECONDS)
+class PluginSourceMetadataClient internal constructor(private val client: OkHttpClient) : Closeable {
+    constructor() : this(OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
-        .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE).cookieJar(CookieJar.NO_COOKIES).build()
+        .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE).cookieJar(CookieJar.NO_COOKIES).build())
+    private val downloads = PluginArtifactDownload(client)
+    suspend fun download(artifact: ResolvedPluginArtifact, remainingBudget: Int = 67108864): VerifiedPluginPackage =
+        downloads.download(artifact, remainingBudget)
     suspend fun resolve(source: PluginSource, platform: String): ResolvedPluginArtifact = withContext(Dispatchers.IO) {
         require(source.kind != PluginSourceKind.LocalFile) { "Local import has no remote metadata endpoint" }
         require(platform in listOf("windows-managed", "android-dex"))
@@ -60,7 +63,12 @@ class PluginSourceMetadataClient : Closeable {
         }
         parse(source, platform, bytes)
     }
-    override fun close() { client.dispatcher.cancelAll(); client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown() }
+    override fun close() {
+        client.dispatcher.cancelAll(); client.connectionPool.evictAll()
+        val executor = client.dispatcher.executorService; executor.shutdown()
+        try { check(executor.awaitTermination(5, TimeUnit.SECONDS)) { "Public source callbacks did not finish cleanup" } }
+        catch (error: InterruptedException) { Thread.currentThread().interrupt(); throw IOException("Source cleanup interrupted", error) }
+    }
 
     companion object {
         fun parse(source: PluginSource, platform: String, bytes: ByteArray): ResolvedPluginArtifact {
@@ -73,6 +81,7 @@ class PluginSourceMetadataClient : Closeable {
                     require(root["draft"] == false) { "Missing draft status or unpublished release" }
                     version = root["tag_name"].text().removePrefix("v")
                     val assets = root["assets"] as? List<*> ?: error("Missing assets")
+                    require(assets.size <= 128) { "Asset budget exceeded" }
                     val candidates = assets.map { it.obj() }.filter { it["name"] == "modi-plugin-$platform.zip" }
                     require(candidates.size == 1) { "Missing/ambiguous native plugin artifact" }
                     url = candidates.single()["browser_download_url"].text()

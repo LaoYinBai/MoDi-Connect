@@ -111,8 +111,21 @@ minifier and device integration are separate verification gates.
 
 Android's read-only `IPluginCatalogView` display contract remains in `ui-client-contracts`. Its old
 unavailable default is not evidence of the new native backend being mounted by the production UI.
-GitHub/npm metadata resolution exists; the complete source-download-to-confirmation UI path is still
-a remaining C02/C07 task, not implicitly supplied by local package support.
+`IPluginImportCommands.ReviewSourceAsync` / `reviewSource` accepts a canonical GitHub repository URL
+or `npm:package-name` (including scoped names). The dedicated public source client resolves current
+metadata and downloads with a fixed byte/HTTPS redirect/timeout budget, then reuses the same exact
+review/confirmation transaction. It does not invoke npm, Git, scripts, updater credentials or cookies.
+The source identity, declared version and SHA-256 stay bound to the package. A hash supplied by source
+metadata is integrity evidence, not a publisher certificate or proof of safety. Actual UI mounting and
+file/source chooser presentation remain C07; a download does not activate a package by itself.
+
+GitHub source packages use exactly one `modi-plugin-windows-managed.zip` or
+`modi-plugin-android-dex.zip` asset on the latest published Release. The Release tag (optional `v`)
+must match the canonical plugin version and the asset's API digest must be SHA-256. npm is metadata
+only: `modiPlugin.artifacts[platform]` supplies `url` and `sha256`; `dist.tarball` and lifecycle scripts
+are never used. Packages must contain a bounded `plugin.json` and its exact hash/size file inventory.
+Current loader formats are managed DLL inventories and a combined DEX JAR; arbitrary install scripts,
+system components, native loaders and dynamic UI platform adapters are not implied by these formats.
 
 ## Recovery notification platform preparation
 

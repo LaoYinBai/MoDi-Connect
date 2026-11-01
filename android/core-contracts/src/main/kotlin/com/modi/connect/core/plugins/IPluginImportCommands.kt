@@ -25,5 +25,6 @@ class PluginImportResult private constructor(val isSuccess: Boolean, val code: S
 /** Supplied to the selected trusted UI/platform only. A package's role does not grant this control port. */
 interface IPluginImportCommands {
     suspend fun reviewLocalPackage(packageBytes: ByteArray): PluginImportReview
+    suspend fun reviewSource(source: String): PluginImportReview
     suspend fun confirmInstall(requestId: UUID, accepted: Boolean): PluginImportResult
 }
