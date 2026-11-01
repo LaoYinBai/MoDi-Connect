@@ -113,22 +113,24 @@ internal class AndroidPluginBackend(context: Context, profile: File, private val
     private fun publish() {
         try {
             val states = host.snapshots.associateBy { it.id }; val declarations = host.declarations.associateBy { it.id }
-            val ids = (inventory.selectionIds() + states.keys).distinct().sortedBy { it.value }
+            var inventoryReadable = true
+            val selectedIds = try { inventory.selectionIds() } catch (_: Exception) { inventoryReadable = false; emptyList() }
+            val ids = (selectedIds + states.keys).distinct().sortedBy { it.value }
             val entries = ids.map { id ->
                 try {
-                    val state = states[id]; val selected = inventory.readSelection(id); val declaration = declarations[id]
+                    val state = states[id]; val selected = if (state?.protectedCore == true) null else inventory.readSelection(id); val declaration = declarations[id]
                     val review = synchronized(evidence) { evidence[id] }?.takeIf { it.packageSha256 == selected?.packageSha256 }
                     val safety = review?.let { PluginImportReview(UUID(0, 0), id.value, selected!!.version, selected.publisher, selected.source,
                         it.packageSha256, PluginReviewDisposition.valueOf(it.status.name), it.coverage, it.ruleVersion, it.findings,
                         declaration?.requestedPermissions.orEmpty(), false) }
-                    val pending = inventory.readOperation(id)?.stage in setOf(PluginInstallStage.PendingRestart, PluginInstallStage.RemovalPendingRestart)
+                    val pending = state?.protectedCore != true && inventory.readOperation(id)?.stage in setOf(PluginInstallStage.PendingRestart, PluginInstallStage.RemovalPendingRestart)
                     PluginCatalogEntry(id.value, selected?.version ?: declaration?.version ?: "unknown", selected?.publisher ?: declaration?.publisher ?: "unknown",
                         state?.protectedCore == true, state?.state?.name ?: "NotLoaded", state?.state == PluginRuntimeState.Initialized,
-                        pending, restoreFailures[id] ?: state?.failure?.code?.name, safety)
+                        pending, (if (state?.protectedCore == true) null else restoreFailures[id]) ?: state?.failure?.code?.name, safety)
                 } catch (_: Exception) { PluginCatalogEntry(id.value, "unknown", "unknown", states[id]?.protectedCore == true,
                     "RecoveryRequired", false, false, "INVENTORY_INVALID", null) }
             }
-            observable.value = PluginCatalogSnapshot(entries, !closing.get())
+            observable.value = PluginCatalogSnapshot(entries, !closing.get() && inventoryReadable)
         } catch (_: Exception) { observable.value = PluginCatalogSnapshot(emptyList(), false) }
     }
     suspend fun shutdown() {

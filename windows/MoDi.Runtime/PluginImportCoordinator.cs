@@ -98,7 +98,7 @@ public sealed class PluginImportCoordinator(PluginInventoryStore store, PluginIn
         }
         catch (Exception error)
         {
-            LastDiagnostic = new(PluginFailureCode.InternalFailure, "plugin-import:" + error.GetType().Name);
+            LastDiagnostic = new(PluginFailureCode.InternalFailure, "plugin-import:" + error.GetType().Name + ":0x" + error.HResult.ToString("X8"));
             return OperationResult.Failure("PLUGIN_IMPORT_REJECTED", "插件未能完成安装，请检查审查、依赖和恢复状态");
         }
         finally { _operation.Release(); if (notification is { } installed) Notify(installed.Id, installed.Review); }

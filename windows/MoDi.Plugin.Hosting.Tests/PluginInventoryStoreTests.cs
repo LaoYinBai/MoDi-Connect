@@ -10,6 +10,34 @@ namespace MoDi.Plugin.Hosting.Tests;
 public sealed class PluginInventoryStoreTests
 {
     [Fact]
+    public void Atomic_journal_replacement_preserves_a_cooperating_readers_old_snapshot()
+    {
+        using var fixture = new PackageFixture(); var store = new PluginInventoryStore(fixture.Root, "windows-managed");
+        var record = new PluginInstallOperation(1, "community.test", null, new string('a', 64), PluginInstallStage.Prepared);
+        store.WriteOperation(record);
+        var path = Path.Combine(fixture.Root, "selected/community.test.operation.json");
+        using var old = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        store.WriteOperation(record with { Stage = PluginInstallStage.ActivationFailed });
+        Assert.Equal(PluginInstallStage.Prepared, JsonSerializer.Deserialize<PluginInstallOperation>(old)!.Stage);
+        Assert.Equal(PluginInstallStage.ActivationFailed, store.ReadOperation(PluginId.Parse(record.Id))!.Stage);
+    }
+    [Fact]
+    public async Task Concurrent_snapshot_reads_and_atomic_replacements_remain_valid()
+    {
+        using var fixture = new PackageFixture(); var store = new PluginInventoryStore(fixture.Root, "windows-managed");
+        var record = new PluginInstallOperation(1, "community.test", null, new string('a', 64), PluginInstallStage.Prepared);
+        store.WriteOperation(record); using var start = new Barrier(2);
+        var reader = Task.Run(() => {
+            Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(5)));
+            for (var i = 0; i < 512; i++) Assert.Equal(record.Id, store.ReadOperation(PluginId.Parse(record.Id))!.Id);
+        });
+        var writer = Task.Run(() => {
+            Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(5)));
+            for (var i = 0; i < 512; i++) store.WriteOperation(record);
+        });
+        await Task.WhenAll(reader, writer).WaitAsync(TimeSpan.FromSeconds(20));
+    }
+    [Fact]
     public void Uninstall_keeps_data_owner_binding_and_does_not_allow_a_new_publisher_to_take_it()
     {
         using var fixture = new PackageFixture();

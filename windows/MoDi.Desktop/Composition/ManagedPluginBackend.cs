@@ -39,7 +39,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
                 Catalog.RecordReview(id, review);
                 selected.Add((package, Inventory.DesiredEnabled(id)));
             }
-            catch (Exception error) { RestoreFailures[id] = error.GetType().Name; }
+            catch (Exception error) { RestoreFailures[id] = error.GetType().Name; Catalog.RecordRestoreFailure(id, error.GetType().Name); }
         }
         // Exclude disabled/missing providers from the startup environment, with cascading checks.
         // No code executes while computing this set. Unrelated core initialization remains available.
@@ -55,7 +55,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
                 var policy = new PluginAdmissionPolicy(PluginApiMetadata.Version, environment,
                     host.Snapshots.Where(value => value.Protected).Select(value => value.Id), [], []);
                 if (policy.Check(manifest).Count == 0) continue;
-                RestoreFailures[manifest.Id] = "AdmissionRejected"; selected.Remove(item); changed = true;
+                RestoreFailures[manifest.Id] = "AdmissionRejected"; Catalog.RecordRestoreFailure(manifest.Id, "AdmissionRejected"); selected.Remove(item); changed = true;
             }
         } while (changed);
         foreach (var item in selected)
@@ -65,7 +65,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
             // before initialization as explicit restart-time selection.
             if (!item.Enabled && manifest.Roles.Contains(PluginRole.Transport)) continue;
             try { host.RegisterExternal(CreateDefinition(item.Package), item.Enabled); }
-            catch (Exception error) { RestoreFailures[manifest.Id] = error.GetType().Name; }
+            catch (Exception error) { RestoreFailures[manifest.Id] = error.GetType().Name; Catalog.RecordRestoreFailure(manifest.Id, error.GetType().Name); }
         }
         await host.InitializeAsync().ConfigureAwait(false);
     }

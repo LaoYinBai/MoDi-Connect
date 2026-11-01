@@ -22,6 +22,10 @@ public sealed class PreparedPluginPackage
 public sealed partial class PluginInventoryStore
 {
     private readonly string _root, _platform;
+    // One inventory instance belongs to the native profile owner. Only a metadata-file
+    // transaction is serialized here; no lifecycle callback, transport or data I/O holds it.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> _metadataGates = new(StringComparer.OrdinalIgnoreCase);
+    private object MetadataGate(string path) => _metadataGates.GetOrAdd(Path.GetFullPath(path), _ => new object());
     private static readonly JsonSerializerOptions Json = new() { MaxDepth = 4, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
     public PluginInventoryStore(string root, string platform)
     {
@@ -58,11 +62,14 @@ public sealed partial class PluginInventoryStore
     {
         ValidateId(id);
         var path = Path.Combine(_root, "selected", id.Value + ".json");
-        CheckUnlinked(path);
-        if (!File.Exists(path)) return null;
-        var receipt = ReadReceipt(path);
-        if (receipt.Id != id.Value) throw new InvalidDataException("Selection identity mismatch");
-        return receipt;
+        lock (MetadataGate(path))
+        {
+            CheckUnlinked(path);
+            if (!File.Exists(path)) return null;
+            var receipt = ReadReceipt(path);
+            if (receipt.Id != id.Value) throw new InvalidDataException("Selection identity mismatch");
+            return receipt;
+        }
     }
     public IReadOnlyList<PluginId> SelectionIds()
     {
@@ -122,26 +129,29 @@ public sealed partial class PluginInventoryStore
     }
     public PluginInstallOperation? ReadOperation(PluginId id)
     {
-        ValidateId(id); var path = Path.Combine(_root, "selected", id.Value + ".operation.json"); CheckUnlinked(path);
-        if (!File.Exists(path)) return null;
-        if (new FileInfo(path).Length > 4096) throw new InvalidDataException("Operation record budget exceeded");
-        try
+        ValidateId(id); var path = Path.Combine(_root, "selected", id.Value + ".operation.json");
+        lock (MetadataGate(path))
         {
-            var operation = JsonSerializer.Deserialize<PluginInstallOperation>(File.ReadAllBytes(path), Json)
-                ?? throw new InvalidDataException("Missing operation record");
-            ValidateOperation(operation);
-            if (operation.Id != id.Value) throw new InvalidDataException("Operation owner mismatch");
-            // Selection is the last authoritative write. Resolve a completed pointer switch without another journal write.
-            var selected = ReadSelection(id);
-            if (operation.Stage == PluginInstallStage.ReadyToCommit && selected?.PackageSha256 == operation.CandidateHash)
-                return operation with { Stage = PluginInstallStage.Committed };
-            if (operation.Stage == PluginInstallStage.ReadyToRemove && selected == null)
-                return operation with { Stage = PluginInstallStage.Uninstalled };
-            if (operation.Stage == PluginInstallStage.PendingRestart && selected?.PackageSha256 != operation.CandidateHash)
-                return operation with { Stage = PluginInstallStage.Prepared };
-            return operation;
+            CheckUnlinked(path);
+            if (!File.Exists(path)) return null;
+            try
+            {
+                var operation = JsonSerializer.Deserialize<PluginInstallOperation>(ReadMetadata(path), Json)
+                    ?? throw new InvalidDataException("Missing operation record");
+                ValidateOperation(operation);
+                if (operation.Id != id.Value) throw new InvalidDataException("Operation owner mismatch");
+                // Selection is the last authoritative write. Resolve a completed pointer switch without another journal write.
+                var selected = ReadSelection(id);
+                if (operation.Stage == PluginInstallStage.ReadyToCommit && selected?.PackageSha256 == operation.CandidateHash)
+                    return operation with { Stage = PluginInstallStage.Committed };
+                if (operation.Stage == PluginInstallStage.ReadyToRemove && selected == null)
+                    return operation with { Stage = PluginInstallStage.Uninstalled };
+                if (operation.Stage == PluginInstallStage.PendingRestart && selected?.PackageSha256 != operation.CandidateHash)
+                    return operation with { Stage = PluginInstallStage.Prepared };
+                return operation;
+            }
+            catch (JsonException error) { throw new InvalidDataException("Corrupt operation record", error); }
         }
-        catch (JsonException error) { throw new InvalidDataException("Corrupt operation record", error); }
     }
     public void WriteOperation(PluginInstallOperation operation)
     {
@@ -149,14 +159,18 @@ public sealed partial class PluginInventoryStore
         var path = Path.Combine(_root, "selected", operation.Id + ".operation.json"); CheckUnlinked(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         VerifiedPluginPackage.WriteFile(temporary, JsonSerializer.SerializeToUtf8Bytes(operation, Json));
-        CheckUnlinked(path); File.Move(temporary, path, overwrite: true);
+        CommitMetadata(temporary, path);
     }
     public void RemoveSelection(PluginId id, string expectedHash)
     {
         using var writer = Writer(id);
-        if (ReadSelection(id)?.PackageSha256 != expectedHash) throw new InvalidOperationException("Selection changed before removal");
-        var path = Path.Combine(_root, "selected", id.Value + ".json"); CheckUnlinked(path);
-        File.Delete(path); // A single verified owned pointer only; inventory and user data are retained.
+        var path = Path.Combine(_root, "selected", id.Value + ".json");
+        lock (MetadataGate(path))
+        {
+            if (ReadSelection(id)?.PackageSha256 != expectedHash) throw new InvalidOperationException("Selection changed before removal");
+            CheckUnlinked(path);
+            File.Delete(path); // A single verified owned pointer only; inventory and user data are retained.
+        }
     }
     private static void ValidateOperation(PluginInstallOperation operation)
     {
@@ -224,13 +238,12 @@ public sealed partial class PluginInventoryStore
         if (prior.Version == package.Declaration.Manifest.Version && prior.PackageSha256 != package.Sha256)
             throw new InvalidDataException("A published plugin version cannot silently change bytes");
     }
-    private static PluginSelection ReadReceipt(string path)
+    private PluginSelection ReadReceipt(string path)
     {
         CheckUnlinked(path);
-        if (new FileInfo(path).Length > 4096) throw new InvalidDataException("Receipt budget exceeded");
         try
         {
-            var bytes = File.ReadAllBytes(path);
+            var bytes = ReadMetadata(path);
             using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4 });
             if (document.RootElement.EnumerateObject().GroupBy(property => property.Name, StringComparer.Ordinal).Any(group => group.Count() != 1))
                 throw new InvalidDataException("Duplicate receipt field");
@@ -245,15 +258,42 @@ public sealed partial class PluginInventoryStore
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
         { throw new InvalidDataException("Corrupt receipt", error); }
     }
-    private static void WriteReceipt(string path, PluginSelection receipt, bool replace)
+    private void WriteReceipt(string path, PluginSelection receipt, bool replace)
     {
         CheckUnlinked(path);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(receipt, Json);
         if (!replace) { VerifiedPluginPackage.WriteFile(path, bytes); return; }
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         VerifiedPluginPackage.WriteFile(temporary, bytes);
-        CheckUnlinked(path);
-        File.Move(temporary, path, overwrite: true);
+        CommitMetadata(temporary, path);
+    }
+    private void CommitMetadata(string temporary, string path)
+    {
+        lock (MetadataGate(path))
+        {
+            CheckUnlinked(path);
+            // ReplaceFile preserves cooperating readers' old handle. Move(overwrite:true) can
+            // return ACCESS_DENIED on Windows while that handle is open, even with delete sharing.
+            // No delete-then-move or in-place fallback: failure keeps the previous pointer intact.
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else File.Move(temporary, path);
+        }
+    }
+    private byte[] ReadMetadata(string path)
+    {
+        lock (MetadataGate(path))
+        {
+            // Readers retain a stable old/new file handle but permit the writer's atomic rename.
+            // File.ReadAllBytes uses sharing that can deny replace/delete on Windows, letting a
+            // background catalog observation break an otherwise valid installation transaction.
+            // ReplaceFile may hold a metadata-write handle while a new reader opens. Permitting
+            // write sharing avoids that inverse collision; our writers still only publish by replace.
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (input.Length > 4096) throw new InvalidDataException("Metadata budget exceeded");
+            var bytes = new byte[checked((int)input.Length)]; input.ReadExactly(bytes);
+            if (input.ReadByte() != -1) throw new InvalidDataException("Metadata changed while reading");
+            return bytes;
+        }
     }
     private static string EnsureDirectory(string directory)
     { CheckUnlinked(directory); Directory.CreateDirectory(directory); CheckUnlinked(directory); return directory; }

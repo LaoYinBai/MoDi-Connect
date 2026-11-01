@@ -15,6 +15,7 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
 {
     private readonly object _reviewGate = new();
     private readonly Dictionary<PluginId, PackageRiskReview> _reviews = [];
+    private readonly Dictionary<PluginId, string> _restoreFailures = [];
     private PluginSafetySnapshot? _lastImportReview;
     private int _attached;
     private int _closing;
@@ -51,10 +52,12 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
         lock (_reviewGate)
         {
             _lastImportReview = DescribeReview(review, false);
-            if (id is { } installed) _reviews[installed] = review;
+            if (id is { } installed) { _reviews[installed] = review; _restoreFailures.Remove(installed); }
         }
         Publish();
     }
+    public void RecordRestoreFailure(PluginId id, string code)
+    { lock (_reviewGate) _restoreFailures[id] = code; Publish(); }
     public event Action<PluginCatalogSnapshot>? SnapshotChanged;
     public PluginFailure? LastDiagnostic { get; private set; }
     public PluginCatalogSnapshot Snapshot
@@ -63,14 +66,18 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
         {
             var states = host.Snapshots.ToDictionary(item => item.Id);
             var declarations = host.Declarations.ToDictionary(item => item.Id);
-            var ids = store.SelectionIds().Concat(states.Keys).Distinct().OrderBy(id => id.Value, StringComparer.Ordinal);
+            IReadOnlyList<PluginId> selectedIds;
+            var inventoryReadable = true;
+            try { selectedIds = store.SelectionIds(); }
+            catch (Exception error) when (error is IOException or InvalidDataException) { selectedIds = []; inventoryReadable = false; }
+            var ids = selectedIds.Concat(states.Keys).Distinct().OrderBy(id => id.Value, StringComparer.Ordinal);
             var entries = new List<PluginEntrySnapshot>();
             foreach (var id in ids)
             {
                 states.TryGetValue(id, out var state); declarations.TryGetValue(id, out var manifest);
                 try
                 {
-                    var selection = store.ReadSelection(id);
+                    var selection = state?.Protected == true ? null : store.ReadSelection(id);
                     var enabled = state?.State == PluginRuntimeState.Initialized;
                     var isCore = state?.Protected == true;
                     var health = state?.State switch
@@ -80,9 +87,12 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
                         PluginRuntimeState.Initialized => isCore ? PluginHealth.BuiltIn : PluginHealth.Healthy,
                         _ => PluginHealth.Disabled,
                     };
-                    var operation = store.ReadOperation(id);
+                    var operation = isCore ? null : store.ReadOperation(id);
                     var detail = operation?.Stage is PluginInstallStage.PendingRestart or PluginInstallStage.RemovalPendingRestart
                         ? "更改将在重启后生效" : state?.Failure?.Diagnostic ?? (enabled ? "已启用" : "未运行");
+                    string? recovery;
+                    lock (_reviewGate) _restoreFailures.TryGetValue(id, out recovery);
+                    if (!isCore && recovery != null && !enabled) { health = PluginHealth.Incompatible; detail = "需要重新审查或恢复：" + recovery; }
                     entries.Add(new(id.Value, id.Value, isCore, enabled, !isCore, health, detail,
                         new(selection?.Version ?? manifest?.Version ?? "unknown", selection?.Publisher ?? manifest?.Publisher ?? "unknown",
                             manifest?.ProvidedCapabilities.Select(capability => capability.Value).ToArray() ?? []),
@@ -90,14 +100,15 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
                         !isCore && manifest?.Roles.Contains(PluginRole.Transport) != true &&
                             state?.State is PluginRuntimeState.Registered or PluginRuntimeState.Released or PluginRuntimeState.Initialized));
                 }
-                catch (IOException)
+                catch (Exception error) when (error is IOException or InvalidDataException)
                 {
                     entries.Add(new(id.Value, id.Value, state?.Protected == true, false, false, PluginHealth.Incompatible,
                         "插件记录需要检查；其他插件不受此记录影响", new("unknown", "unknown", []), CanToggle: false));
                 }
             }
             lock (_reviewGate)
-                return new(Array.AsReadOnly(entries.ToArray()), true, "风险检查仅覆盖所列项目，不代表安全沙箱", _lastImportReview);
+                return new(Array.AsReadOnly(entries.ToArray()), inventoryReadable,
+                    inventoryReadable ? "风险检查仅覆盖所列项目，不代表安全沙箱" : "插件清单需要检查；已加载插件状态仍可读取", _lastImportReview);
         }
     }
     public Task<OperationResult> ImportAsync(CancellationToken cancellationToken) => Run(ImportCoreAsync, cancellationToken);
@@ -168,7 +179,7 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
     }
     private OperationResult Failed(string code, string message, Exception error)
     {
-        LastDiagnostic = new(PluginFailureCode.InternalFailure, code + ":" + error.GetType().Name);
+        LastDiagnostic = new(PluginFailureCode.InternalFailure, code + ":" + error.GetType().Name + ":0x" + error.HResult.ToString("X8"));
         Publish();
         return OperationResult.Failure(code, message);
     }
@@ -178,6 +189,7 @@ public sealed class RuntimePluginCatalogService(PluginRuntimeHost host, PluginIn
         try
         {
             var snapshot = Snapshot;
+            if (Volatile.Read(ref _closing) != 0) return;
             foreach (var subscriber in SnapshotChanged?.GetInvocationList() ?? [])
             {
                 try { ((Action<PluginCatalogSnapshot>)subscriber)(snapshot); }

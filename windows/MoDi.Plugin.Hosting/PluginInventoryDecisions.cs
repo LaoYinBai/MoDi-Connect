@@ -40,28 +40,31 @@ public sealed partial class PluginInventoryStore
     }
     private Decision? ReadDecision(PluginId id)
     {
-        var path = Path.Combine(_root, "decisions", id.Value + ".json"); CheckUnlinked(path);
-        if (!File.Exists(path)) return null;
-        if (new FileInfo(path).Length > 4096) throw new InvalidDataException("Decision budget exceeded");
-        try
+        var path = Path.Combine(_root, "decisions", id.Value + ".json");
+        lock (MetadataGate(path))
         {
-            var bytes = File.ReadAllBytes(path);
-            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4 });
-            if (document.RootElement.EnumerateObject().GroupBy(property => property.Name).Any(group => group.Count() != 1))
-                throw new InvalidDataException("Duplicate decision field");
-            var decision = JsonSerializer.Deserialize<Decision>(bytes, Json) ?? throw new InvalidDataException("Missing decision");
-            if (decision.SchemaVersion != 1 || decision.Id != id.Value || !IsHash(decision.PackageSha256) || !IsHash(decision.ReviewFingerprint))
-                throw new InvalidDataException("Invalid decision binding");
-            return decision;
+            CheckUnlinked(path);
+            if (!File.Exists(path)) return null;
+            try
+            {
+                var bytes = ReadMetadata(path);
+                using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 4 });
+                if (document.RootElement.EnumerateObject().GroupBy(property => property.Name).Any(group => group.Count() != 1))
+                    throw new InvalidDataException("Duplicate decision field");
+                var decision = JsonSerializer.Deserialize<Decision>(bytes, Json) ?? throw new InvalidDataException("Missing decision");
+                if (decision.SchemaVersion != 1 || decision.Id != id.Value || !IsHash(decision.PackageSha256) || !IsHash(decision.ReviewFingerprint))
+                    throw new InvalidDataException("Invalid decision binding");
+                return decision;
+            }
+            catch (JsonException error) { throw new InvalidDataException("Corrupt decision", error); }
         }
-        catch (JsonException error) { throw new InvalidDataException("Corrupt decision", error); }
     }
     private void WriteDecision(Decision decision)
     {
         var path = Path.Combine(_root, "decisions", decision.Id + ".json"); CheckUnlinked(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         VerifiedPluginPackage.WriteFile(temporary, JsonSerializer.SerializeToUtf8Bytes(decision, Json));
-        CheckUnlinked(path); File.Move(temporary, path, overwrite: true);
+        CommitMetadata(temporary, path);
     }
     private static bool IsHash(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 }
