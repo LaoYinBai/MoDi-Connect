@@ -26,6 +26,14 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
         { binding -> plugins?.companionExchange?.closeRoute(binding); plugins?.companions?.revokeBinding(binding); Unit },
         { session, resources -> session.publishLocalCapabilities(host::getPublishedCapabilities, resources); session.getCompanionSession()?.let { plugins?.companionExchange?.attach(session.getSnapshot().binding, it, resources) }; Unit })
     val connectionControl: ConfirmedConnectionDispatcher = ConfirmedConnectionDispatcher(peers, transports, connections, sessionControl, protocol, confirmInvitation = peers::confirmInvitationTarget) { host.isCurrentPlugin(it) }
+    val businessChannels = BusinessChannelServicesPlugin({ host.isCurrentPlugin(it) }, ::authorizeBusinessChannel)
+    private fun authorizeBusinessChannel(owner: com.modi.connect.core.plugins.PluginInstanceId, purpose: com.modi.connect.core.plugins.CapabilityId, session: com.modi.connect.core.protocols.ProtocolSessionSnapshot): Boolean {
+        val identity = host.snapshots.singleOrNull { it.instanceId == owner && it.state == PluginRuntimeState.Initialized } ?: return false
+        val manifest = host.declarations.singleOrNull { it.id == identity.id } ?: return false
+        return purpose in manifest.providedCapabilities && manifest.remoteRequirements.filterNotNull().all { requirement ->
+            session.peerCapabilities.count { it.capabilityId == requirement.capabilityId && com.modi.connect.runtime.PluginVersionRange.matches(requirement.contractRange, it.contractVersion) } == 1
+        }
+    }
     val discovery = PeerDiscoveryPlugin(peers, transports::getDiscoveryProviders, transports::discover)
     val nativeLan = context?.let { com.modi.connect.transports.lan.android.AndroidLanTransportPlugin(it, "0.0.0.0", 0, "MoDi-" + localPeer.value.take(8)) }
     val nativeUsb = context?.let { com.modi.connect.transports.usb.UsbTransportPlugin(0) }
@@ -33,6 +41,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
         com.modi.connect.transports.bluetooth.BluetoothConnector(com.modi.connect.transports.bluetooth.android.AndroidBluetoothSocketFactory(it))) }
     val nativeP2p = context?.let { com.modi.connect.transports.p2p.android.AndroidP2pTransportPlugin(it) }
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
+        HostPluginDefinition(BusinessChannelServicesPlugin.declaration, { businessChannels }),
         HostPluginDefinition(PeerDiscoveryPlugin.declaration, { discovery }),
         HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { connectionControl }),
         HostPluginDefinition(TransportRuntime.declaration, { transports }),

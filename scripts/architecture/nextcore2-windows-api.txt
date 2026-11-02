@@ -21,6 +21,9 @@ MoDi.App.Contracts.Channels.ChannelSequence
   Method UInt64 get_Value()
   Property Int32 BitWidth
   Property UInt64 Value
+MoDi.App.Contracts.Channels.IChannelFactory
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelLease] OpenAsync(MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelMessageLease] OpenMessagesAsync(MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, System.Threading.CancellationToken)
 MoDi.App.Contracts.Channels.IChannelLease
   Method MoDi.App.Contracts.Connectivity.ChannelId get_ChannelId()
   Method MoDi.App.Contracts.Connectivity.SessionId get_SessionId()

@@ -34,6 +34,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     internal MoDi.Sessions.TransportRuntime Transports { get; }
     internal MoDi.Sessions.ConfirmedConnectionDispatcher ConnectionControl { get; }
     internal MoDi.Sessions.SessionDirectoryPlugin SessionControl { get; }
+    internal MoDi.Sessions.BusinessChannelServicesPlugin BusinessChannels { get; }
     private readonly ManagedPluginBackend _plugins;
     internal IPluginImportCommands PluginImports => _plugins.Imports;
     internal IPluginCatalogService PluginCatalog => _plugins.Catalog;
@@ -51,7 +52,9 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
         SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync, AttachCompanionSessionAsync);
         ConnectionControl = new(Peers, Transports, Connections, SessionControl, protocol, IsCurrentPlugin, Peers.ConfirmInvitationTarget);
         Discovery = new(Peers, Transports.GetDiscoveryProviders, Transports.DiscoverAsync);
+        BusinessChannels = new(IsCurrentPlugin, AuthorizeBusinessChannel);
         var definitions = new System.Collections.Generic.List<HostPluginDefinition> {
+            new(MoDi.Sessions.BusinessChannelServicesPlugin.Declaration, () => BusinessChannels),
             new(PeerDiscoveryPlugin.Declaration, () => Discovery),
             new(MoDi.Sessions.ConfirmedConnectionDispatcher.Declaration, () => ConnectionControl),
             new(MoDi.Sessions.TransportRuntime.Declaration, () => Transports),
@@ -63,6 +66,13 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
         if (nativePlatform) definitions.AddRange(CreatePlatformTransportDefinitions(profile));
         Host = new PluginRuntimeHost(definitions);
         _plugins = new ManagedPluginBackend(profile, Host, Protocol, Transports);
+    }
+    private bool AuthorizeBusinessChannel(PluginInstanceId owner, CapabilityId purpose, ProtocolSessionSnapshot session)
+    {
+        var identity = Host.Snapshots.SingleOrDefault(item => item.InstanceId == owner && item.State == PluginRuntimeState.Initialized);
+        var manifest = identity == null ? null : Host.Declarations.SingleOrDefault(item => item.Id == identity.Id);
+        return manifest != null && manifest.ProvidedCapabilities.Contains(purpose) && manifest.RemoteRequirements.All(requirement =>
+            session.PeerCapabilities.Count(item => item.CapabilityId == requirement.CapabilityId && PluginVersionRange.Matches(requirement.ContractRange, item.ContractVersion)) == 1);
     }
     private bool IsCurrentPlugin(PluginInstanceId instance) => Host.IsCurrentPlugin(instance);
     private PluginInstanceId CurrentProtocolOwner() => Host.Snapshots.Single(entry => entry.Id.Value == "core.protocol" && entry.State == PluginRuntimeState.Initialized).InstanceId;

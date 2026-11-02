@@ -19,6 +19,7 @@ public sealed class NextCoreProductCompositionTests
         try
         {
             await product.InitializeAsync(default); Assert.True(product.Host.CoreBootstrapSucceeded);
+            Assert.Contains(product.Host.Snapshots, item => item.Id.Value == "core.channels" && item.Protected && item.State == MoDi.Runtime.PluginRuntimeState.Initialized);
             Assert.NotNull(product.NativeLan); Assert.True(product.NativeLan.ListeningPort > 0);
             Assert.Contains(product.Transports.GetProviders(), item => item.Id.Value == "transport.lan");
             Assert.Contains(product.Transports.GetProviders(), item => item.Id.Value == "transport.usb");
