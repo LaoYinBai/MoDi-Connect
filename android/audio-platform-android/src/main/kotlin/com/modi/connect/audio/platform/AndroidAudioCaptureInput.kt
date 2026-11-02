@@ -36,6 +36,9 @@ class AndroidAudioCaptureInput private constructor(
     override fun release() = releaseNative()
 
     companion object {
+        fun system(owner: ProjectionOwner, request: com.modi.connect.core.plugins.BusinessInstanceRequest, context: Context?,
+            bufferMultiplier: Int = 32, diagnostic: (String, String) -> Unit = { _, _ -> }): AndroidAudioCaptureInput =
+            system(owner.androidProjection(request), context, bufferMultiplier, { owner.ensureAudioBinding(request) }, diagnostic)
         fun microphone(bufferMultiplier: Int = 4, diagnostic: (String, String) -> Unit = { _, _ -> }): AndroidAudioCaptureInput {
             val native = AndroidMicrophoneCapturer(bufferMultiplier, diagnostic)
             return AndroidAudioCaptureInput(native::prepare, native::start, native::readFrame, native::warmup,

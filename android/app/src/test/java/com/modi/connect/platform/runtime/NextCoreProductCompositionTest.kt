@@ -15,6 +15,7 @@ class NextCoreProductCompositionTest {
         val directory = Files.createTempDirectory("nextcore-product-audio").toFile(); val product = NextCoreProductComposition.open(directory)
         try {
             product.initialize()
+            assertTrue(product.host.snapshots.any { it.id.value == "builtin.audio.capture-owner" && it.protectedCore && it.state == com.modi.connect.runtime.PluginRuntimeState.Initialized })
             assertTrue(product.host.snapshots.any { it.id.value == "builtin.business.audio" && it.protectedCore && it.state == com.modi.connect.runtime.PluginRuntimeState.Initialized })
             assertTrue(product.host.getPublishedCapabilities().any { it.capabilityId.value == "business.audio.send" && it.contractVersion == "0.1.0" })
             val audio = product.host.createBusiness(PluginId.parse("builtin.business.audio"), BusinessScope.forPeer(PeerId.parse("not-connected")))

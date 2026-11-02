@@ -53,6 +53,11 @@
         </activity>
 
         <service
+            android:name=".platform.runtime.NextCoreCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection" />
+
+        <service
             android:name=".MediaProjectionService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />

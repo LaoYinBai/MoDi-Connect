@@ -14,6 +14,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProductBusinessPluginTest {
+    @Test fun `capture consent and route are bound to exact prepared request and old results cannot revive it`() = runBlocking { withTimeout(5000) {
+        lateinit var f: Fixture
+        val capture = AndroidCaptureOwnerPlugin(null) { f.client }
+        f = Fixture(intentPrepared = capture::register, extra = listOf(HostPluginDefinition(AndroidCaptureOwnerPlugin.declaration, { capture })))
+        f.host.initialize(); val session = f.open(); val request = f.client.prepare(session)
+        assertTrue(capture.needsProjection(request)); val permission = capture.createProjectionRequest(request)
+        assertTrue(runCatching { capture.acceptProjection(request, permission, 0, null) }.isFailure)
+        capture.selectRoute(2); assertTrue(capture.needsProjection(request)) // Existing intent keeps its snapshot.
+        f.client.stop(); val replacement = f.client.prepare(session); assertFalse(capture.needsProjection(replacement))
+        assertTrue(runCatching { capture.acceptProjection(request, permission, -1, null) }.isFailure)
+        assertTrue(f.client.isCurrentPrepared(replacement)); assertEquals(0, f.probe.starts)
+        f.client.stop(); f.host.shutdown()
+    } }
     @Test fun `product single-active policy stops its own business and preserves Session`() = runBlocking { withTimeout(5000) {
         val f = Fixture(); f.host.initialize(); val session = f.open(); val request = f.client.prepare(session)
         assertTrue(runCatching { f.client.prepare(session) }.isFailure)
@@ -24,7 +37,7 @@ class ProductBusinessPluginTest {
         f.client.stop(); f.host.shutdown(); assertEquals(1, f.wire.closes)
     } }
     @Test fun `Stop joins pending native preparation and cannot start retired business`() = runBlocking { withTimeout(5000) {
-        val entered = CompletableDeferred<Unit>(); val f = Fixture { _, _ -> entered.complete(Unit); awaitCancellation() }
+        val entered = CompletableDeferred<Unit>(); val f = Fixture(beforeStart = { _, _ -> entered.complete(Unit); awaitCancellation() })
         f.host.initialize(); val request = f.client.prepare(f.open())
         val opening = async { runCatching { f.client.startPrepared(request) } }; entered.await(); f.client.stop()
         assertTrue(opening.await().isFailure); assertEquals(0, f.probe.starts); assertNull(f.client.prepared); assertEquals(0, f.wire.closes)
@@ -32,24 +45,25 @@ class ProductBusinessPluginTest {
     } }
     @Test fun `Stop waits for late native result before completing and cannot revive old request`() = runBlocking { withTimeout(5000) {
         val entered = CompletableDeferred<Unit>(); val returned = CompletableDeferred<Unit>()
-        val f = Fixture { _, _ -> entered.complete(Unit); withContext(NonCancellable) { returned.await() } }
+        val f = Fixture(beforeStart = { _, _ -> entered.complete(Unit); withContext(NonCancellable) { returned.await() } })
         f.host.initialize(); val request = f.client.prepare(f.open())
         val opening = async { runCatching { f.client.startPrepared(request) } }; entered.await()
         val stopping = async { f.client.stop() }; delay(50); assertFalse(stopping.isCompleted)
         returned.complete(Unit); stopping.await(); assertTrue(opening.await().isFailure); assertEquals(0, f.probe.starts)
         assertNull(f.client.failure); f.host.shutdown()
     } }
-    private class Fixture(beforeStart: (suspend (BusinessInstanceRequest, IResourceScope) -> Unit)? = null) {
+    private class Fixture(beforeStart: (suspend (BusinessInstanceRequest, IResourceScope) -> Unit)? = null,
+        intentPrepared: ((BusinessInstanceRequest, IResourceScope) -> Unit)? = null, extra: List<HostPluginDefinition> = emptyList()) {
         val probe = Probe(); val wire = Wire()
         private val declaration = PluginManifest(PluginId.parse("test.product-business"), "test", "0.1.0", "*", roles = listOf(PluginRole.Business))
         private val registry = SessionRegistry(PeerId.parse("local")); private val pool = ConnectionLeasePool(registry)
         private val sessions = SessionDirectoryPlugin(registry, pool, Protocol(), { PluginInstanceId.new() })
         lateinit var host: PluginRuntimeHost
         private val channels = BusinessChannelServicesPlugin({ host.isCurrentPlugin(it) }, { _, _, _ -> true })
-        val client = ProductBusinessPlugin({ host }, channels, declaration.id, beforeStart)
+        val client = ProductBusinessPlugin({ host }, channels, declaration.id, beforeStart, intentPrepared)
         init { host = PluginRuntimeHost(listOf(HostPluginDefinition(SessionDirectoryPlugin.declaration, { sessions }),
             HostPluginDefinition(BusinessChannelServicesPlugin.declaration, { channels }), HostPluginDefinition(declaration, { probe }),
-            HostPluginDefinition(ProductBusinessPlugin.declaration(declaration.id), { client }))) }
+            HostPluginDefinition(ProductBusinessPlugin.declaration(declaration.id, extra.map { it.manifest.id }), { client })) + extra) }
         suspend fun open() = sessions.openRegisteredConnection(pool.register(PeerId.parse("remote"), wire), PeerId.parse("remote"))
     }
     private class Probe : IPlugin, IBusinessPlugin {

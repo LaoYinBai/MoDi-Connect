@@ -9,11 +9,13 @@ import kotlinx.coroutines.*
 /** Single-active product policy outside minimal Runtime. Prepare reserves an exact Session. Native
  * preparation may await permission/FGS; Stop releases only this intent/business, never the Session. */
 internal class ProductBusinessPlugin(private val getHost: () -> PluginRuntimeHost, private val channels: BusinessChannelServicesPlugin,
-    private val business: PluginId, private val prepareNative: (suspend (BusinessInstanceRequest, IResourceScope) -> Unit)? = null) : IPlugin {
+    private val business: PluginId, private val prepareNative: (suspend (BusinessInstanceRequest, IResourceScope) -> Unit)? = null,
+    private val prepareIntent: ((BusinessInstanceRequest, IResourceScope) -> Unit)? = null) : IPlugin {
     companion object {
-        fun declaration(business: PluginId) = PluginManifest(PluginId.parse("builtin.audio.client"), "modi.core", "0.1.0", "^0.1.20",
-            roles = listOf(PluginRole.CoreService), packageDependencies = listOf(PackageDependency(business, "*"), PackageDependency(PluginId.parse("core.channels"), "*")))
+        fun declaration(business: PluginId, nativeDependencies: List<PluginId> = emptyList()) = PluginManifest(PluginId.parse("builtin.audio.client"), "modi.core", "0.1.0", "^0.1.20",
+            roles = listOf(PluginRole.CoreService), packageDependencies = listOf(PackageDependency(business, "*"), PackageDependency(PluginId.parse("core.channels"), "*")) + nativeDependencies.map { PackageDependency(it, "*") })
     }
+    private var loadId: PluginInstanceId? = null
     private val gate = Any(); private var resources: IResourceScope? = null; private var monitor: IOwnedWork? = null
     private var current: Entry? = null; private var closing = false; private var shutdown: Deferred<Unit>? = null
     private var last: BusinessInstanceSnapshot? = null; private var error: PluginFailure? = null
@@ -21,7 +23,7 @@ internal class ProductBusinessPlugin(private val getHost: () -> PluginRuntimeHos
     val failure get() = synchronized(gate) { error }
     val prepared get() = synchronized(gate) { current?.request }
     override suspend fun initialize(context: IPluginContext) {
-        currentCoroutineContext().ensureActive(); resources = context.resources; context.resources.defer { release() }
+        currentCoroutineContext().ensureActive(); loadId = context.instanceId; resources = context.resources; context.resources.defer { release() }
         monitor = context.resources.launch {
             while (currentCoroutineContext().isActive) {
                 delay(250)
@@ -52,6 +54,7 @@ internal class ProductBusinessPlugin(private val getHost: () -> PluginRuntimeHos
                 val entry = Entry(controller, session, scope); created = entry; current = entry; error = null
                 entry.binding = channels.bind(host.snapshots.single { it.id == business }.instanceId, entry.request, session)
                 scope.resources.defer { entry.binding?.close() }; scope.resources.defer { controller.release() }
+                prepareIntent?.invoke(entry.request, scope.resources)
                 entry.request
             }
         } catch (opening: Throwable) {
@@ -61,6 +64,18 @@ internal class ProductBusinessPlugin(private val getHost: () -> PluginRuntimeHos
             }
             throw opening
         }
+    }
+    /** Synchronous native launch admission only; no await or UI ownership is granted. */
+    fun <T> runWhilePrepared(request: BusinessInstanceRequest, action: () -> T): T = synchronized(gate) {
+        val entry = current
+        if (closing || entry?.request != request || entry.stop != null || loadId?.let { getHost().isCurrentPlugin(it) } != true ||
+            entry.session.getSnapshot().phase != ProtocolSessionPhase.Authenticated) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        action()
+    }
+    fun isCurrentPrepared(request: BusinessInstanceRequest): Boolean = runCatching { runWhilePrepared(request) { true } }.getOrDefault(false)
+    fun requestStopPrepared(request: BusinessInstanceRequest, reason: PluginFailure) {
+        val entry = synchronized(gate) { current?.takeIf { it.request == request }?.also { if (!closing && it.stop == null) error = reason } } ?: return
+        stopEntry(entry) // Retained by exact entry; a late callback cannot stop its replacement.
     }
     suspend fun startPrepared(request: BusinessInstanceRequest) {
         val work = synchronized(gate) {

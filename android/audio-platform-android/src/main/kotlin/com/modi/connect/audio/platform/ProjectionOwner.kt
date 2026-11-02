@@ -30,6 +30,8 @@ class ProjectionOwner private constructor(private val handle: IProjectionHandle,
         ensureAudioBinding(request)
         return (handle as? IAndroidProjectionHandle)?.projection ?: throw UnsupportedOperationException("No native projection in this handle")
     }
+    /** Native resource signal only; observing it does not stop another usage or grant consent. */
+    suspend fun awaitStopped() { stopped.await() }
     private val initializationStarted = AtomicBoolean(false)
     private val initialized = CompletableDeferred<Unit>()
     private val stopped = CompletableDeferred<Unit>()
