@@ -74,6 +74,15 @@ public sealed class ConfirmedConnectionTests
         await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => f.Control.ConnectAsync(f.Caller, target, default));
         Assert.Equal(0, f.Protocol.Reads); Assert.Equal(0, f.Probe.Connects); await f.Host.ShutdownAsync(default);
     }
+    [Fact]
+    public async Task Local_group_or_listener_preparation_requires_approved_invitation_capability_before_native_effects()
+    {
+        var f = new Fixture(); await f.Host.InitializeAsync(); var provider = f.Probe.Descriptor.Id;
+        await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => f.Control.PrepareInvitationAsync(f.Caller, PeerId.Parse("local"), [provider], default));
+        Assert.Equal(0, f.Probe.Preparations); f.Protocol.Invitations = true;
+        await using (var invitation = await f.Control.PrepareInvitationAsync(f.Caller, PeerId.Parse("local"), [provider], default)) Assert.Equal("opaque", invitation.Document.Presentation);
+        Assert.Equal(1, f.Probe.Preparations); Assert.Equal(0, f.Probe.Connects); await f.Host.ShutdownAsync(default);
+    }
     private sealed class Fixture
     {
         internal readonly PeerDirectory Directory = new(); internal readonly PeerDirectory.Source Source;
@@ -104,9 +113,10 @@ public sealed class ConfirmedConnectionTests
         public bool IsCurrentAuthenticated(ProtocolSessionBinding binding) => _inner.IsCurrentAuthenticated(binding);
         public Task<IProtocolSessionLease> OpenSessionAsync(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, CancellationToken token) => _inner.OpenSessionAsync(binding, usage, token);
     }
-    private sealed class Probe : IPlugin, ITransport, ITransportConnector
+    private sealed class Probe : IPlugin, ITransport, ITransportConnector, ITransportPreparation
     {
-        public TransportProviderDescriptor Descriptor => Wire.Descriptor; internal ProtocolSessionOwnerTests.Wire Wire = new(); internal int Connects; internal Func<CancellationToken, Task>? BeforeReturn;
+        public TransportProviderDescriptor Descriptor => Wire.Descriptor; internal ProtocolSessionOwnerTests.Wire Wire = new(); internal int Connects; internal int Preparations; internal Func<CancellationToken, Task>? BeforeReturn;
+        public Task<IReadOnlyList<TransportEndpoint>> PrepareLocalEndpointsAsync(CancellationToken token) { Preparations++; return Task.FromResult<IReadOnlyList<TransportEndpoint>>([TransportEndpoint.Parse("opaque:target")]); }
         public Task InitializeAsync(IPluginContext context, CancellationToken token) => Task.CompletedTask;
         public Task ReleaseAsync(CancellationToken token) => Task.CompletedTask;
         public async Task<ITransportConnection> ConnectAsync(TransportConnectRequest request, CancellationToken token) { Connects++; if (BeforeReturn != null) await BeforeReturn(token); return Wire; }

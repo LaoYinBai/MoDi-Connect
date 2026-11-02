@@ -35,6 +35,23 @@ public sealed class TransportRuntime(Func<PluginInstanceId, bool> isCurrentPlugi
     { lock (_gate) return Array.AsReadOnly(_providers.Values.Where(IsLive).Select(item => item.Descriptor).OrderBy(item => item.Id.Value, StringComparer.Ordinal).ToArray()); }
     public IReadOnlyList<TransportProviderDescriptor> GetDiscoveryProviders()
     { lock (_gate) return Array.AsReadOnly(_providers.Values.Where(item => IsLive(item) && item.Plugin is ITransportDiscovery).Select(item => item.Descriptor).ToArray()); }
+    public IReadOnlyList<TransportProviderDescriptor> GetPreparationProviders()
+    { lock (_gate) return Array.AsReadOnly(_providers.Values.Where(item => IsLive(item) && item.Plugin is ITransportPreparation).Select(item => item.Descriptor).ToArray()); }
+    /// <summary>Native explicitly authorized local preparation only; never invoked by passive discovery.</summary>
+    public async Task<IReadOnlyList<MoDi.App.Contracts.Connectivity.TransportEndpoint>> PrepareLocalEndpointsAsync(TransportProviderId provider, CancellationToken token)
+    {
+        var entry = Require(provider);
+        if (entry.Plugin is not ITransportPreparation preparation) throw new ServiceAccessException(PluginFailureCode.Unavailable);
+        await using var call = entry.Scope.Resources.CreateChild(); IReadOnlyList<MoDi.App.Contracts.Connectivity.TransportEndpoint>? result = null;
+        var work = call.Resources.Run(async owned => {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(owned, token);
+            Require(entry); result = await preparation.PrepareLocalEndpointsAsync(linked.Token).ConfigureAwait(false); linked.Token.ThrowIfCancellationRequested();
+        });
+        await work.Completion.ConfigureAwait(false); token.ThrowIfCancellationRequested(); Require(entry);
+        var captured = (result ?? throw new InvalidDataException("Missing preparation result")).Take(9).ToArray();
+        if (captured.Length is 0 or > 8 || captured.Distinct().Count() != captured.Length || captured.Any(value => string.IsNullOrWhiteSpace(value.Value))) throw new InvalidDataException("Invalid local endpoint result");
+        return Array.AsReadOnly(captured);
+    }
     private bool IsLive(Entry entry) => _initialized && !_closing && !entry.Closing && entry.Failure == null && isCurrentPlugin(entry.Owner);
     private Entry Require(TransportProviderId provider)
     { lock (_gate) return _providers.TryGetValue(provider, out var entry) && IsLive(entry) ? entry : throw new ServiceAccessException(PluginFailureCode.Unavailable); }

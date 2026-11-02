@@ -817,6 +817,8 @@ com.modi.connect.core.transports.ITransportDiscovery
   public abstract java.lang.Object com.modi.connect.core.transports.ITransportDiscovery.discover(kotlin.coroutines.Continuation<? super java.util.List<com.modi.connect.core.transports.TransportObservation>>)
 com.modi.connect.core.transports.ITransportListener
   public abstract kotlinx.coroutines.flow.Flow<com.modi.connect.core.transports.ITransportConnection> com.modi.connect.core.transports.ITransportListener.accept()
+com.modi.connect.core.transports.ITransportPreparation
+  public abstract java.lang.Object com.modi.connect.core.transports.ITransportPreparation.prepareLocalEndpoints(kotlin.coroutines.Continuation<? super java.util.List<com.modi.connect.core.connectivity.TransportEndpoint>>)
 com.modi.connect.core.transports.TransportConnectRequest
   public boolean com.modi.connect.core.transports.TransportConnectRequest.equals(java.lang.Object)
   public final com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.TransportConnectRequest.component3()

@@ -59,6 +59,13 @@ class ConfirmedConnectionTest {
         assertTrue(runCatching { f.control.connect(f.caller, target) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
         assertEquals(0, f.protocol.reads); assertEquals(0, f.probe.connects); f.host.shutdown()
     } }
+    @Test fun `invitation capability gate precedes local Group or listener preparation`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(); f.host.initialize(); val provider = f.probe.descriptor.id
+        assertTrue(runCatching { f.control.prepareInvitation(f.caller, PeerId.parse("local"), listOf(provider)) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+        assertEquals(0, f.probe.preparations); f.protocol.invitations = true
+        val invitation = f.control.prepareInvitation(f.caller, PeerId.parse("local"), listOf(provider)); assertEquals("opaque", invitation.document.presentation); invitation.release()
+        assertEquals(1, f.probe.preparations); assertEquals(0, f.probe.connects); f.host.shutdown()
+    } }
     private class Fixture {
         val directory = PeerDirectory(); val caller = PluginInstanceId.new(); val protocol = Protocol(); val probe = Probe()
         lateinit var host: PluginRuntimeHost
@@ -84,9 +91,10 @@ class ConfirmedConnectionTest {
             resources.defer { issuerReleases++ }; return ProtocolInvitationDocument("opaque", expiresAt)
         }
     }
-    private class Probe : IPlugin, ITransport, ITransportConnector {
-        val wire = ProtocolSessionOwnerTest.Wire(); var connects = 0; var beforeReturn: (suspend () -> Unit)? = null
+    private class Probe : IPlugin, ITransport, ITransportConnector, ITransportPreparation {
+        val wire = ProtocolSessionOwnerTest.Wire(); var connects = 0; var preparations = 0; var beforeReturn: (suspend () -> Unit)? = null
         override val descriptor get() = wire.descriptor
+        override suspend fun prepareLocalEndpoints(): List<TransportEndpoint> { preparations++; return listOf(TransportEndpoint.parse("opaque:target")) }
         override suspend fun initialize(context: IPluginContext) { }
         override suspend fun release() { }
         override suspend fun connect(request: TransportConnectRequest): ITransportConnection { connects++; beforeReturn?.invoke(); return wire }

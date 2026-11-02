@@ -36,6 +36,20 @@ class TransportRuntime(private val isCurrentPlugin: (PluginInstanceId) -> Boolea
     fun getDiscoveryProviders(): List<TransportProviderDescriptor> = synchronized(gate) {
         java.util.Collections.unmodifiableList(providers.values.filter { live(it) && it.plugin is ITransportDiscovery }.map { it.descriptor })
     }
+    fun getPreparationProviders(): List<TransportProviderDescriptor> = synchronized(gate) {
+        java.util.Collections.unmodifiableList(providers.values.filter { live(it) && it.plugin is ITransportPreparation }.map { it.descriptor })
+    }
+    /** Native explicit local preparation only. Passive discovery never calls it. */
+    suspend fun prepareLocalEndpoints(provider: TransportProviderId): List<com.modi.connect.core.connectivity.TransportEndpoint> {
+        val entry = require(provider); val preparation = entry.plugin as? ITransportPreparation ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
+        val call = entry.scope.resources.createChild(); var result: List<com.modi.connect.core.connectivity.TransportEndpoint>? = null
+        try {
+            val work = call.resources.launch { require(entry); result = preparation.prepareLocalEndpoints(); currentCoroutineContext().ensureActive() }
+            work.awaitCompletion(); currentCoroutineContext().ensureActive(); require(entry)
+            val captured = checkNotNull(result).take(9); require(captured.size in 1..8 && captured.distinct().size == captured.size && captured.all { it.value.isNotBlank() })
+            return java.util.Collections.unmodifiableList(captured)
+        } finally { withContext(NonCancellable) { call.release() } }
+    }
     private fun require(provider: TransportProviderId): Entry = synchronized(gate) {
         providers[provider]?.takeIf(::live) ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
     }

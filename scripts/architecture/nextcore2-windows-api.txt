@@ -1118,6 +1118,8 @@ MoDi.App.Contracts.Transports.ITransportDiscovery
   Method System.Threading.Tasks.Task`1[System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Transports.TransportObservation]] DiscoverAsync(System.Threading.CancellationToken)
 MoDi.App.Contracts.Transports.ITransportListener
   Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Transports.ITransportConnection] AcceptAsync(System.Threading.CancellationToken)
+MoDi.App.Contracts.Transports.ITransportPreparation
+  Method System.Threading.Tasks.Task`1[System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.TransportEndpoint]] PrepareLocalEndpointsAsync(System.Threading.CancellationToken)
 MoDi.App.Contracts.Transports.TransportConnectRequest
   Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Connectivity.TransportEndpoint, MoDi.App.Contracts.Transports.ConnectionIntent, MoDi.App.Contracts.Plugins.ExecutionGeneration)
   Method Boolean Equals(MoDi.App.Contracts.Transports.TransportConnectRequest)

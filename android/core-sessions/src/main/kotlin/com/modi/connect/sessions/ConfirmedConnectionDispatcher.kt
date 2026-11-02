@@ -74,6 +74,14 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     }
     suspend fun readInvitation(caller: PluginInstanceId, presentation: String): ProtocolInvitationTarget =
         (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).read(caller, presentation)
+    suspend fun prepareInvitation(caller: PluginInstanceId, localPeer: com.modi.connect.core.connectivity.PeerId,
+        providers: List<TransportProviderId>): OwnedInvitation {
+        val consumer = pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
+        consumer.checkAvailable(caller) // No Group/radio creation when the approved protocol lacks invitations.
+        require(providers.size in 1..8 && providers.distinct().size == providers.size)
+        val endpoints = providers.flatMap { provider -> transports.prepareLocalEndpoints(provider).map { ProtocolInvitationEndpoint(provider, it) } }
+        return consumer.create(caller, localPeer, endpoints)
+    }
     suspend fun confirmInvitation(caller: PluginInstanceId, presentation: String, selected: ProtocolInvitationEndpoint): UUID {
         val target = readInvitation(caller, presentation)
         if (selected !in target.endpoints || !isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)

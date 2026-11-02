@@ -39,6 +39,15 @@ public sealed partial class ConfirmedConnectionDispatcher
         if (!PeerId.TryParse(target.ExpectedPeer.Value, out _)) throw new InvalidDataException("Invalid expected Peer");
         return target with { Endpoints = Array.AsReadOnly(target.Endpoints.ToArray()) };
     }
+    public async Task<OwnedInvitation> PrepareInvitationAsync(PluginInstanceId caller, PeerId localPeer, IReadOnlyList<TransportProviderId> providers, CancellationToken token)
+    {
+        _ = RequirePairing(caller); // Missing approved protocol must not create Groups/open radio/listeners.
+        if (providers.Count is 0 or > 8 || providers.Distinct().Count() != providers.Count) throw new ArgumentException("Explicit unique providers required");
+        var endpoints = new List<ProtocolInvitationEndpoint>();
+        foreach (var provider in providers)
+            foreach (var endpoint in await transports.PrepareLocalEndpointsAsync(provider, token).ConfigureAwait(false)) endpoints.Add(new(provider, endpoint));
+        return await CreateInvitationAsync(caller, localPeer, endpoints, token).ConfigureAwait(false);
+    }
     public async Task<Guid> ConfirmInvitationAsync(PluginInstanceId caller, string presentation, ProtocolInvitationEndpoint selected, CancellationToken token)
     {
         var target = await ReadInvitationAsync(caller, presentation, token).ConfigureAwait(false);

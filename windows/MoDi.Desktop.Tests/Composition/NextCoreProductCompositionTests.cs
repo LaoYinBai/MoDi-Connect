@@ -23,6 +23,7 @@ public sealed class NextCoreProductCompositionTests
             Assert.Contains(product.Transports.GetProviders(), item => item.Id.Value == "transport.lan");
             Assert.Contains(product.Transports.GetProviders(), item => item.Id.Value == "transport.usb");
             Assert.Contains(product.Transports.GetProviders(), item => item.Id.Value == "transport.bluetooth");
+            Assert.Contains(product.Transports.GetProviders(), item => item.Id.Value == "transport.p2p");
             Assert.False(System.IO.Directory.Exists(System.IO.Path.Combine(temp.Path, "nextcore2", "runtime", "usb"))); // No ADB process/key preparation at startup.
             Assert.True(product.Host.Snapshots.Single(item => item.Id.Value == "builtin.transport.lan").Protected);
             Assert.Empty(product.Sessions.GetSnapshot().Sessions);

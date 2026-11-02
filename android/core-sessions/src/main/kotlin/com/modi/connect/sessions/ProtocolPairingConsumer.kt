@@ -16,6 +16,7 @@ internal class ProtocolPairingConsumer(private val protocol: IProtocolControl, p
             throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
         return protocol
     }
+    fun checkAvailable(caller: PluginInstanceId) { require(caller) }
     private fun validateExpiry(expires: Instant) { val now = Instant.now(); require(expires.isAfter(now) && !expires.isAfter(now.plusSeconds(600))) { "Invalid invitation expiry" } }
     private fun validateEndpoints(endpoints: List<ProtocolInvitationEndpoint>) {
         val providers = transports.getProviders().map { it.id }.toSet()

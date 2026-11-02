@@ -13,6 +13,7 @@ internal sealed partial class NextCoreProductComposition
     internal WindowsLanTransportPlugin? NativeLan { get; private set; }
     internal MoDi.Transports.Usb.Windows.WindowsUsbTransportPlugin? NativeUsb { get; private set; }
     internal MoDi.Transports.Bluetooth.BluetoothTransportPlugin? NativeBluetooth { get; private set; }
+    internal MoDi.Transports.P2p.Windows.WindowsP2pTransportPlugin? NativeP2p { get; private set; }
     // Explicit native composition; Open(profile) remains a platform-free SDK/test composition, not a fallback.
     internal static NextCoreProductComposition OpenNative(string ownedProfileRoot)
     {
@@ -37,6 +38,10 @@ internal sealed partial class NextCoreProductComposition
             () => new MoDi.Transports.Bluetooth.Windows.WindowsBluetoothAcceptServer(TransportIdentity.BluetoothServiceUuid));
         yield return new(MoDi.Transports.Bluetooth.BluetoothTransportPlugin.Declaration, () => bluetooth,
             AttachNative: (value, context, token) => Transports.AttachAsync(MoDi.Transports.Bluetooth.BluetoothTransportPlugin.Declaration, value, context, token));
+
+        var p2p = NativeP2p = new MoDi.Transports.P2p.Windows.WindowsP2pTransportPlugin();
+        yield return new(MoDi.Transports.P2p.P2pTransportPlugin.Declaration, () => p2p,
+            AttachNative: (value, context, token) => Transports.AttachAsync(MoDi.Transports.P2p.P2pTransportPlugin.Declaration, value, context, token));
 
     }
 }

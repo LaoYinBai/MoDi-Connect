@@ -31,6 +31,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val nativeUsb = context?.let { com.modi.connect.transports.usb.UsbTransportPlugin(0) }
     val nativeBluetooth = context?.let { com.modi.connect.transports.bluetooth.BluetoothTransportPlugin(
         com.modi.connect.transports.bluetooth.BluetoothConnector(com.modi.connect.transports.bluetooth.android.AndroidBluetoothSocketFactory(it))) }
+    val nativeP2p = context?.let { com.modi.connect.transports.p2p.android.AndroidP2pTransportPlugin(it) }
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(PeerDiscoveryPlugin.declaration, { discovery }),
         HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { connectionControl }),
@@ -51,6 +52,9 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     }, nativeBluetooth?.let { bluetooth ->
         val declaration = com.modi.connect.transports.bluetooth.BluetoothTransportPlugin.declaration
         HostPluginDefinition(declaration, { bluetooth }, attachNative = { plugin, resources -> transports.attach(declaration, plugin, resources) })
+    }, nativeP2p?.let { p2p ->
+        val declaration = com.modi.connect.transports.p2p.P2pTransportPlugin.declaration
+        HostPluginDefinition(declaration, { p2p }, attachNative = { plugin, resources -> transports.attach(declaration, plugin, resources) })
     }))
     private val gate = Any()
     private val plugins = context?.let { AndroidPluginBackend(it, profile, host, protocol, transports) }
