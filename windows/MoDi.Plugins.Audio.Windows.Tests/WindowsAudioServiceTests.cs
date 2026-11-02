@@ -54,10 +54,14 @@ public sealed class WindowsAudioServiceTests
     }
     private sealed class ChannelProvider(BusinessInstanceRequest request) : IServiceResolver {
         public Task<IServiceLease<T>> AcquireAsync<T>(CapabilityId capability, CancellationToken token) where T : class =>
-            capability == AudioReceiverPlugin.ReceiveChannel && typeof(T) == typeof(IChannelMessageLease)
-                ? Task.FromResult<IServiceLease<T>>(new Reference<T>((T)(object)new Lane(request))) : new MissingChannel().AcquireAsync<T>(capability, token);
+            capability == AudioReceiverPlugin.ChannelFactory && typeof(T) == typeof(IChannelFactory)
+                ? Task.FromResult<IServiceLease<T>>(new Reference<T>((T)(object)new LaneFactory(request))) : new MissingChannel().AcquireAsync<T>(capability, token);
     }
     private sealed record Reference<T>(T Service) : IServiceLease<T> where T : class { public ValueTask DisposeAsync() => ValueTask.CompletedTask; }
+    private sealed class LaneFactory(BusinessInstanceRequest request) : IChannelFactory {
+        public async Task<IChannelLease> OpenAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction, CancellationToken token) => await OpenMessagesAsync(channel, purpose, direction, token);
+        public Task<IChannelMessageLease> OpenMessagesAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction, CancellationToken token) => Task.FromResult<IChannelMessageLease>(new Lane(request));
+    }
     private sealed class Lane(BusinessInstanceRequest request) : IChannelMessageLease {
         public BusinessInstanceId OwnerId => request.Id; public ExecutionGeneration Generation => request.Generation;
         public SessionId SessionId => SessionId.Parse(request.Id.Value.ToString()); public ChannelId ChannelId => ChannelId.Parse("audio/primary");

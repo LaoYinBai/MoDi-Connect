@@ -34,6 +34,10 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
             session.peerCapabilities.count { it.capabilityId == requirement.capabilityId && com.modi.connect.runtime.PluginVersionRange.matches(requirement.contractRange, it.contractVersion) } == 1
         }
     }
+    val audioPlatform = com.modi.connect.audio.platform.AndroidAudioServicesPlugin {
+        if (context == null) throw com.modi.connect.core.plugins.ServiceAccessException(com.modi.connect.core.plugins.PluginFailureCode.Unavailable)
+        com.modi.connect.audio.platform.AndroidPcmSourceFactory.microphone()
+    }
     val discovery = PeerDiscoveryPlugin(peers, transports::getDiscoveryProviders, transports::discover)
     val nativeLan = context?.let { com.modi.connect.transports.lan.android.AndroidLanTransportPlugin(it, "0.0.0.0", 0, "MoDi-" + localPeer.value.take(8)) }
     val nativeUsb = context?.let { com.modi.connect.transports.usb.UsbTransportPlugin(0) }
@@ -42,6 +46,8 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val nativeP2p = context?.let { com.modi.connect.transports.p2p.android.AndroidP2pTransportPlugin(it) }
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(BusinessChannelServicesPlugin.declaration, { businessChannels }),
+        HostPluginDefinition(com.modi.connect.audio.platform.AndroidAudioServicesPlugin.declaration, { audioPlatform }),
+        HostPluginDefinition(com.modi.connect.plugins.audio.AudioPlugin.declaration, { com.modi.connect.plugins.audio.AudioPlugin() }),
         HostPluginDefinition(PeerDiscoveryPlugin.declaration, { discovery }),
         HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { connectionControl }),
         HostPluginDefinition(TransportRuntime.declaration, { transports }),

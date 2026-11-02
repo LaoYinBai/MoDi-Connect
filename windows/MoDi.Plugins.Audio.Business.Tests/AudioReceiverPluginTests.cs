@@ -104,14 +104,23 @@ public sealed class AudioReceiverPluginTests
             public Task<IServiceLease<T>> AcquireAsync<T>(CapabilityId capability, CancellationToken cancellationToken) where T : class
             {
                 object service;
-                if (capability == AudioReceiverPlugin.ReceiveChannel) { if (fixture.MissingChannel) throw new InvalidOperationException("No approved channel provider"); var lane = new Lane(request, fixture.Foreign); fixture.Lanes[request.Id] = lane; service = lane; }
-                else if (capability == AudioReceiverPlugin.SpeakerOutput) { var output = new Output(); fixture.Speakers[request.Id] = output; service = output; }
-                else if (capability == AudioReceiverPlugin.CableOutput) service = new Output();
+                if (capability == AudioReceiverPlugin.ChannelFactory) service = new LaneFactory(fixture, request);
+                else if (capability == AudioReceiverPlugin.SpeakerOutput) { var output = new Output(); fixture.Speakers[request.Id] = output; service = new OutputFactory(output); }
+                else if (capability == AudioReceiverPlugin.CableOutput) service = new OutputFactory(new Output());
                 else throw new InvalidOperationException("Unexpected capability");
                 return Task.FromResult<IServiceLease<T>>(new Lease<T>((T)service, () => Interlocked.Increment(ref fixture.ServiceReleases)));
             }
         }
     }
+    private sealed class LaneFactory(Fixture fixture, BusinessInstanceRequest request) : IChannelFactory {
+        public async Task<IChannelLease> OpenAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction, CancellationToken token) => await OpenMessagesAsync(channel, purpose, direction, token);
+        public Task<IChannelMessageLease> OpenMessagesAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction, CancellationToken token) {
+            Assert.Equal("audio/primary", channel.Value); Assert.Equal(AudioReceiverPlugin.ReceiveCapability, purpose); Assert.Equal(ChannelFlowDirection.ReceiveOnly, direction);
+            if (fixture.MissingChannel) throw new InvalidOperationException("No approved channel provider");
+            var lane = new Lane(request, fixture.Foreign); fixture.Lanes[request.Id] = lane; return Task.FromResult<IChannelMessageLease>(lane);
+        }
+    }
+    private sealed class OutputFactory(IAudioOutputLease output) : IAudioOutputFactory { public Task<IAudioOutputLease> OpenAsync(CancellationToken token) => Task.FromResult(output); }
     private sealed class Lease<T>(T service, Action release) : IServiceLease<T> where T : class
     {
         public T Service => service;

@@ -1,7 +1,8 @@
 package com.modi.connect.plugins.audio
 
 import com.modi.connect.audio.pipeline.*
-import com.modi.connect.core.channels.IChannelLease
+import com.modi.connect.core.channels.*
+import com.modi.connect.core.connectivity.ChannelId
 import com.modi.connect.core.plugins.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -22,7 +23,8 @@ internal class AudioSendingInstance(
     private val pipeline = AudioEncodingPipeline(config)
     private val queue = Channel<ByteArray>(64)
     private var source: IServiceLease<IAudioPcmSource>? = null
-    private var channel: IServiceLease<IChannelLease>? = null
+    private var factory: IServiceLease<IChannelFactory>? = null
+    private var channel: IChannelLease? = null
     private var ownsChannel = false
     private val work = mutableListOf<IOwnedWork>()
     private var stopFailure: Throwable? = null
@@ -32,8 +34,9 @@ internal class AudioSendingInstance(
     override suspend fun start() = lifecycle.withLock {
         check(snapshot.state == BusinessInstanceState.Created) { "A fresh business generation is required" }
         snapshot = snapshot.copy(state = BusinessInstanceState.Starting)
-        channel = context.services.acquire(AudioPlugin.sendChannel, IChannelLease::class.java)
-        val lane = channel!!.service
+        factory = context.services.acquire(AudioPlugin.channelFactory, IChannelFactory::class.java)
+        val lane = factory!!.service.open(ChannelId.parse("audio/primary"), AudioPlugin.sendCapability, ChannelFlowDirection.SendOnly)
+        channel = lane
         check(lane.ownerId == context.request.id && lane.generation == context.request.generation) { "Audio channel owner or generation mismatch" }
         ownsChannel = true
         source = context.services.acquire(AudioPlugin.pcmSource, IAudioPcmSource::class.java)
@@ -70,8 +73,8 @@ internal class AudioSendingInstance(
             }
             pipeline.release()
             source?.let { lease -> try { lease.release() } catch (error: Throwable) { errors.add(error) } }
-            if (ownsChannel) channel?.let { lease -> try { lease.service.release() } catch (error: Throwable) { errors.add(error) } }
-            channel?.let { lease -> try { lease.release() } catch (error: Throwable) { errors.add(error) } }
+            if (ownsChannel) channel?.let { lease -> try { lease.release() } catch (error: Throwable) { errors.add(error) } }
+            factory?.let { lease -> try { lease.release() } catch (error: Throwable) { errors.add(error) } }
             if (errors.isNotEmpty()) {
                 val failure = errors.first().apply { errors.drop(1).forEach(::addSuppressed) }
                 stopFailure = failure

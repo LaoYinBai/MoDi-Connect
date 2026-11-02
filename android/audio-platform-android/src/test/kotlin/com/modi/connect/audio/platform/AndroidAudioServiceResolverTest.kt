@@ -1,7 +1,7 @@
 package com.modi.connect.audio.platform
 
 import com.modi.connect.plugins.audio.*
-import com.modi.connect.core.channels.IChannelLease
+import com.modi.connect.core.channels.*
 import com.modi.connect.core.connectivity.*
 import com.modi.connect.core.plugins.*
 import com.modi.connect.runtime.*
@@ -32,9 +32,13 @@ class AndroidAudioServiceResolverTest {
         fun owner() = BusinessInstanceController(plugin, BusinessInstanceId.new(), BusinessScope.forPeer(PeerId.parse("approved-test-peer"))) { request, scope ->
             AndroidAudioServiceResolver(object : IServiceResolver {
                 override suspend fun <T : Any> acquire(capability: CapabilityId, contract: Class<T>): IServiceLease<T> {
-                    check(capability == AudioPlugin.sendChannel)
+                    check(capability == AudioPlugin.channelFactory)
                     val lane = Lane(request).also { lanes[request.id] = it }
-                    return object : IServiceLease<T> { override val service = contract.cast(lane); override suspend fun release() { } }
+                    val factory = object : IChannelFactory {
+                        override suspend fun open(channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection): IChannelLease = lane
+                        override suspend fun openMessages(channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection): IChannelMessageLease = error("Not a receiver")
+                    }
+                    return object : IServiceLease<T> { override val service = contract.cast(factory); override suspend fun release() { } }
                 }
             }, scope) { CapturePcmSourceLease(listOf(Input().also { inputs[request.id] = it })) }
         }

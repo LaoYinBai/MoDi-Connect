@@ -1,7 +1,7 @@
 package com.modi.connect.plugins.audio
 
 import com.modi.connect.core.plugins.*
-import com.modi.connect.core.channels.IChannelLease
+import com.modi.connect.core.channels.*
 import com.modi.connect.core.connectivity.*
 import com.modi.connect.runtime.*
 import kotlinx.coroutines.*
@@ -153,9 +153,15 @@ class AudioPluginTest {
         fun resolver(request: BusinessInstanceRequest?) = object : IServiceResolver {
             override suspend fun <T : Any> acquire(capability: CapabilityId, contract: Class<T>): IServiceLease<T> {
                 checkNotNull(request)
-                if (missingChannel && capability == AudioPlugin.sendChannel) error("approved protocol channel not available")
+                if (missingChannel && capability == AudioPlugin.channelFactory) error("approved protocol channel not available")
                 val service: Any = when (capability) {
-                    AudioPlugin.sendChannel -> Lane(request, foreignChannel, failRelease).also { channels[request.id] = it }
+                    AudioPlugin.channelFactory -> object : IChannelFactory {
+                        override suspend fun open(channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection): IChannelLease {
+                            assertEquals("audio/primary", channel.value); assertEquals(AudioPlugin.sendCapability, purpose); assertEquals(ChannelFlowDirection.SendOnly, direction)
+                            return Lane(request, foreignChannel, failRelease).also { channels[request.id] = it }
+                        }
+                        override suspend fun openMessages(channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection): IChannelMessageLease = error("Audio sender needs no receive metadata")
+                    }
                     AudioPlugin.pcmSource -> Source().also { sources[request.id] = it }
                     else -> error("unexpected service")
                 }

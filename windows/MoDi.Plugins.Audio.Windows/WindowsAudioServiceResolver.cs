@@ -26,7 +26,7 @@ public sealed class WindowsAudioServiceResolver : IServiceResolver
         cancellationToken.ThrowIfCancellationRequested();
         var factory = capability == AudioReceiverPlugin.SpeakerOutput ? _speaker : capability == AudioReceiverPlugin.CableOutput ? _cable : null;
         if (factory == null) return await _approved.AcquireAsync<T>(capability, cancellationToken).ConfigureAwait(false);
-        if (typeof(T) != typeof(IAudioOutputLease)) throw new InvalidOperationException("Audio output contract mismatch");
+        if (typeof(T) != typeof(IAudioOutputLease) && typeof(T) != typeof(IAudioOutputFactory)) throw new InvalidOperationException("Audio output contract mismatch");
         var holder = new TaskCompletionSource<Usage?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _resources.Defer(async () => { var usage = await holder.Task.ConfigureAwait(false); if (usage != null) await usage.DisposeAsync().ConfigureAwait(false); });
         Usage? result = null;
@@ -34,7 +34,7 @@ public sealed class WindowsAudioServiceResolver : IServiceResolver
         {
             result = new Usage(factory()); holder.TrySetResult(result);
             cancellationToken.ThrowIfCancellationRequested();
-            return (IServiceLease<T>)(object)result;
+            return typeof(T) == typeof(IAudioOutputFactory) ? (IServiceLease<T>)(object)new FactoryUsage(result) : (IServiceLease<T>)(object)result;
         }
         catch (Exception error)
         {
@@ -44,11 +44,16 @@ public sealed class WindowsAudioServiceResolver : IServiceResolver
             throw;
         }
     }
+    private sealed class FactoryUsage(Usage usage) : IServiceLease<IAudioOutputFactory>, IAudioOutputFactory {
+        public IAudioOutputFactory Service => this;
+        public Task<IAudioOutputLease> OpenAsync(CancellationToken token) { token.ThrowIfCancellationRequested(); return Task.FromResult(usage.Service); }
+        public ValueTask DisposeAsync() => usage.DisposeAsync();
+    }
     private sealed class Usage(NativeAudioOutputLease output) : IServiceLease<IAudioOutputLease>
     {
         private readonly object _gate = new();
         private Task? _closing;
-        public IAudioOutputLease Service => output;
+        public IAudioOutputLease Service { get { lock (_gate) { if (_closing != null) throw new ObjectDisposedException(nameof(Usage)); return output; } } }
         public ValueTask DisposeAsync()
         {
             lock (_gate) return new(_closing ??= Task.Run(output.Release));

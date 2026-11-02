@@ -317,6 +317,8 @@ MoDi.App.Contracts.Plugins.ExecutionGeneration
   Method MoDi.App.Contracts.Plugins.ExecutionGeneration Next()
   Method System.String ToString()
   Property Int64 Value
+MoDi.App.Contracts.Plugins.IBusinessCapability
+  Method MoDi.App.Contracts.Plugins.ProvidedService GetContract()
 MoDi.App.Contracts.Plugins.IBusinessContext
   Method MoDi.App.Contracts.Plugins.BusinessInstanceRequest get_Request()
   Method MoDi.App.Contracts.Plugins.IResourceScope get_Resources()

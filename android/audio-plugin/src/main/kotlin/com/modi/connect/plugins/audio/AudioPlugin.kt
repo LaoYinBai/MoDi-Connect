@@ -7,21 +7,24 @@ import com.modi.connect.core.plugins.*
  * PCM sending is implemented here; receiving/native adapters and approved protocol admission
  * are separate migration slices. Loading this root never opens a device or starts a link.
  */
-class AudioPlugin : IPlugin, IBusinessPlugin {
+class AudioPlugin : IPlugin, IBusinessPlugin, IServicePlugin, IBusinessCapability {
     private val config = OpusEncodingConfig()
     private val gate = Any()
     private val instances = mutableSetOf<AudioSendingInstance>()
     private var initialized = false
     private var releasing = false
     companion object {
-        val sendChannel = CapabilityId.parse("channel.audio.send")
+        val channelFactory = CapabilityId.parse("channel.factory")
+        val sendCapability = CapabilityId.parse("business.audio.send")
         val pcmSource = CapabilityId.parse("audio.capture.pcm")
-        val declaration get() = PluginManifest(PluginId.parse("builtin.business.audio"), "modi.core", "0.1.0", "^0.1.5",
+        val declaration get() = PluginManifest(PluginId.parse("builtin.business.audio"), "modi.core", "0.1.0", "^0.1.20",
             deployment = PluginDeployment.Coordinated, roles = listOf(PluginRole.Business),
-            providedCapabilities = listOf(CapabilityId.parse("business.audio.send")),
-            serviceDependencies = listOf(ServiceDependency(sendChannel, "^0.1.0"), ServiceDependency(pcmSource, "^0.1.0")),
+            providedCapabilities = listOf(sendCapability), providedServices = listOf(ProvidedService(sendCapability, "0.1.0")),
+            serviceDependencies = listOf(ServiceDependency(channelFactory, "^0.1.0"), ServiceDependency(pcmSource, "^0.1.0")),
             remoteRequirements = listOf(RemoteCapabilityRequirement(CapabilityId.parse("business.audio.receive"), "^0.1.0")))
     }
+    override fun getContract() = ProvidedService(sendCapability, "0.1.0")
+    override fun registerServices(publisher: IServicePublisher) { publisher.publish(sendCapability, IBusinessCapability::class.java) { this } }
     override suspend fun initialize(context: IPluginContext) {
         synchronized(gate) {
             check(!initialized && !releasing) { "Audio root cannot be reinitialized" }

@@ -11,6 +11,18 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class NextCoreProductCompositionTests
 {
     [Fact]
+    public async Task Product_registers_actual_protected_audio_and_refuses_unbound_start_before_opening_output()
+    {
+        using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);
+        await product.InitializeAsync(default);
+        Assert.Contains(product.Host.Snapshots, item => item.Id.Value == "builtin.business.audio" && item.Protected && item.State == MoDi.Runtime.PluginRuntimeState.Initialized);
+        Assert.Contains(product.Host.GetPublishedCapabilities(), item => item.CapabilityId.Value == "business.audio.receive" && item.ContractVersion == "0.1.0");
+        var audio = product.Host.CreateBusiness(PluginId.Parse("builtin.business.audio"), BusinessScope.ForPeer(PeerId.Parse("not-connected")));
+        await Assert.ThrowsAnyAsync<Exception>(() => audio.StartAsync()); await audio.StopAsync(default);
+        Assert.Equal(0, product.AudioPlatform.CreatedUsages);
+        Assert.Empty(product.Sessions.GetSnapshot().Sessions);
+    }
+    [Fact]
     public async Task Native_product_uses_real_LAN_plugin_and_registers_it_without_connecting()
     {
         for (var iteration = 0; iteration < 10; iteration++)

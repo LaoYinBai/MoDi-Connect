@@ -11,6 +11,16 @@ import com.modi.connect.core.sessions.ISessionDirectory
 import com.modi.connect.runtime.HostPluginDefinition
 
 class NextCoreProductCompositionTest {
+    @Test fun `real product owns protected audio contract and unbound Start cannot capture`() = runBlocking {
+        val directory = Files.createTempDirectory("nextcore-product-audio").toFile(); val product = NextCoreProductComposition.open(directory)
+        try {
+            product.initialize()
+            assertTrue(product.host.snapshots.any { it.id.value == "builtin.business.audio" && it.protectedCore && it.state == com.modi.connect.runtime.PluginRuntimeState.Initialized })
+            assertTrue(product.host.getPublishedCapabilities().any { it.capabilityId.value == "business.audio.send" && it.contractVersion == "0.1.0" })
+            val audio = product.host.createBusiness(PluginId.parse("builtin.business.audio"), BusinessScope.forPeer(PeerId.parse("not-connected")))
+            assertTrue(runCatching { audio.start() }.isFailure); audio.stop(); assertTrue(product.sessions.getSnapshot().sessions.isEmpty())
+        } finally { product.shutdown(); removeOwned(directory) }
+    }
     @Test fun `real product core session rejects missing approved protocol and cleans only its attempt`() = runBlocking {
         val directory = Files.createTempDirectory("nextcore-product").toFile(); val product = NextCoreProductComposition.open(directory)
         try {

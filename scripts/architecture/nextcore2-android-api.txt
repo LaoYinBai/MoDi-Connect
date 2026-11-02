@@ -242,6 +242,8 @@ com.modi.connect.core.plugins.ExecutionGeneration
   public static java.lang.String com.modi.connect.core.plugins.ExecutionGeneration.toString-impl(long)
 com.modi.connect.core.plugins.ExecutionGeneration$Companion
   public final long com.modi.connect.core.plugins.ExecutionGeneration$Companion.from-SieEGqI(long)
+com.modi.connect.core.plugins.IBusinessCapability
+  public abstract com.modi.connect.core.plugins.ProvidedService com.modi.connect.core.plugins.IBusinessCapability.getContract()
 com.modi.connect.core.plugins.IBusinessContext
   public abstract com.modi.connect.core.plugins.BusinessInstanceRequest com.modi.connect.core.plugins.IBusinessContext.getRequest()
   public abstract com.modi.connect.core.plugins.IResourceScope com.modi.connect.core.plugins.IBusinessContext.getResources()

@@ -11,8 +11,10 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
     private readonly Action<AudioReceiveInstance> _stopped;
     private readonly SemaphoreSlim _lifecycle = new(1);
     private readonly object _gate = new();
-    private IServiceLease<IChannelMessageLease>? _channel;
-    private IServiceLease<IAudioOutputLease>? _speaker, _cable;
+    private IServiceLease<IChannelFactory>? _factory;
+    private IChannelMessageLease? _channel;
+    private IServiceLease<IAudioOutputFactory>? _speakerFactory, _cableFactory;
+    private IAudioOutputLease? _speaker, _cable;
     private bool _ownsChannel;
     private AudioPlaybackPipeline? _pipeline;
     private IOwnedWork? _receiving, _monitor;
@@ -31,14 +33,17 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
         {
             if (Snapshot.State != BusinessInstanceState.Created) throw new InvalidOperationException("Fresh audio instance required");
             _snapshot = Snapshot with { State = BusinessInstanceState.Starting };
-            _channel = await _context.Services.AcquireAsync<IChannelMessageLease>(AudioReceiverPlugin.ReceiveChannel, cancellationToken).ConfigureAwait(false);
-            var channel = _channel.Service;
+            _factory = await _context.Services.AcquireAsync<IChannelFactory>(AudioReceiverPlugin.ChannelFactory, cancellationToken).ConfigureAwait(false);
+            var channel = await _factory.Service.OpenMessagesAsync(MoDi.App.Contracts.Connectivity.ChannelId.Parse("audio/primary"), AudioReceiverPlugin.ReceiveCapability, ChannelFlowDirection.ReceiveOnly, cancellationToken).ConfigureAwait(false);
+            _channel = channel;
             if (channel.OwnerId != _context.Request.Id || channel.Generation != _context.Request.Generation)
                 throw new InvalidOperationException("Audio channel owner or generation mismatch");
             _ownsChannel = true;
-            _speaker = await _context.Services.AcquireAsync<IAudioOutputLease>(AudioReceiverPlugin.SpeakerOutput, cancellationToken).ConfigureAwait(false);
-            _cable = await _context.Services.AcquireAsync<IAudioOutputLease>(AudioReceiverPlugin.CableOutput, cancellationToken).ConfigureAwait(false);
-            var router = new AudioRouter(_speaker.Service, _cable.Service);
+            _speakerFactory = await _context.Services.AcquireAsync<IAudioOutputFactory>(AudioReceiverPlugin.SpeakerOutput, cancellationToken).ConfigureAwait(false);
+            _speaker = await _speakerFactory.Service.OpenAsync(cancellationToken).ConfigureAwait(false);
+            _cableFactory = await _context.Services.AcquireAsync<IAudioOutputFactory>(AudioReceiverPlugin.CableOutput, cancellationToken).ConfigureAwait(false);
+            _cable = await _cableFactory.Service.OpenAsync(cancellationToken).ConfigureAwait(false);
+            var router = new AudioRouter(_speaker, _cable);
             router.Start();
             if (!router.IsSpeakerReady) throw new IOException("Audio output unavailable");
             var pipeline = new AudioPlaybackPipeline(router, new()); _pipeline = pipeline;
@@ -75,7 +80,7 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
             var errors = new List<Exception>();
             foreach (var task in new[] { _receiving, _monitor }) { try { task?.RequestCancel(); } catch (Exception error) { errors.Add(error); } }
             if (_pipeline != null) { try { await _pipeline.StopAsync().ConfigureAwait(false); } catch (Exception error) { errors.Add(error); } }
-            if (_ownsChannel && _channel != null) { try { await _channel.Service.ReleaseAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { errors.Add(error); } }
+            if (_ownsChannel && _channel != null) { try { await _channel.ReleaseAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { errors.Add(error); } }
             foreach (var task in new[] { _receiving, _monitor })
             {
                 if (task == null) continue;
@@ -87,10 +92,10 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
             foreach (var lease in new[] { _speaker, _cable })
             {
                 if (lease == null) continue;
-                try { lease.Service.Release(); } catch (Exception error) { errors.Add(error); }
-                try { await lease.DisposeAsync().ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
+                try { lease.Release(); } catch (Exception error) { errors.Add(error); }
             }
-            if (_channel != null) { try { await _channel.DisposeAsync().ConfigureAwait(false); } catch (Exception error) { errors.Add(error); } }
+            foreach (var factory in new[] { _speakerFactory, _cableFactory }) { if (factory == null) continue; try { await factory.DisposeAsync().ConfigureAwait(false); } catch (Exception error) { errors.Add(error); } }
+            if (_factory != null) { try { await _factory.DisposeAsync().ConfigureAwait(false); } catch (Exception error) { errors.Add(error); } }
             if (errors.Count > 0)
             {
                 _snapshot = Snapshot with { State = BusinessInstanceState.StopFailed, Failure = new(PluginFailureCode.CleanupIncomplete, "Audio usage cleanup incomplete") };
