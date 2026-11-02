@@ -31,7 +31,7 @@ class CaptureForegroundRegistryTest {
             lease.launch { }; CaptureForegroundRegistry.attach(lease.id, host); lease.awaitReady()
             val closing = async { lease.close() }; delay(50); assertTrue(host.finished); assertFalse(closing.isCompleted)
             assertTrue(runCatching { CaptureForegroundRegistry.register(request(), 1, { true }, { }) }.isFailure)
-            host.destroy(); closing.await()
+            host.destroy(); closing.await(); CaptureForegroundRegistry.refresh(host) // Late terminal callback cannot poison the next request.
         } finally { host.destroy(); lease.close() }
         val replacement = CaptureForegroundRegistry.register(request(), 1, { true }, { }); replacement.close()
         assertTrue(runCatching { replacement.launch { error("Must not execute") } }.isFailure)

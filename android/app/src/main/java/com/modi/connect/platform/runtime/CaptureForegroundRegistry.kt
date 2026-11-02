@@ -87,6 +87,8 @@ internal object CaptureForegroundRegistry {
     }
     fun refresh(host: Host) {
         val state = synchronized(gate) {
+            // A late refresh must not resurrect a terminal host as cleanup-pending after onDestroy.
+            if (host.destroyed.isCompleted) { if (stopping === host) stopping = null; return }
             val live = entries.values.filter { !it.closing && it.issuedForBridge() }
             val mask = live.filter { it.host === host }.fold(0) { total, entry -> total or entry.mask }
             val pending = live.any { it.host == null }
