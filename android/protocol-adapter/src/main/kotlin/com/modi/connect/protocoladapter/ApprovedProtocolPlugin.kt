@@ -12,7 +12,7 @@ import kotlinx.coroutines.ensureActive
 
 /** Approved binary consumer, not an application-owned protocol. No old HELLO/anonymous fallback,
  * invented envelope, authentication or channel grant exists in this 0.1.1 profile. */
-class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl, IProtocolPairingControl {
+class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl, IProtocolPairingControl, IProtocolAdmissionControl {
     private val gate = Any()
     private var active = false
     private var instance: PluginInstanceId? = null
@@ -57,6 +57,9 @@ class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtoc
     override suspend fun createInvitation(localPeer: PeerId, endpoints: List<ProtocolInvitationEndpoint>, expiresAt: java.time.Instant,
         resources: IResourceScope): ProtocolInvitationDocument {
         currentCoroutineContext().ensureActive(); throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
+    }
+    override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
+        currentCoroutineContext().ensureActive(); throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION")
     }
     override suspend fun readInvitation(presentation: String): ProtocolInvitationTarget {
         currentCoroutineContext().ensureActive(); throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")

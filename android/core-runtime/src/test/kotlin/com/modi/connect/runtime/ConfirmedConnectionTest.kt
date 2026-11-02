@@ -12,6 +12,13 @@ import org.junit.Test
 import java.util.UUID
 
 class ConfirmedConnectionTest {
+    @Test fun `explicit unknown peer authenticates before allocating real two-party Session`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(false); f.host.initialize()
+        val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+        val session = f.control.connect(f.caller, target)
+        assertEquals("remote", session.getSnapshot().binding.expectedPeer.value); assertEquals(1, f.probe.connects)
+        f.host.shutdown()
+    } }
     @Test fun `only live owner exact target connects and expired or foreign target never dispatches`() = runBlocking { withTimeout(5000) {
         val f = Fixture(); f.host.initialize()
         assertTrue(runCatching { f.control.connect(f.caller, UUID.randomUUID()) }.isFailure)
@@ -66,7 +73,37 @@ class ConfirmedConnectionTest {
         val invitation = f.control.prepareInvitation(f.caller, PeerId.parse("local"), listOf(provider)); assertEquals("opaque", invitation.document.presentation); invitation.release()
         assertEquals(1, f.probe.preparations); assertEquals(0, f.probe.connects); f.host.shutdown()
     } }
-    private class Fixture {
+    @Test fun `missing admission refuses unknown target and listener before physical effects`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(false); f.host.initialize(); f.protocol.admissionAvailable = false
+        val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+        assertTrue(runCatching { f.control.connect(f.caller, target) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+        assertTrue(runCatching { f.control.listen(f.caller, f.probe.descriptor.id) { } }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+        assertEquals(0, f.probe.connects); assertEquals(0, f.probe.listens); assertTrue(f.sessionControl.getProtocolSessions().isEmpty()); f.host.shutdown()
+    } }
+    @Test fun `foreign admission grants no close authority and no topology`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(false); f.host.initialize(); f.protocol.foreignAdmission = true
+        val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+        assertTrue(runCatching { f.control.connect(f.caller, target) }.isFailure)
+        assertEquals(0, f.protocol.admissionCloses); assertTrue(f.sessionControl.getProtocolSessions().isEmpty()); f.host.shutdown()
+    } }
+    @Test fun `authorized incoming unknown peer authenticates and stopping listener preserves transferred Session`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(); f.host.initialize(); val delivered = CompletableDeferred<ProtocolSessionOwner>()
+        val listening = launch { f.control.listen(f.caller, f.probe.descriptor.id) { delivered.complete(it) } }
+        val session = delivered.await()
+        assertTrue(runCatching { f.control.listen(f.caller, f.probe.descriptor.id) { } }.isFailure)
+        assertEquals(1, f.probe.listens); assertEquals(0, f.probe.connects)
+        listening.cancelAndJoin(); assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase); assertEquals(0, f.probe.wire.closes)
+        f.host.shutdown(); assertEquals(1, f.probe.wire.closes)
+    } }
+    @Test fun `shutdown drains pending first identity before allocating Session`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(false); f.host.initialize(); val entered = CompletableDeferred<Unit>()
+        f.protocol.beforeAdmission = { entered.complete(Unit); awaitCancellation() }
+        val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+        val connecting = async { runCatching { f.control.connect(f.caller, target) } }
+        entered.await(); assertTrue(f.sessionControl.getProtocolSessions().isEmpty()); f.host.shutdown()
+        assertTrue(connecting.await().isFailure); assertEquals(1, f.probe.wire.closes)
+    } }
+    private class Fixture(knownPeer: Boolean = true) {
         val directory = PeerDirectory(); val caller = PluginInstanceId.new(); val protocol = Protocol(); val probe = Probe()
         lateinit var host: PluginRuntimeHost
         private val registry = SessionRegistry(PeerId.parse("local")); private val pool = ConnectionLeasePool(registry)
@@ -78,12 +115,26 @@ class ConfirmedConnectionTest {
             val manifest = PluginManifest(PluginId.parse("test.transport"), "test", "0.1.0", "*", roles = listOf(PluginRole.Transport))
             host = PluginRuntimeHost(listOf(HostPluginDefinition(TransportRuntime.declaration, { hub }), HostPluginDefinition(SessionDirectoryPlugin.declaration, { sessionControl }),
                 HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { control }), HostPluginDefinition(manifest, { probe }, attachNative = { p, c -> hub.attach(manifest, p, c) })))
-            source.observe("remote", 1, TransportEndpoint.parse("opaque:target"), "not trusted", PeerId.parse("remote"))
+            source.observe("remote", 1, TransportEndpoint.parse("opaque:target"), "not trusted", if (knownPeer) PeerId.parse("remote") else null)
         }
     }
-    private class Protocol(private val inner: ProtocolSessionOwnerTest.Protocol = ProtocolSessionOwnerTest.Protocol()) : IProtocolControl by inner, IProtocolPairingControl {
-        var contractVersion = "0.1.0"; var available = true; var invitations = false; var expired = false; var reads = 0; var issuerReleases = 0
-        override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion)) + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList())
+    private class Protocol(private val inner: ProtocolSessionOwnerTest.Protocol = ProtocolSessionOwnerTest.Protocol()) : IProtocolControl by inner, IProtocolPairingControl, IProtocolAdmissionControl {
+        var beforeAdmission: (suspend () -> Unit)? = null
+        var contractVersion = "0.1.0"; var available = true; var admissionAvailable = true; var foreignAdmission = false; var admissionCloses = 0; var invitations = false; var expired = false; var reads = 0; var issuerReleases = 0
+        override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion), ProvidedService(CapabilityId.parse("protocol.admission"), contractVersion)).filter { admissionAvailable || it.capabilityId.value != "protocol.admission" } + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList())
+        override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
+            beforeAdmission?.invoke()
+            return object : IProtocolAdmissionLease {
+            override val binding = if (foreignAdmission) binding.copy(connectionId = ConnectionId.new()) else binding
+            override val verifiedPeer = PeerId.parse("remote")
+            override val isCurrent = true
+            override suspend fun bindSession(binding: ProtocolSessionBinding, final: IProtocolConnectionUsage): IProtocolSessionLease {
+                assertFalse(usage.isActive); assertEquals(this.binding.connectionId, binding.connectionId); assertEquals(verifiedPeer, binding.expectedPeer)
+                return inner.openSession(binding, final)
+            }
+            override suspend fun close() { admissionCloses++ }
+        }
+        }
         override suspend fun readInvitation(presentation: String): ProtocolInvitationTarget {
             reads++; return ProtocolInvitationTarget(PeerId.parse("remote"), listOf(ProtocolInvitationEndpoint(TransportProviderId.parse("test.wan"), TransportEndpoint.parse("opaque:target"))), java.time.Instant.now().plusSeconds(if (expired) -60 else 60))
         }
@@ -91,8 +142,9 @@ class ConfirmedConnectionTest {
             resources.defer { issuerReleases++ }; return ProtocolInvitationDocument("opaque", expiresAt)
         }
     }
-    private class Probe : IPlugin, ITransport, ITransportConnector, ITransportPreparation {
-        val wire = ProtocolSessionOwnerTest.Wire(); var connects = 0; var preparations = 0; var beforeReturn: (suspend () -> Unit)? = null
+    private class Probe : IPlugin, ITransport, ITransportConnector, ITransportPreparation, ITransportListener {
+        val wire = ProtocolSessionOwnerTest.Wire(); var connects = 0; var listens = 0; var preparations = 0; var beforeReturn: (suspend () -> Unit)? = null
+        override fun accept(): kotlinx.coroutines.flow.Flow<ITransportConnection> = kotlinx.coroutines.flow.flow { listens++; emit(wire); awaitCancellation() }
         override val descriptor get() = wire.descriptor
         override suspend fun prepareLocalEndpoints(): List<TransportEndpoint> { preparations++; return listOf(TransportEndpoint.parse("opaque:target")) }
         override suspend fun initialize(context: IPluginContext) { }

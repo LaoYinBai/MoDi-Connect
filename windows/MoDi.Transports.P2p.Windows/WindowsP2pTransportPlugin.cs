@@ -45,7 +45,8 @@ public sealed class WindowsP2pTransportPlugin : IPlugin, ITransport, ITransportD
     public async Task<ITransportConnection> ConnectAsync(TransportConnectRequest request, CancellationToken token)
     {
         var match = System.Text.RegularExpressions.Regex.Match(request.Endpoint.Value ?? "", "\\Awfd://([0-9a-f]{32})/udp/([1-9][0-9]{0,4})\\z");
-        if (!PeerId.TryParse(request.ExpectedPeer.Value, out _) || request.ExpectedPeer.Value.Any(char.IsControl) || !match.Success || !int.TryParse(match.Groups[2].Value, out var port) || port > 65535 || request.Generation.Value <= 0 || !Enum.IsDefined(request.Intent)) throw new ArgumentException("Exact selected P2P endpoint required");
+        if ((request.ExpectedPeer is { } expected && (!PeerId.TryParse(expected.Value, out _) || expected.Value.Any(char.IsControl))) ||
+            (request.Intent == ConnectionIntent.TrustedReconnect && request.ExpectedPeer == null) || !match.Success || !int.TryParse(match.Groups[2].Value, out var port) || port > 65535 || request.Generation.Value <= 0 || !Enum.IsDefined(request.Intent)) throw new ArgumentException("Exact selected P2P endpoint required");
         string target; lock (_gate) target = _targets.TryGetValue(match.Groups[1].Value, out var selected) ? selected : throw new InvalidOperationException("P2P candidate is stale or unknown");
         using var linked = Begin(token, out var finished); IWindowsP2pPeer? peer = null; ITransportConnection? wire = null; Connection? owned = null;
         try

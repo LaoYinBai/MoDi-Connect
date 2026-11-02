@@ -23,7 +23,7 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
     {
         if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         var target = peers.GetSnapshot().Targets.SingleOrDefault(item => item.ConfirmationId == id && item.OwnerId == caller && item.Availability == TargetAvailability.Available);
-        if (target?.ExpectedPeer == null) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        if (target == null) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         return target;
     }
     public async Task<ProtocolSessionOwner> ConnectAsync(PluginInstanceId caller, Guid confirmation, CancellationToken token)
@@ -32,6 +32,7 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
         var status = protocol.GetSnapshot();
         if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions" && item.ContractVersion == "0.1.0"))
             throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION");
+        if (target.ExpectedPeer == null) sessions.RequireAdmission();
         IChildResourceScope call;
         lock (_gate)
         {
@@ -47,12 +48,16 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
                 try
                 {
                     if (Require(caller, confirmation) != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
-                    wire = await transports.ConnectAsync(target.Provider, new(target.ExpectedPeer!.Value, target.Endpoint,
+                    wire = await transports.ConnectAsync(target.Provider, new(target.ExpectedPeer, target.Endpoint,
                         ConnectionIntent.ExplicitTarget, ExecutionGeneration.From(Interlocked.Increment(ref _generation))), linked.Token).ConfigureAwait(false);
                     linked.Token.ThrowIfCancellationRequested();
                     if (Require(caller, confirmation) != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
-                    registered = pool.Register(target.ExpectedPeer.Value, wire);
-                    opened = await sessions.OpenRegisteredConnectionAsync(registered, target.ExpectedPeer.Value, linked.Token).ConfigureAwait(false);
+                    if (target.ExpectedPeer is { } peer) {
+                        registered = pool.Register(peer, wire);
+                        opened = await sessions.OpenRegisteredConnectionAsync(registered, peer, linked.Token).ConfigureAwait(false);
+                    } else {
+                        opened = await sessions.AdmitConnectionAsync(wire, null, ExecutionGeneration.From(Interlocked.Increment(ref _generation)), false, linked.Token).ConfigureAwait(false);
+                    }
                     linked.Token.ThrowIfCancellationRequested();
                     if (Require(caller, confirmation) != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
                     result = opened;

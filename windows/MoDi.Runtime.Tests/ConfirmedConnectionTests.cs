@@ -11,6 +11,61 @@ namespace MoDi.Runtime.Tests;
 public sealed class ConfirmedConnectionTests
 {
     [Fact]
+    public async Task Explicit_unknown_peer_uses_protocol_identity_before_creating_two_party_session()
+    {
+        var f = new Fixture(false); await f.Host.InitializeAsync();
+        var target = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
+        var session = await f.Control.ConnectAsync(f.Caller, target, default);
+        Assert.Equal("remote", session.GetSnapshot().Binding.ExpectedPeer.Value);
+        Assert.Equal(1, f.Probe.Connects);
+        await f.Host.ShutdownAsync(default);
+    }
+    [Fact]
+    public async Task Unknown_identity_or_missing_admission_never_creates_topology_or_probes_a_transport()
+    {
+        var f = new Fixture(false); await f.Host.InitializeAsync(); f.Protocol.AdmissionAvailable = false;
+        var target = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
+        await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => f.Control.ConnectAsync(f.Caller, target, default));
+        await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => f.Control.ListenAsync(f.Caller, f.Probe.Descriptor.Id, (_, _) => Task.CompletedTask, default));
+        Assert.Equal(0, f.Probe.Connects); Assert.Equal(0, f.Probe.Listens); Assert.Empty(f.SessionControl.GetProtocolSessions());
+        await f.Host.ShutdownAsync(default);
+    }
+    [Fact]
+    public async Task Shutdown_during_first_identity_admission_drains_its_wire_without_creating_a_session()
+    {
+        var f = new Fixture(false); await f.Host.InitializeAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Protocol.BeforeAdmission = async token => { entered.SetResult(); await Task.Delay(Timeout.Infinite, token); };
+        var target = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
+        var connecting = f.Control.ConnectAsync(f.Caller, target, default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(f.SessionControl.GetProtocolSessions());
+        await f.Host.ShutdownAsync(default).WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connecting); Assert.Equal(1, f.Probe.Wire.Closes);
+    }
+    [Fact]
+    public async Task Foreign_admission_is_not_released_and_failed_identity_never_allocates_a_session()
+    {
+        var f = new Fixture(false); await f.Host.InitializeAsync(); f.Protocol.ForeignAdmission = true;
+        var target = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
+        await Assert.ThrowsAsync<InvalidDataException>(() => f.Control.ConnectAsync(f.Caller, target, default));
+        Assert.Equal(0, f.Protocol.AdmissionCloses); Assert.Empty(f.SessionControl.GetProtocolSessions());
+        await f.Host.ShutdownAsync(default);
+    }
+    [Fact]
+    public async Task Authorized_listener_authenticates_unknown_peer_and_stopping_listener_preserves_transferred_session()
+    {
+        var f = new Fixture(); await f.Host.InitializeAsync(); using var stop = new CancellationTokenSource();
+        var delivered = new TaskCompletionSource<ProtocolSessionOwner>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var listening = f.Control.ListenAsync(f.Caller, f.Probe.Descriptor.Id, (session, _) => { delivered.SetResult(session); return Task.CompletedTask; }, stop.Token);
+        var session = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<ServiceAccessException>(() => f.Control.ListenAsync(f.Caller, f.Probe.Descriptor.Id, (_, _) => Task.CompletedTask, default));
+        Assert.Equal(1, f.Probe.Listens); Assert.Equal(0, f.Probe.Connects);
+        await stop.CancelAsync(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => listening);
+        Assert.Equal(ProtocolSessionPhase.Authenticated, session.GetSnapshot().Phase); Assert.Equal(0, f.Probe.Wire.Closes);
+        await f.Host.ShutdownAsync(default); Assert.Equal(1, f.Probe.Wire.Closes);
+    }
+    [Fact]
     public async Task Only_live_owner_exact_confirmation_connects_and_stale_or_foreign_targets_make_zero_calls()
     {
         var f = new Fixture(); await f.Host.InitializeAsync();
@@ -89,7 +144,7 @@ public sealed class ConfirmedConnectionTests
         internal readonly PluginInstanceId Caller = PluginInstanceId.New(); internal readonly Protocol Protocol = new();
         internal readonly Probe Probe = new(); internal readonly SessionDirectoryPlugin SessionControl;
         internal readonly ConfirmedConnectionDispatcher Control; internal PluginRuntimeHost Host;
-        internal Fixture()
+        internal Fixture(bool knownPeer = true)
         {
             var sessions = new MoDi.Sessions.SessionRegistry(PeerId.Parse("local")); var pool = new ConnectionLeasePool(sessions);
             Host = null!; var hub = new TransportRuntime(instance => Host.IsCurrentPlugin(instance));
@@ -99,23 +154,39 @@ public sealed class ConfirmedConnectionTests
             Host = new([new(TransportRuntime.Declaration, () => hub), new(SessionDirectoryPlugin.Declaration, () => SessionControl),
                 new(ConfirmedConnectionDispatcher.Declaration, () => Control),
                 new(manifest, () => Probe, AttachNative: (p, c, t) => hub.AttachAsync(manifest, p, c, t))]);
-            Source = Directory.OpenSource(Probe.Descriptor.Id); Source.Observe("remote", 1, TransportEndpoint.Parse("opaque:target"), "not trusted", PeerId.Parse("remote"));
+            Source = Directory.OpenSource(Probe.Descriptor.Id); Source.Observe("remote", 1, TransportEndpoint.Parse("opaque:target"), "not trusted", knownPeer ? PeerId.Parse("remote") : null);
         }
     }
-    private sealed class Protocol : IProtocolControl, IProtocolPairingControl
+    private sealed class Protocol : IProtocolControl, IProtocolPairingControl, IProtocolAdmissionControl
     {
-        internal string ContractVersion = "0.1.0"; internal bool Available = true; internal bool Invitations, Expired; internal int Reads, IssuerReleases; private readonly ProtocolSessionOwnerTests.Protocol _inner = new();
-        public ProtocolAvailability GetSnapshot() => new("test", "test", "test", Available ? new[] { new ProvidedService(CapabilityId.Parse("protocol.sessions"), ContractVersion) }.Concat(Invitations ? [new ProvidedService(CapabilityId.Parse("protocol.invitations"), ContractVersion)] : []).ToArray() : []);
+        internal string ContractVersion = "0.1.0"; internal bool Available = true, AdmissionAvailable = true; internal bool Invitations, Expired, ForeignAdmission; internal int Reads, IssuerReleases, AdmissionCloses; private readonly ProtocolSessionOwnerTests.Protocol _inner = new();
+        public ProtocolAvailability GetSnapshot() => new("test", "test", "test", Available ? new[] { new ProvidedService(CapabilityId.Parse("protocol.sessions"), ContractVersion), new ProvidedService(CapabilityId.Parse("protocol.admission"), ContractVersion) }.Where(item => AdmissionAvailable || item.CapabilityId.Value != "protocol.admission").Concat(Invitations ? [new ProvidedService(CapabilityId.Parse("protocol.invitations"), ContractVersion)] : []).ToArray() : []);
         public Task<ProtocolInvitationTarget> ReadInvitationAsync(string presentation, CancellationToken token)
         { Reads++; return Task.FromResult(new ProtocolInvitationTarget(PeerId.Parse("remote"), [new(TransportProviderId.Parse("test.wan"), TransportEndpoint.Parse("opaque:target"))], DateTimeOffset.UtcNow.AddMinutes(Expired ? -1 : 1))); }
         public Task<ProtocolInvitationDocument> CreateInvitationAsync(PeerId localPeer, IReadOnlyList<ProtocolInvitationEndpoint> endpoints, DateTimeOffset expiresAt, IResourceScope resources, CancellationToken token)
         { resources.Defer(() => { IssuerReleases++; return ValueTask.CompletedTask; }); return Task.FromResult(new ProtocolInvitationDocument("opaque", expiresAt)); }
+        internal Func<CancellationToken, Task>? BeforeAdmission;
+        public async Task<IProtocolAdmissionLease> AdmitAsync(ProtocolAdmissionBinding binding, IProtocolAdmissionUsage usage, CancellationToken token) {
+            if (BeforeAdmission != null) await BeforeAdmission(token);
+            return new Admission(this, ForeignAdmission ? binding with { ConnectionId = ConnectionId.New() } : binding, usage);
+        }
+        private sealed class Admission(Protocol protocol, ProtocolAdmissionBinding binding, IProtocolAdmissionUsage provisional) : IProtocolAdmissionLease {
+            public ProtocolAdmissionBinding Binding => binding;
+            public PeerId VerifiedPeer => PeerId.Parse("remote");
+            public bool IsCurrent => true;
+            public Task<IProtocolSessionLease> BindSessionAsync(ProtocolSessionBinding final, IProtocolConnectionUsage usage, CancellationToken token) {
+                Assert.False(provisional.IsActive); Assert.Equal(binding.ConnectionId, final.ConnectionId); Assert.Equal(VerifiedPeer, final.ExpectedPeer);
+                return protocol.OpenSessionAsync(final, usage, token);
+            }
+            public Task CloseAsync(CancellationToken token) { protocol.AdmissionCloses++; return Task.CompletedTask; }
+        }
         public bool IsCurrentAuthenticated(ProtocolSessionBinding binding) => _inner.IsCurrentAuthenticated(binding);
         public Task<IProtocolSessionLease> OpenSessionAsync(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, CancellationToken token) => _inner.OpenSessionAsync(binding, usage, token);
     }
-    private sealed class Probe : IPlugin, ITransport, ITransportConnector, ITransportPreparation
+    private sealed class Probe : IPlugin, ITransport, ITransportConnector, ITransportPreparation, ITransportListener
     {
-        public TransportProviderDescriptor Descriptor => Wire.Descriptor; internal ProtocolSessionOwnerTests.Wire Wire = new(); internal int Connects; internal int Preparations; internal Func<CancellationToken, Task>? BeforeReturn;
+        public TransportProviderDescriptor Descriptor => Wire.Descriptor; internal ProtocolSessionOwnerTests.Wire Wire = new(); internal int Connects, Listens; internal int Preparations; internal Func<CancellationToken, Task>? BeforeReturn;
+        public async IAsyncEnumerable<ITransportConnection> AcceptAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) { Listens++; yield return Wire; await Task.Delay(Timeout.Infinite, token); }
         public Task<IReadOnlyList<TransportEndpoint>> PrepareLocalEndpointsAsync(CancellationToken token) { Preparations++; return Task.FromResult<IReadOnlyList<TransportEndpoint>>([TransportEndpoint.Parse("opaque:target")]); }
         public Task InitializeAsync(IPluginContext context, CancellationToken token) => Task.CompletedTask;
         public Task ReleaseAsync(CancellationToken token) => Task.CompletedTask;

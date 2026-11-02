@@ -7,7 +7,7 @@ namespace MoDi.Protocol.Adapter;
 
 /// <summary>Approved binary consumer only. The current artifact has no approved NextCore authentication,
 /// Session/Channel or companion API. No legacy HELLO fallback or application-private wire is created.</summary>
-public sealed class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl, IProtocolPairingControl
+public sealed class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl, IProtocolPairingControl, IProtocolAdmissionControl
 {
     private readonly object _gate = new();
     private readonly ProtocolAvailability _artifact;
@@ -74,6 +74,8 @@ public sealed class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolS
     public Task<ProtocolInvitationDocument> CreateInvitationAsync(App.Contracts.Connectivity.PeerId localPeer,
         IReadOnlyList<ProtocolInvitationEndpoint> endpoints, DateTimeOffset expiresAt, IResourceScope resources, CancellationToken token)
     { token.ThrowIfCancellationRequested(); return Task.FromException<ProtocolInvitationDocument>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")); }
+    public Task<IProtocolAdmissionLease> AdmitAsync(ProtocolAdmissionBinding binding, IProtocolAdmissionUsage usage, CancellationToken token)
+        => Task.FromException<IProtocolAdmissionLease>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION"));
     public Task<ProtocolInvitationTarget> ReadInvitationAsync(string presentation, CancellationToken token)
     { token.ThrowIfCancellationRequested(); return Task.FromException<ProtocolInvitationTarget>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")); }
     public Task ReleaseAsync(CancellationToken cancellationToken) { lock (_gate) _active = false; return Task.CompletedTask; }

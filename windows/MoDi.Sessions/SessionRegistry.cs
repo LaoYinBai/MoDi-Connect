@@ -9,6 +9,7 @@ public sealed class SessionRegistry : ISessionDirectory
 {
     private readonly object _gate = new();
     private readonly PeerId _local;
+    public PeerId LocalPeer => _local;
     private readonly Dictionary<SessionId, SessionHandle> _sessions = [];
     private bool _stopping;
     private readonly SessionUpdateHub _updates;

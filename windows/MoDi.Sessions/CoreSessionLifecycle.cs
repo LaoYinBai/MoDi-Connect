@@ -32,7 +32,8 @@ internal sealed class CoreSessionLifecycle
                 catch (AggregateException) { /* Failure remains in its entry/snapshot; never kill other sessions. */ }
         });
     }
-    internal async Task<ProtocolSessionOwner> OpenAsync(ConnectionLeasePool.ConnectionOwner connection, PeerId peer, CancellationToken token)
+    internal async Task<ProtocolSessionOwner> OpenAsync(ConnectionLeasePool.ConnectionOwner connection, PeerId peer, CancellationToken token,
+        Func<ProtocolSessionBinding, IProtocolConnectionUsage, CancellationToken, Task<IProtocolSessionLease>>? bind = null)
     {
         token.ThrowIfCancellationRequested();
         Entry entry;
@@ -44,7 +45,7 @@ internal sealed class CoreSessionLifecycle
         try
         {
             var session = await ProtocolSessionOwner.OpenAsync(_sessions, connection, peer, _context.InstanceId,
-                _protocolOwner(), _protocol, entry.Scope.Resources, _revoke, token).ConfigureAwait(false);
+                _protocolOwner(), _protocol, entry.Scope.Resources, _revoke, token, bind).ConfigureAwait(false);
             lock (_gate) entry.Session = session;
             if (_sessionAuthenticated != null) await _sessionAuthenticated(session, entry.Scope.Resources, token).ConfigureAwait(false);
             entry.Opened.TrySetResult();

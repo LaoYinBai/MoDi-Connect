@@ -6,7 +6,7 @@ using MoDi.App.Contracts.Protocols;
 namespace MoDi.Sessions;
 
 /// <summary>Core composition exports caller-scoped activity, never transport or session mutation authority.</summary>
-public sealed class SessionDirectoryPlugin(SessionRegistry sessions, ConnectionLeasePool connections, IProtocolControl? protocol = null,
+public sealed partial class SessionDirectoryPlugin(SessionRegistry sessions, ConnectionLeasePool connections, IProtocolControl? protocol = null,
     Func<PluginInstanceId>? protocolOwner = null, Func<ProtocolSessionBinding, CancellationToken, Task>? revokeCompanions = null,
     Func<ProtocolSessionOwner, IResourceScope, CancellationToken, Task>? sessionAuthenticated = null) : IPlugin, IServicePlugin
 {

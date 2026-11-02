@@ -552,6 +552,20 @@ com.modi.connect.core.plugins.TransportProviderId
 com.modi.connect.core.plugins.TransportProviderId$Companion
   public final java.lang.String com.modi.connect.core.plugins.TransportProviderId$Companion.parse-6l5eJns(java.lang.String)
   public final java.lang.String com.modi.connect.core.plugins.TransportProviderId$Companion.tryParse-RN64mVs(java.lang.String)
+com.modi.connect.core.protocols.IProtocolAdmissionControl
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolAdmissionControl.admit(com.modi.connect.core.protocols.ProtocolAdmissionBinding,com.modi.connect.core.protocols.IProtocolAdmissionUsage,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.IProtocolAdmissionLease>)
+com.modi.connect.core.protocols.IProtocolAdmissionLease
+  public abstract boolean com.modi.connect.core.protocols.IProtocolAdmissionLease.isCurrent()
+  public abstract com.modi.connect.core.protocols.ProtocolAdmissionBinding com.modi.connect.core.protocols.IProtocolAdmissionLease.getBinding()
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolAdmissionLease.bindSession(com.modi.connect.core.protocols.ProtocolSessionBinding,com.modi.connect.core.protocols.IProtocolConnectionUsage,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.IProtocolSessionLease>)
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolAdmissionLease.close(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.String com.modi.connect.core.protocols.IProtocolAdmissionLease.getVerifiedPeer-zd3fvDs()
+com.modi.connect.core.protocols.IProtocolAdmissionUsage
+  public abstract boolean com.modi.connect.core.protocols.IProtocolAdmissionUsage.isActive()
+  public abstract com.modi.connect.core.protocols.ProtocolAdmissionBinding com.modi.connect.core.protocols.IProtocolAdmissionUsage.getBinding()
+  public abstract com.modi.connect.core.transports.TransportProviderDescriptor com.modi.connect.core.protocols.IProtocolAdmissionUsage.getDescriptor()
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolAdmissionUsage.send(byte[],kotlin.coroutines.Continuation<? super com.modi.connect.core.transports.TransportSendReceipt>)
+  public abstract kotlinx.coroutines.flow.Flow<byte[]> com.modi.connect.core.protocols.IProtocolAdmissionUsage.receive()
 com.modi.connect.core.protocols.IProtocolCompanionSession
   public abstract com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.IProtocolCompanionSession.getBinding()
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolCompanionSession.sendDecision(com.modi.connect.core.protocols.ProtocolCompanionDecision,kotlin.coroutines.Continuation<? super kotlin.Unit>)
@@ -579,6 +593,21 @@ com.modi.connect.core.protocols.IProtocolSessionLease
   public abstract kotlinx.coroutines.flow.Flow<com.modi.connect.core.protocols.ProtocolSessionSnapshot> com.modi.connect.core.protocols.IProtocolSessionLease.watch()
 com.modi.connect.core.protocols.IProtocolStatus
   public abstract com.modi.connect.core.protocols.ProtocolAvailability com.modi.connect.core.protocols.IProtocolStatus.getSnapshot()
+com.modi.connect.core.protocols.ProtocolAdmissionBinding
+  public boolean com.modi.connect.core.protocols.ProtocolAdmissionBinding.equals(java.lang.Object)
+  public final boolean com.modi.connect.core.protocols.ProtocolAdmissionBinding.component5()
+  public final boolean com.modi.connect.core.protocols.ProtocolAdmissionBinding.getIncoming()
+  public final com.modi.connect.core.protocols.ProtocolAdmissionBinding com.modi.connect.core.protocols.ProtocolAdmissionBinding.copy-ezGOYnw(java.lang.String,java.lang.String,java.util.UUID,long,boolean)
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolAdmissionBinding.component1-zd3fvDs()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolAdmissionBinding.component2-dvh49Kc()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolAdmissionBinding.getExpectedPeer-dvh49Kc()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolAdmissionBinding.getLocalPeer-zd3fvDs()
+  public final java.util.UUID com.modi.connect.core.protocols.ProtocolAdmissionBinding.component3-s2ajHvo()
+  public final java.util.UUID com.modi.connect.core.protocols.ProtocolAdmissionBinding.getConnectionId-s2ajHvo()
+  public final long com.modi.connect.core.protocols.ProtocolAdmissionBinding.component4-YaKnq-g()
+  public final long com.modi.connect.core.protocols.ProtocolAdmissionBinding.getAttemptGeneration-YaKnq-g()
+  public int com.modi.connect.core.protocols.ProtocolAdmissionBinding.hashCode()
+  public java.lang.String com.modi.connect.core.protocols.ProtocolAdmissionBinding.toString()
 com.modi.connect.core.protocols.ProtocolAvailability
   public com.modi.connect.core.protocols.ProtocolAvailability(java.lang.String,java.lang.String,java.lang.String,java.util.List<com.modi.connect.core.plugins.ProvidedService>,com.modi.connect.core.plugins.PluginFailure)
   public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.protocols.ProtocolAvailability.getFailure()
@@ -823,11 +852,11 @@ com.modi.connect.core.transports.TransportConnectRequest
   public boolean com.modi.connect.core.transports.TransportConnectRequest.equals(java.lang.Object)
   public final com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.TransportConnectRequest.component3()
   public final com.modi.connect.core.transports.ConnectionIntent com.modi.connect.core.transports.TransportConnectRequest.getIntent()
-  public final com.modi.connect.core.transports.TransportConnectRequest com.modi.connect.core.transports.TransportConnectRequest.copy-HpKOWyI(java.lang.String,java.lang.String,com.modi.connect.core.transports.ConnectionIntent,long)
-  public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.component1-zd3fvDs()
+  public final com.modi.connect.core.transports.TransportConnectRequest com.modi.connect.core.transports.TransportConnectRequest.copy-x-KX3Jw(java.lang.String,java.lang.String,com.modi.connect.core.transports.ConnectionIntent,long)
+  public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.component1-dvh49Kc()
   public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.component2-EqmiSpg()
   public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.getEndpoint-EqmiSpg()
-  public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.getExpectedPeer-zd3fvDs()
+  public final java.lang.String com.modi.connect.core.transports.TransportConnectRequest.getExpectedPeer-dvh49Kc()
   public final long com.modi.connect.core.transports.TransportConnectRequest.component4-YaKnq-g()
   public final long com.modi.connect.core.transports.TransportConnectRequest.getGeneration-YaKnq-g()
   public int com.modi.connect.core.transports.TransportConnectRequest.hashCode()

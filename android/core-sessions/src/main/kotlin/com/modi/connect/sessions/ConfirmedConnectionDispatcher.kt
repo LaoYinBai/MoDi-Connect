@@ -5,6 +5,7 @@ import com.modi.connect.core.plugins.*
 import com.modi.connect.core.protocols.*
 import com.modi.connect.core.transports.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -24,13 +25,14 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     private fun require(caller: PluginInstanceId, id: UUID): ConfirmedPeerTarget {
         if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         val target = peers.getSnapshot().targets.singleOrNull { it.confirmationId == id && it.ownerId == caller && it.availability == TargetAvailability.Available }
-        if (target?.expectedPeer == null) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        if (target == null) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         return target
     }
     suspend fun connect(caller: PluginInstanceId, confirmation: UUID): ProtocolSessionOwner {
-        currentCoroutineContext().ensureActive(); val target = require(caller, confirmation); val expectedPeer = checkNotNull(target.expectedPeer); val status = protocol.getSnapshot()
+        currentCoroutineContext().ensureActive(); val target = require(caller, confirmation); val expectedPeer = target.expectedPeer; val status = protocol.getSnapshot()
         if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
             throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
+        if (expectedPeer == null) sessions.requireAdmission()
         val call = synchronized(gate) {
             if (closing || resources == null || pending.size >= 128 || confirmation in pending) throw ServiceAccessException(PluginFailureCode.Unavailable)
             resources!!.createChild().also { pending[confirmation] = it }
@@ -45,8 +47,12 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
                         ConnectionIntent.ExplicitTarget, ExecutionGeneration.from(generation.incrementAndGet())))
                     currentCoroutineContext().ensureActive()
                     if (require(caller, confirmation) != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
-                    registered = pool.register(expectedPeer, wire)
-                    opened = sessions.openRegisteredConnection(registered, expectedPeer)
+                    if (expectedPeer != null) {
+                        registered = pool.register(expectedPeer, wire)
+                        opened = sessions.openRegisteredConnection(registered, expectedPeer)
+                    } else {
+                        opened = sessions.admitConnection(wire, null, ExecutionGeneration.from(generation.incrementAndGet()), false)
+                    }
                     currentCoroutineContext().ensureActive()
                     if (require(caller, confirmation) != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
                     result = opened
@@ -91,6 +97,46 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     suspend fun createInvitation(caller: PluginInstanceId, localPeer: com.modi.connect.core.connectivity.PeerId,
         endpoints: List<ProtocolInvitationEndpoint>): OwnedInvitation =
         (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).create(caller, localPeer, endpoints)
+    private val listeners = mutableSetOf<TransportProviderId>()
+    private val listenerFailures = ArrayDeque<PluginFailure>()
+    fun getListenerFailures(): List<PluginFailure> = synchronized(gate) { listenerFailures.toList() }
+    /** Explicit native listener authorization, never passive discovery. Transferred Sessions have independent owners. */
+    suspend fun listen(caller: PluginInstanceId, provider: TransportProviderId, onSession: suspend (ProtocolSessionOwner) -> Unit) {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        sessions.requireAdmission()
+        val id = UUID.randomUUID()
+        val call = synchronized(gate) {
+            if (closing || resources == null || pending.size >= 128 || !listeners.add(provider)) throw ServiceAccessException(PluginFailureCode.Unavailable)
+            try { resources!!.createChild().also { pending[id] = it } } catch (error: Throwable) { listeners.remove(provider); throw error }
+        }
+        try {
+            val work = call.resources.launch {
+                transports.accept(provider).collect { wire ->
+                    var session: ProtocolSessionOwner? = null
+                    try {
+                        if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                        session = sessions.admitConnection(wire, null, ExecutionGeneration.from(generation.incrementAndGet()), true)
+                        currentCoroutineContext().ensureActive()
+                        if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                        onSession(session)
+                    } catch (error: Throwable) {
+                        withContext(NonCancellable) { if (session != null) session.close() else wire.close() }
+                        currentCoroutineContext().ensureActive()
+                        if (error is CoreSessionCleanupException || !isCurrentCaller(caller)) throw error
+                        synchronized(gate) {
+                            if (listenerFailures.size == 32) listenerFailures.removeFirst()
+                            listenerFailures.addLast(PluginFailure(PluginFailureCode.Unauthorized, "identity-admission:${error.javaClass.simpleName}"))
+                        }
+                    }
+                }
+            }
+            work.awaitCompletion()
+        } finally {
+            withContext(NonCancellable) { call.release() }
+            synchronized(gate) { pending.remove(id); listeners.remove(provider) }
+        }
+    }
     override suspend fun release() {
         val calls = synchronized(gate) { closing = true; pending.values.toList() }
         val errors = mutableListOf<Throwable>()

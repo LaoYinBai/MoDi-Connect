@@ -1,0 +1,59 @@
+using MoDi.App.Contracts.Connectivity;
+using MoDi.App.Contracts.Plugins;
+using MoDi.App.Contracts.Protocols;
+using MoDi.App.Contracts.Transports;
+
+namespace MoDi.Sessions;
+
+public sealed partial class SessionDirectoryPlugin
+{
+    public PeerId LocalPeer => sessions.LocalPeer;
+    /// <summary>Native authorized dispatcher only. Protocol proves identity before any two-party topology is allocated.
+    /// Caller owns wire cleanup until registration; cleanup failure is never reinterpreted as success.</summary>
+    public async Task<ProtocolSessionOwner> AdmitConnectionAsync(ITransportConnection wire, PeerId? expectedPeer,
+        ExecutionGeneration generation, bool incoming, CancellationToken token)
+    {
+        var profile = RequireAdmission(); token.ThrowIfCancellationRequested();
+        var binding = new ProtocolAdmissionBinding(LocalPeer, expectedPeer, wire.Id, generation, incoming);
+        var usage = new ProtocolAdmissionUsage(wire, binding);
+        IProtocolAdmissionLease? admission = null; ConnectionLeasePool.ConnectionOwner? registered = null;
+        ProtocolSessionOwner? opened = null;
+        try {
+            var evidence = await profile.AdmitAsync(binding, usage, token).ConfigureAwait(false);
+            if (evidence.Binding != binding) throw new InvalidDataException("Foreign admission handle grants no release authority");
+            admission = evidence;
+            token.ThrowIfCancellationRequested();
+            if (admission.Binding != binding || !admission.IsCurrent || !PeerId.TryParse(admission.VerifiedPeer.Value, out _) ||
+                admission.VerifiedPeer.Value.Any(char.IsControl) || admission.VerifiedPeer == LocalPeer ||
+                (expectedPeer != null && admission.VerifiedPeer != expectedPeer)) throw new InvalidDataException("Protocol admission identity/binding mismatch");
+            await usage.QuiesceAsync().ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (!admission.IsCurrent) throw new InvalidDataException("Protocol admission revoked before binding");
+            registered = connections.Register(admission.VerifiedPeer, wire);
+            opened = await (_lifecycle ?? throw new ServiceAccessException(PluginFailureCode.Unavailable))
+                .OpenAsync(registered, admission.VerifiedPeer, token, admission.BindSessionAsync).ConfigureAwait(false);
+            await admission.CloseAsync(default).ConfigureAwait(false); admission = null;
+            return opened;
+        } catch (Exception opening) {
+            var failures = new List<Exception> { opening };
+            if (admission != null) try { await admission.CloseAsync(default).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
+            try {
+                if (opened != null) await opened.CloseAsync(default).ConfigureAwait(false);
+                else if (registered != null) await registered.RevokeAsync(new(PluginFailureCode.Unavailable, "Protocol admission failed"), default).ConfigureAwait(false);
+                else await wire.CloseAsync(default).ConfigureAwait(false);
+            } catch (Exception error) { failures.Add(error); }
+            try { await usage.QuiesceAsync().ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
+            if (failures.Count > 1) throw new AggregateException(failures);
+            throw;
+        }
+    }
+    public IProtocolAdmissionControl RequireAdmission()
+    {
+        var status = protocol?.GetSnapshot();
+        if (protocol is not IProtocolAdmissionControl profile || status?.Failure != null || status == null ||
+            !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.admission" && item.ContractVersion == "0.1.0") ||
+            !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions" && item.ContractVersion == "0.1.0"))
+            throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION");
+        return profile;
+    }
+}

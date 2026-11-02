@@ -17,7 +17,7 @@ class P2pUdpConnector internal constructor(private val maximumSendBytes: Int, pr
         val produced = java.util.concurrent.atomic.AtomicReference<ITransportConnection?>()
         try {
             return withContext(Dispatchers.IO) {
-                ensureActive(); require(PeerId.tryParse(request.expectedPeer.value) != null && request.expectedPeer.value.none(Char::isISOControl) && request.generation.value > 0)
+                ensureActive(); require((request.expectedPeer == null || (PeerId.tryParse(request.expectedPeer!!.value) != null && request.expectedPeer!!.value.none(Char::isISOControl))) && (request.intent != ConnectionIntent.TrustedReconnect || request.expectedPeer != null) && request.generation.value > 0)
                 val endpoint = P2pEndpoint.parse(request.endpoint.value); val socket = createSocket()
                 try {
                     socket.connect(endpoint)

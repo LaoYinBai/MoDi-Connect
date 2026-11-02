@@ -20,7 +20,7 @@ data class TransportProviderDescriptor(
 data class TransportObservation(val endpoint: TransportEndpoint, val displayName: String?)
 
 /** Host must check authorization before dispatch; intent is diagnostic, not an access token. */
-data class TransportConnectRequest(val expectedPeer: PeerId, val endpoint: TransportEndpoint,
+data class TransportConnectRequest(val expectedPeer: PeerId?, val endpoint: TransportEndpoint,
     val intent: ConnectionIntent, val generation: ExecutionGeneration)
 
 interface ITransport { val descriptor: TransportProviderDescriptor }

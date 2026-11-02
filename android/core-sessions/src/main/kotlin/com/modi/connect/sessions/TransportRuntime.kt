@@ -66,7 +66,7 @@ class TransportRuntime(private val isCurrentPlugin: (PluginInstanceId) -> Boolea
         } finally { withContext(NonCancellable) { call.release() } }
     }
     suspend fun connect(provider: TransportProviderId, request: TransportConnectRequest): ITransportConnection {
-        require(request.generation.value > 0 && request.expectedPeer.value.isNotBlank() && request.endpoint.value.isNotBlank())
+        require(request.generation.value > 0 && (request.expectedPeer == null || request.expectedPeer!!.value.isNotBlank()) && (request.intent != ConnectionIntent.TrustedReconnect || request.expectedPeer != null) && request.endpoint.value.isNotBlank())
         val entry = require(provider); val connector = entry.plugin as? ITransportConnector ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
         val call = entry.scope.resources.createChild(); var result: ITransportConnection? = null
         try {

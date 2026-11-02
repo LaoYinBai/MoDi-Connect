@@ -28,7 +28,7 @@ public sealed record TransportObservation(TransportEndpoint Endpoint, string? Di
 /// Host supplies an already selected target. Intent is diagnostic, not a permission token;
 /// the host must verify its authorization before dispatching. No address-family/LAN assumption.
 /// </summary>
-public sealed record TransportConnectRequest(PeerId ExpectedPeer, TransportEndpoint Endpoint,
+public sealed record TransportConnectRequest(PeerId? ExpectedPeer, TransportEndpoint Endpoint,
     ConnectionIntent Intent, ExecutionGeneration Generation);
 
 public interface ITransport

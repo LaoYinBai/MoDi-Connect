@@ -26,11 +26,12 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
     companion object {
         suspend fun open(sessions: SessionRegistry, connection: ConnectionLeasePool.ConnectionOwner, remote: PeerId,
             sessionOwner: PluginInstanceId, protocolOwner: PluginInstanceId, protocol: IProtocolControl, resources: IResourceScope,
-            revokeCompanions: suspend (ProtocolSessionBinding) -> Unit): ProtocolSessionOwner {
+            revokeCompanions: suspend (ProtocolSessionBinding) -> Unit,
+            bind: (suspend (ProtocolSessionBinding, IProtocolConnectionUsage) -> IProtocolSessionLease)? = null): ProtocolSessionOwner {
             currentCoroutineContext().ensureActive()
             val owner = ProtocolSessionOwner(sessions.open(remote, sessionOwner), connection, protocol, revokeCompanions)
             val task = synchronized(owner.gate) {
-                owner.operation { owner.openCore(connection, protocolOwner, resources) }.also { owner.opening = it }
+                owner.operation { owner.openCore(connection, protocolOwner, resources, bind) }.also { owner.opening = it }
             }
             try {
                 task.start(); task.await()
@@ -61,12 +62,13 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
         val handle = lifetime.invokeOnCompletion { cancel(CancellationException("Protocol session closing")) }
         try { ensureActive(); body() } finally { handle.dispose() }
     }
-    private suspend fun openCore(connection: ConnectionLeasePool.ConnectionOwner, protocolOwner: PluginInstanceId, resources: IResourceScope) = owned {
+    private suspend fun openCore(connection: ConnectionLeasePool.ConnectionOwner, protocolOwner: PluginInstanceId, resources: IResourceScope,
+        bind: (suspend (ProtocolSessionBinding, IProtocolConnectionUsage) -> IProtocolSessionLease)?) = owned {
         val use = connection.acquireProtocolUsage(resources, session, protocolOwner)
         synchronized(gate) { bytes = use }
         resources.defer { close() } // LIFO before byte release.
         currentCoroutineContext().ensureActive()
-        val active = protocol.openSession(use.binding, use)
+        val active = if (bind != null) bind(use.binding, use) else protocol.openSession(use.binding, use)
         synchronized(gate) { lease = active }
         val snapshot = active.getSnapshot()
         check(snapshot.binding == use.binding && snapshot.phase == ProtocolSessionPhase.Authenticated && protocol.isCurrentAuthenticated(use.binding)) {
@@ -82,7 +84,7 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
         if (closing != null) return@synchronized ProtocolSessionSnapshot(use.binding, ProtocolSessionPhase.Closing, emptyList())
         val snapshot = lease?.getSnapshot()
         if (snapshot == null || snapshot.binding != use.binding) return@synchronized ProtocolSessionSnapshot(use.binding, ProtocolSessionPhase.Authenticating, emptyList())
-        if (snapshot.phase == ProtocolSessionPhase.Authenticated && !protocol.isCurrentAuthenticated(use.binding))
+        if (snapshot.phase == ProtocolSessionPhase.Authenticated && (!use.isActive || !protocol.isCurrentAuthenticated(use.binding)))
             return@synchronized ProtocolSessionSnapshot(use.binding, ProtocolSessionPhase.Revoked, emptyList(), PluginFailure(PluginFailureCode.Unauthorized, "Protocol authority revoked"))
         ProtocolSessionSnapshot(snapshot.binding, snapshot.phase, snapshot.peerCapabilities, snapshot.failure)
     }

@@ -73,7 +73,8 @@ public sealed class TransportRuntime(Func<PluginInstanceId, bool> isCurrentPlugi
     }
     public async Task<ITransportConnection> ConnectAsync(TransportProviderId provider, TransportConnectRequest request, CancellationToken token)
     {
-        if (request.Generation.Value <= 0 || !Enum.IsDefined(request.Intent) || string.IsNullOrWhiteSpace(request.ExpectedPeer.Value) ||
+        if (request.Generation.Value <= 0 || !Enum.IsDefined(request.Intent) || (request.ExpectedPeer is { } peer && string.IsNullOrWhiteSpace(peer.Value)) ||
+            (request.Intent == ConnectionIntent.TrustedReconnect && request.ExpectedPeer == null) ||
             string.IsNullOrWhiteSpace(request.Endpoint.Value)) throw new ArgumentException("Invalid explicit transport request");
         var entry = Require(provider);
         if (entry.Plugin is not ITransportConnector connector) throw new ServiceAccessException(PluginFailureCode.Unavailable);

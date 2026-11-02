@@ -26,13 +26,14 @@ public sealed partial class ProtocolSessionOwner
 
     public static async Task<ProtocolSessionOwner> OpenAsync(SessionRegistry sessions, ConnectionLeasePool.ConnectionOwner connection,
         PeerId remote, PluginInstanceId sessionOwner, PluginInstanceId protocolOwner, IProtocolControl protocol, IResourceScope resources,
-        Func<ProtocolSessionBinding, CancellationToken, Task> revokeCompanions, CancellationToken cancellationToken)
+        Func<ProtocolSessionBinding, CancellationToken, Task> revokeCompanions, CancellationToken cancellationToken,
+        Func<ProtocolSessionBinding, IProtocolConnectionUsage, CancellationToken, Task<IProtocolSessionLease>>? bind = null)
     {
         ArgumentNullException.ThrowIfNull(sessions); ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(protocol); ArgumentNullException.ThrowIfNull(resources); ArgumentNullException.ThrowIfNull(revokeCompanions);
         cancellationToken.ThrowIfCancellationRequested();
         var owner = new ProtocolSessionOwner(sessions.Open(remote, sessionOwner), connection, protocol, revokeCompanions);
-        lock (owner._gate) owner._opening = Task.Run(() => owner.OpenCoreAsync(connection, protocolOwner, resources, cancellationToken));
+        lock (owner._gate) owner._opening = Task.Run(() => owner.OpenCoreAsync(connection, protocolOwner, resources, cancellationToken, bind));
         try { await owner._opening.ConfigureAwait(false); lock (owner._gate) if (owner._closing) throw new InvalidOperationException("Session was revoked during initialization"); return owner; }
         catch (Exception opening)
         {
@@ -42,7 +43,8 @@ public sealed partial class ProtocolSessionOwner
         }
     }
     private async Task OpenCoreAsync(ConnectionLeasePool.ConnectionOwner connection, PluginInstanceId protocolOwner,
-        IResourceScope resources, CancellationToken caller)
+        IResourceScope resources, CancellationToken caller,
+        Func<ProtocolSessionBinding, IProtocolConnectionUsage, CancellationToken, Task<IProtocolSessionLease>>? bind)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller, _lifetime.Token);
         linked.Token.ThrowIfCancellationRequested();
@@ -50,7 +52,7 @@ public sealed partial class ProtocolSessionOwner
         lock (_gate) _bytes = bytes;
         resources.Defer(() => new ValueTask(CloseAsync(CancellationToken.None))); // LIFO before byte release.
         linked.Token.ThrowIfCancellationRequested();
-        var lease = await _protocol.OpenSessionAsync(bytes.Binding, bytes, linked.Token).ConfigureAwait(false);
+        var lease = await (bind ?? _protocol.OpenSessionAsync)(bytes.Binding, bytes, linked.Token).ConfigureAwait(false);
         lock (_gate) _lease = lease;
         var snapshot = lease.GetSnapshot();
         if (snapshot.Binding != bytes.Binding || snapshot.Phase != ProtocolSessionPhase.Authenticated || !_protocol.IsCurrentAuthenticated(bytes.Binding))
@@ -68,7 +70,7 @@ public sealed partial class ProtocolSessionOwner
             if (_closing) return new(_bytes.Binding, ProtocolSessionPhase.Closing, []);
             var snapshot = _lease?.GetSnapshot();
             if (snapshot == null || snapshot.Binding != _bytes.Binding) return new(_bytes.Binding, ProtocolSessionPhase.Authenticating, []);
-            if (snapshot.Phase == ProtocolSessionPhase.Authenticated && !_protocol.IsCurrentAuthenticated(_bytes.Binding))
+            if (snapshot.Phase == ProtocolSessionPhase.Authenticated && (!_bytes.IsActive || !_protocol.IsCurrentAuthenticated(_bytes.Binding)))
                 return new(_bytes.Binding, ProtocolSessionPhase.Revoked, [], new(PluginFailureCode.Unauthorized, "Protocol authority revoked"));
             // Detach foreign collections. Only approved binary state/live authority can report Authenticated.
             return snapshot with { PeerCapabilities = Array.AsReadOnly(snapshot.PeerCapabilities.ToArray()) };
@@ -105,7 +107,8 @@ public sealed partial class ProtocolSessionOwner
         { lock (_gate) _failure = new(PluginFailureCode.InternalFailure, "protocol-state:" + error.GetType().Name); _ = CloseAsync(CancellationToken.None); }
         // Never await our own close here: the retained close task joins this observer.
     }
-    public Task CloseAsync(CancellationToken cancellationToken)
+    public Task CloseAsync(CancellationToken cancellationToken,
+        Func<ProtocolSessionBinding, IProtocolConnectionUsage, CancellationToken, Task<IProtocolSessionLease>>? bind = null)
     {
         Task operation;
         lock (_gate) { _closing = true; operation = _close ??= Task.Run(CloseCoreAsync); }

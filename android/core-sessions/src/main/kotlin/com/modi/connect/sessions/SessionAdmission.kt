@@ -1,0 +1,54 @@
+package com.modi.connect.sessions
+
+import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.plugins.*
+import com.modi.connect.core.protocols.*
+import com.modi.connect.core.transports.*
+import kotlinx.coroutines.*
+
+internal fun requireAdmission(protocol: IProtocolControl?): IProtocolAdmissionControl {
+    val status = protocol?.getSnapshot()
+    if (protocol !is IProtocolAdmissionControl || status?.failure != null || status == null ||
+        status.supportedFeatures.none { it.capabilityId.value == "protocol.admission" && it.contractVersion == "0.1.0" } ||
+        status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
+        throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION")
+    return protocol
+}
+
+/** Native authorized consumer: no topology until approved identity evidence; no app-side wire/crypto. */
+internal suspend fun admitConnection(localPeer: PeerId, protocol: IProtocolControl?, pool: ConnectionLeasePool,
+    lifecycle: CoreSessionLifecycle, wire: ITransportConnection, expectedPeer: PeerId?, generation: ExecutionGeneration,
+    incoming: Boolean): ProtocolSessionOwner {
+    val profile = requireAdmission(protocol); currentCoroutineContext().ensureActive()
+    val binding = ProtocolAdmissionBinding(localPeer, expectedPeer, wire.id, generation, incoming)
+    val usage = ProtocolAdmissionUsage(wire, binding)
+    var admission: IProtocolAdmissionLease? = null; var registered: ConnectionLeasePool.ConnectionOwner? = null
+    var opened: ProtocolSessionOwner? = null
+    try {
+        val evidence = profile.admit(binding, usage)
+        require(evidence.binding == binding) { "Foreign admission handle grants no release authority" }; admission = evidence
+        currentCoroutineContext().ensureActive()
+        require(evidence.binding == binding && evidence.isCurrent && PeerId.tryParse(evidence.verifiedPeer.value) != null &&
+            evidence.verifiedPeer.value.none(Char::isISOControl) && evidence.verifiedPeer != localPeer &&
+            (expectedPeer == null || evidence.verifiedPeer == expectedPeer)) { "Protocol admission identity/binding mismatch" }
+        usage.quiesce(); currentCoroutineContext().ensureActive()
+        check(evidence.isCurrent) { "Protocol admission revoked before binding" }
+        val connection = pool.register(evidence.verifiedPeer, wire); registered = connection
+        val session = lifecycle.open(connection, evidence.verifiedPeer, evidence::bindSession); opened = session
+        evidence.close(); admission = null
+        return session
+    } catch (opening: Throwable) {
+        withContext(NonCancellable) {
+            val failures = mutableListOf<Throwable>(opening)
+            admission?.let { try { it.close() } catch (error: Throwable) { failures.add(error) } }
+            try {
+                if (opened != null) opened.close()
+                else if (registered != null) registered.revoke(PluginFailure(PluginFailureCode.Unavailable, "Protocol admission failed"))
+                else wire.close()
+            } catch (error: Throwable) { failures.add(error) }
+            try { usage.quiesce() } catch (error: Throwable) { failures.add(error) }
+            if (failures.size > 1) throw CoreSessionCleanupException(failures)
+        }
+        throw opening
+    }
+}

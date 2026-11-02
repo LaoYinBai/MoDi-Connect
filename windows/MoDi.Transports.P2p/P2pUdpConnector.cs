@@ -19,7 +19,8 @@ public sealed class P2pUdpConnector : ITransport, ITransportConnector
     public Task<ITransportConnection> ConnectAsync(TransportConnectRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request); cancellationToken.ThrowIfCancellationRequested();
-        if (!PeerId.TryParse(request.ExpectedPeer.Value, out _) || request.ExpectedPeer.Value.Any(char.IsControl) ||
+        if ((request.ExpectedPeer is { } peer && (!PeerId.TryParse(peer.Value, out _) || peer.Value.Any(char.IsControl))) ||
+            (request.Intent == ConnectionIntent.TrustedReconnect && request.ExpectedPeer == null) ||
             request.Generation.Value <= 0 || !Enum.IsDefined(request.Intent)) throw new ArgumentException("Invalid target request");
         var endpoint = P2pEndpoint.Parse(request.Endpoint.Value);
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);

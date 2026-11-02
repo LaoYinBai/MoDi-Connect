@@ -23,7 +23,8 @@ public sealed class UsbAdbConnector : ITransport, ITransportConnector
     public static (string Serial, int Port) ValidateTarget(TransportConnectRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!PeerId.TryParse(request.ExpectedPeer.Value, out _) || request.ExpectedPeer.Value.Any(char.IsControl) ||
+        if ((request.ExpectedPeer is { } peer && (!PeerId.TryParse(peer.Value, out _) || peer.Value.Any(char.IsControl))) ||
+            (request.Intent == ConnectionIntent.TrustedReconnect && request.ExpectedPeer == null) ||
             request.Generation.Value <= 0 || !Enum.IsDefined(request.Intent)) throw new ArgumentException("Invalid target request");
         var match = Target.Match(request.Endpoint.Value ?? string.Empty);
         if (!match.Success || !int.TryParse(match.Groups[2].Value, out var port) || port > 65535) throw new ArgumentException("Exact confirmed adb://serial/tcp/port required");

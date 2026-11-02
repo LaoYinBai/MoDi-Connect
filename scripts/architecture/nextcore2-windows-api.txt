@@ -695,6 +695,26 @@ MoDi.App.Contracts.Plugins.TransportProviderId
   Method System.String ToString()
   Method System.String get_Value()
   Property System.String Value
+MoDi.App.Contracts.Protocols.IProtocolAdmissionControl
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.IProtocolAdmissionLease] AdmitAsync(MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding, MoDi.App.Contracts.Protocols.IProtocolAdmissionUsage, System.Threading.CancellationToken)
+MoDi.App.Contracts.Protocols.IProtocolAdmissionLease
+  Method Boolean get_IsCurrent()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_VerifiedPeer()
+  Method MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding get_Binding()
+  Method System.Threading.Tasks.Task CloseAsync(System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.IProtocolSessionLease] BindSessionAsync(MoDi.App.Contracts.Protocols.ProtocolSessionBinding, MoDi.App.Contracts.Protocols.IProtocolConnectionUsage, System.Threading.CancellationToken)
+  Property Boolean IsCurrent
+  Property MoDi.App.Contracts.Connectivity.PeerId VerifiedPeer
+  Property MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding Binding
+MoDi.App.Contracts.Protocols.IProtocolAdmissionUsage
+  Method Boolean get_IsActive()
+  Method MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding get_Binding()
+  Method MoDi.App.Contracts.Transports.TransportProviderDescriptor get_Descriptor()
+  Method System.Collections.Generic.IAsyncEnumerable`1[System.ReadOnlyMemory`1[System.Byte]] ReceiveAsync(System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Transports.TransportSendReceipt] SendAsync(System.ReadOnlyMemory`1[System.Byte], System.Threading.CancellationToken)
+  Property Boolean IsActive
+  Property MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding Binding
+  Property MoDi.App.Contracts.Transports.TransportProviderDescriptor Descriptor
 MoDi.App.Contracts.Protocols.IProtocolCompanionSession
   Method MoDi.App.Contracts.Protocols.ProtocolSessionBinding get_Binding()
   Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Protocols.ProtocolCompanionEvent] ReceiveEventsAsync(System.Threading.CancellationToken)
@@ -727,6 +747,31 @@ MoDi.App.Contracts.Protocols.IProtocolSessionLease
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelLease] OpenChannelAsync(MoDi.App.Contracts.Plugins.PluginInstanceId, MoDi.App.Contracts.Plugins.BusinessInstanceRequest, MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, MoDi.App.Contracts.Plugins.IResourceScope, System.Threading.CancellationToken)
 MoDi.App.Contracts.Protocols.IProtocolStatus
   Method MoDi.App.Contracts.Protocols.ProtocolAvailability GetSnapshot()
+MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId], MoDi.App.Contracts.Plugins.ConnectionId, MoDi.App.Contracts.Plugins.ExecutionGeneration, Boolean)
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_Incoming()
+  Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding, MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding, MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_LocalPeer()
+  Method MoDi.App.Contracts.Plugins.ConnectionId get_ConnectionId()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_AttemptGeneration()
+  Method MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding <Clone>$()
+  Method System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] get_ExpectedPeer()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, MoDi.App.Contracts.Plugins.ConnectionId ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef, Boolean ByRef)
+  Method Void set_AttemptGeneration(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_ConnectionId(MoDi.App.Contracts.Plugins.ConnectionId)
+  Method Void set_ExpectedPeer(System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_Incoming(Boolean)
+  Method Void set_LocalPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Property Boolean Incoming
+  Property MoDi.App.Contracts.Connectivity.PeerId LocalPeer
+  Property MoDi.App.Contracts.Plugins.ConnectionId ConnectionId
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration AttemptGeneration
+  Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ExpectedPeer
 MoDi.App.Contracts.Protocols.ProtocolAvailability
   Constructor Void .ctor(System.String, System.String, System.String, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService], MoDi.App.Contracts.Plugins.PluginFailure)
   Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolAvailability)
@@ -1121,27 +1166,27 @@ MoDi.App.Contracts.Transports.ITransportListener
 MoDi.App.Contracts.Transports.ITransportPreparation
   Method System.Threading.Tasks.Task`1[System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.TransportEndpoint]] PrepareLocalEndpointsAsync(System.Threading.CancellationToken)
 MoDi.App.Contracts.Transports.TransportConnectRequest
-  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Connectivity.TransportEndpoint, MoDi.App.Contracts.Transports.ConnectionIntent, MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Constructor Void .ctor(System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId], MoDi.App.Contracts.Connectivity.TransportEndpoint, MoDi.App.Contracts.Transports.ConnectionIntent, MoDi.App.Contracts.Plugins.ExecutionGeneration)
   Method Boolean Equals(MoDi.App.Contracts.Transports.TransportConnectRequest)
   Method Boolean Equals(System.Object)
   Method Boolean op_Equality(MoDi.App.Contracts.Transports.TransportConnectRequest, MoDi.App.Contracts.Transports.TransportConnectRequest)
   Method Boolean op_Inequality(MoDi.App.Contracts.Transports.TransportConnectRequest, MoDi.App.Contracts.Transports.TransportConnectRequest)
   Method Int32 GetHashCode()
-  Method MoDi.App.Contracts.Connectivity.PeerId get_ExpectedPeer()
   Method MoDi.App.Contracts.Connectivity.TransportEndpoint get_Endpoint()
   Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
   Method MoDi.App.Contracts.Transports.ConnectionIntent get_Intent()
   Method MoDi.App.Contracts.Transports.TransportConnectRequest <Clone>$()
+  Method System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] get_ExpectedPeer()
   Method System.String ToString()
-  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, MoDi.App.Contracts.Connectivity.TransportEndpoint ByRef, MoDi.App.Contracts.Transports.ConnectionIntent ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef)
+  Method Void Deconstruct(System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, MoDi.App.Contracts.Connectivity.TransportEndpoint ByRef, MoDi.App.Contracts.Transports.ConnectionIntent ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef)
   Method Void set_Endpoint(MoDi.App.Contracts.Connectivity.TransportEndpoint)
-  Method Void set_ExpectedPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_ExpectedPeer(System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId])
   Method Void set_Generation(MoDi.App.Contracts.Plugins.ExecutionGeneration)
   Method Void set_Intent(MoDi.App.Contracts.Transports.ConnectionIntent)
-  Property MoDi.App.Contracts.Connectivity.PeerId ExpectedPeer
   Property MoDi.App.Contracts.Connectivity.TransportEndpoint Endpoint
   Property MoDi.App.Contracts.Plugins.ExecutionGeneration Generation
   Property MoDi.App.Contracts.Transports.ConnectionIntent Intent
+  Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ExpectedPeer
 MoDi.App.Contracts.Transports.TransportConnectionState
   Field Int32 value__
   Field MoDi.App.Contracts.Transports.TransportConnectionState Closed

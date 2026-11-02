@@ -7,7 +7,8 @@ import java.util.Collections
 import java.util.UUID
 
 /** Core-owned two-party topology. Never opens a transport, authenticates a claim or starts business work. */
-class SessionRegistry(private val local: PeerId) : ISessionDirectory {
+class SessionRegistry(val localPeer: PeerId) : ISessionDirectory {
+    private val local get() = localPeer
     private val gate = Any()
     private val sessions = linkedMapOf<SessionId, SessionHandle>()
     private var stopping = false

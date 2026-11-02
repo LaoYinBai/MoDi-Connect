@@ -17,7 +17,8 @@ public sealed class WindowsP2pPlatformTests
         var api = new Native(); var plugin = new WindowsP2pTransportPlugin(api); var host = new PluginRuntimeHost([new(P2pTransportPlugin.Declaration, () => plugin)]);
         await host.InitializeAsync(); Assert.Equal(0, api.Connects);
         var endpoint = Assert.Single(await plugin.DiscoverAsync(default)).Endpoint; Assert.Equal(0, api.Connects);
-        await Assert.ThrowsAsync<ArgumentException>(() => plugin.ConnectAsync(Request(endpoint) with { ExpectedPeer = default }, default)); Assert.Equal(0, api.Connects);
+        await Assert.ThrowsAsync<ArgumentException>(() => plugin.ConnectAsync(Request(endpoint) with { ExpectedPeer = default(PeerId) }, default)); Assert.Equal(0, api.Connects);
+        await Assert.ThrowsAsync<ArgumentException>(() => plugin.ConnectAsync(Request(endpoint) with { ExpectedPeer = null, Intent = ConnectionIntent.TrustedReconnect }, default)); Assert.Equal(0, api.Connects);
         using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)); var port = ((IPEndPoint)receiver.Client.LocalEndPoint!).Port;
         var selected = TransportEndpoint.Parse(endpoint.Value.Replace("/udp/12345", "/udp/" + port));
         var wire = await plugin.ConnectAsync(Request(selected), default); Assert.Equal("exact-native-device", api.Selected);

@@ -28,14 +28,15 @@ internal class CoreSessionLifecycle(private val sessions: SessionRegistry, priva
             }
         }
     }
-    suspend fun open(connection: ConnectionLeasePool.ConnectionOwner, peer: PeerId): ProtocolSessionOwner {
+    suspend fun open(connection: ConnectionLeasePool.ConnectionOwner, peer: PeerId,
+        bind: (suspend (ProtocolSessionBinding, IProtocolConnectionUsage) -> IProtocolSessionLease)? = null): ProtocolSessionOwner {
         currentCoroutineContext().ensureActive()
         val entry = synchronized(gate) {
             if (closing || entries.size >= 128) throw ServiceAccessException(PluginFailureCode.Unavailable)
             Entry(context.resources.createChild()).also { entries[it.id] = it }
         }
         try {
-            val owner = ProtocolSessionOwner.open(sessions, connection, peer, context.instanceId, protocolOwner(), protocol, entry.scope.resources, revoke)
+            val owner = ProtocolSessionOwner.open(sessions, connection, peer, context.instanceId, protocolOwner(), protocol, entry.scope.resources, revoke, bind)
             synchronized(gate) { entry.session = owner }; sessionAuthenticated?.invoke(owner, entry.scope.resources); entry.opened.complete(Unit)
             currentCoroutineContext().ensureActive()
             synchronized(gate) { if (!closing) return owner }
