@@ -60,7 +60,17 @@ public sealed class PluginCompanionCoordinator(
     }
     private async Task<bool> ReconcileAsync(Entry entry)
     {
-        if (IsCurrent(entry)) return true;
+        if (IsCurrent(entry))
+        {
+            var currentPhase = entry.Read().Phase;
+            if (currentPhase is PluginCompanionPhase.AwaitingCapability or PluginCompanionPhase.Ready && getLocalCapabilities is { } read)
+            {
+                var published = read();
+                var available = entry.Requirements.All(requirement => published.Any(service => service.CapabilityId == requirement.CapabilityId && PluginVersionRange.Matches(requirement.ContractRange, service.ContractVersion)));
+                entry.Transition(currentPhase, available ? PluginCompanionPhase.Ready : PluginCompanionPhase.AwaitingCapability);
+            }
+            return true;
+        }
         var phase = _clock.GetElapsedTime(entry.Created) >= TimeSpan.FromMinutes(10) ? PluginCompanionPhase.Expired : PluginCompanionPhase.Revoked;
         entry.End(phase); await entry.Lifetime.CancelAsync().ConfigureAwait(false); return false;
     }

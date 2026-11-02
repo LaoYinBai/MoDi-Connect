@@ -31,6 +31,16 @@ class PluginCompanionCoordinatorTest {
     }
     private suspend fun receive(c: PluginCompanionCoordinator, binding: ProtocolSessionBinding, id: UUID = UUID.randomUUID()) =
         c.receive(id, binding, companion, source, listOf(RemoteCapabilityRequirement(capability, "^1.0.0", companion)))
+    @Test fun `snapshot follows late capability publication and withdrawal`() = runBlocking { withTimeout(5000) {
+        val binding = binding(); var published = false
+        val manager = PluginCompanionCoordinator({ true }, { origin, _, _ -> PluginImportReview(UUID.randomUUID(), companion.value, "1.0.0", "test", origin, "a".repeat(64),
+            PluginReviewDisposition.NoKnownRisk, "fixture", "test.1", emptyList(), emptyList(), false) }, { _, _ -> PluginImportResult.success("test") },
+            getLocalCapabilities = { if (published) listOf(ProvidedService(capability, "1.0.0")) else emptyList() })
+        val request = receive(manager, binding); manager.respond(request.requestId, true); manager.confirmInstall(request.requestId, true)
+        assertEquals(PluginCompanionPhase.AwaitingCapability, manager.getSnapshots().single().phase)
+        published = true; assertEquals(PluginCompanionPhase.Ready, manager.getSnapshots().single().phase)
+        published = false; assertEquals(PluginCompanionPhase.AwaitingCapability, manager.getSnapshots().single().phase); manager.shutdown()
+    } }
     @Test fun `request needs two local decisions and actual capability not install success`() = runBlocking { withTimeout(5000) {
         val h = Harness(); val c = h.create(); val binding = binding(); val request = receive(c, binding)
         assertEquals(PluginCompanionPhase.AwaitingConsent, request.phase); assertEquals(0, h.downloads)

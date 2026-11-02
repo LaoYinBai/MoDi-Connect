@@ -86,6 +86,14 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
             return@synchronized ProtocolSessionSnapshot(use.binding, ProtocolSessionPhase.Revoked, emptyList(), PluginFailure(PluginFailureCode.Unauthorized, "Protocol authority revoked"))
         ProtocolSessionSnapshot(snapshot.binding, snapshot.phase, snapshot.peerCapabilities, snapshot.failure)
     }
+    fun getCompanionSession(): IProtocolCompanionSession? {
+        val snapshot = getSnapshot()
+        if (snapshot.phase != ProtocolSessionPhase.Authenticated || snapshot.peerCapabilities.none { it.capabilityId.value == "plugin.install-coordination" && it.contractVersion == "0.1.0" }) return null
+        return synchronized(gate) {
+            val profile = lease as? IProtocolCompanionSession ?: return@synchronized null
+            require(profile.binding == snapshot.binding) { "Companion profile belongs to another Session" }; profile
+        }
+    }
     private suspend fun observe(active: IProtocolSessionLease, binding: ProtocolSessionBinding) {
         try {
             owned { active.watch().collect { snapshot ->

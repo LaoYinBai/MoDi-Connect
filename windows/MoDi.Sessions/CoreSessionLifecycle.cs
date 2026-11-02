@@ -14,14 +14,15 @@ internal sealed class CoreSessionLifecycle
     private readonly Func<PluginInstanceId> _protocolOwner;
     private readonly Func<ProtocolSessionBinding, CancellationToken, Task> _revoke;
     private readonly IPluginContext _context;
+    private readonly Func<ProtocolSessionOwner, IResourceScope, CancellationToken, Task>? _sessionAuthenticated;
     private readonly Dictionary<Guid, Entry> _entries = [];
     private readonly IOwnedWork _reaper;
     private bool _closing;
     private Task? _stop;
     internal CoreSessionLifecycle(SessionRegistry sessions, IProtocolControl protocol, Func<PluginInstanceId> protocolOwner,
-        Func<ProtocolSessionBinding, CancellationToken, Task> revoke, IPluginContext context)
+        Func<ProtocolSessionBinding, CancellationToken, Task> revoke, IPluginContext context, Func<ProtocolSessionOwner, IResourceScope, CancellationToken, Task>? sessionAuthenticated)
     {
-        _sessions = sessions; _protocol = protocol; _protocolOwner = protocolOwner; _revoke = revoke; _context = context;
+        _sessions = sessions; _protocol = protocol; _protocolOwner = protocolOwner; _revoke = revoke; _context = context; _sessionAuthenticated = sessionAuthenticated;
         if (context.Resources is not IChildResourceScopeFactory) throw new ServiceAccessException(PluginFailureCode.Incompatible);
         _reaper = context.Resources.Run(async token =>
         {
@@ -45,6 +46,7 @@ internal sealed class CoreSessionLifecycle
             var session = await ProtocolSessionOwner.OpenAsync(_sessions, connection, peer, _context.InstanceId,
                 _protocolOwner(), _protocol, entry.Scope.Resources, _revoke, token).ConfigureAwait(false);
             lock (_gate) entry.Session = session;
+            if (_sessionAuthenticated != null) await _sessionAuthenticated(session, entry.Scope.Resources, token).ConfigureAwait(false);
             entry.Opened.TrySetResult();
             token.ThrowIfCancellationRequested();
             lock (_gate) if (!_closing) return session;

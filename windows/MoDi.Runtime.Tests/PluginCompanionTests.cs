@@ -37,6 +37,20 @@ public sealed class PluginCompanionTests
         var plan = PluginCompanionPlanner.Plan(manifest, []);
         Assert.Equal(2, plan.MissingCapabilities.Count); Assert.Single(plan.InstallCandidates);
     }
+    [Fact]
+    public async Task Snapshot_reconciles_late_publication_and_withdrawal_instead_of_latching_install_ready()
+    {
+        var binding = Binding(); var published = false;
+        await using var manager = new PluginCompanionCoordinator(_ => true,
+            (origin, _, _, _) => Task.FromResult(new PluginImportReview(Guid.NewGuid(), Companion.Value, "1.0.0", "test", origin, new string('a', 64),
+                new(PluginRiskReviewStatus.NoKnownRisk, "fixture", "test.1", []), [], false)),
+            (_, _, _) => Task.FromResult(OperationResult.Success()), getLocalCapabilities: () => published ? [new(Capability, "1.0.0")] : []);
+        var id = Guid.NewGuid(); await manager.ReceiveAsync(id, binding, Companion, "https://github.com/community/plugin", [new(Capability, "^1.0.0", Companion)], default);
+        await manager.RespondAsync(id, true, default); await manager.ConfirmInstallAsync(id, true, default);
+        Assert.Equal(PluginCompanionPhase.AwaitingCapability, Assert.Single(await manager.GetSnapshotsAsync(default)).Phase);
+        published = true; Assert.Equal(PluginCompanionPhase.Ready, Assert.Single(await manager.GetSnapshotsAsync(default)).Phase);
+        published = false; Assert.Equal(PluginCompanionPhase.AwaitingCapability, Assert.Single(await manager.GetSnapshotsAsync(default)).Phase);
+    }
     private static ProtocolSessionBinding Binding() => new(PeerId.Parse("local"), PeerId.Parse("peer"), SessionId.Parse("session"),
         ConnectionId.New(), ExecutionGeneration.From(1));
     private sealed class Harness

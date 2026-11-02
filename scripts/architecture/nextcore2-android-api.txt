@@ -550,6 +550,11 @@ com.modi.connect.core.plugins.TransportProviderId
 com.modi.connect.core.plugins.TransportProviderId$Companion
   public final java.lang.String com.modi.connect.core.plugins.TransportProviderId$Companion.parse-6l5eJns(java.lang.String)
   public final java.lang.String com.modi.connect.core.plugins.TransportProviderId$Companion.tryParse-RN64mVs(java.lang.String)
+com.modi.connect.core.protocols.IProtocolCompanionSession
+  public abstract com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.IProtocolCompanionSession.getBinding()
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolCompanionSession.sendDecision(com.modi.connect.core.protocols.ProtocolCompanionDecision,kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolCompanionSession.sendRequest(com.modi.connect.core.protocols.ProtocolCompanionRequest,kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract kotlinx.coroutines.flow.Flow<com.modi.connect.core.protocols.ProtocolCompanionEvent> com.modi.connect.core.protocols.IProtocolCompanionSession.receiveEvents()
 com.modi.connect.core.protocols.IProtocolConnectionUsage
   public abstract boolean com.modi.connect.core.protocols.IProtocolConnectionUsage.isActive()
   public abstract com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.IProtocolConnectionUsage.getBinding()
@@ -582,6 +587,26 @@ com.modi.connect.core.protocols.ProtocolAvailability
 com.modi.connect.core.protocols.ProtocolCapabilityUnavailableException
   public com.modi.connect.core.protocols.ProtocolCapabilityUnavailableException(java.lang.String)
   public final java.lang.String com.modi.connect.core.protocols.ProtocolCapabilityUnavailableException.getCode()
+com.modi.connect.core.protocols.ProtocolCompanionDecision
+  public boolean com.modi.connect.core.protocols.ProtocolCompanionDecision.equals(java.lang.Object)
+  public com.modi.connect.core.protocols.ProtocolCompanionDecision(com.modi.connect.core.protocols.ProtocolSessionBinding,java.util.UUID,com.modi.connect.core.plugins.PluginCompanionPhase)
+  public com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.ProtocolCompanionDecision.getBinding()
+  public final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.protocols.ProtocolCompanionDecision.component3()
+  public final com.modi.connect.core.plugins.PluginCompanionPhase com.modi.connect.core.protocols.ProtocolCompanionDecision.getPhase()
+  public final com.modi.connect.core.protocols.ProtocolCompanionDecision com.modi.connect.core.protocols.ProtocolCompanionDecision.copy(com.modi.connect.core.protocols.ProtocolSessionBinding,java.util.UUID,com.modi.connect.core.plugins.PluginCompanionPhase)
+  public final com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.ProtocolCompanionDecision.component1()
+  public final java.util.UUID com.modi.connect.core.protocols.ProtocolCompanionDecision.component2()
+  public final java.util.UUID com.modi.connect.core.protocols.ProtocolCompanionDecision.getRequestId()
+  public int com.modi.connect.core.protocols.ProtocolCompanionDecision.hashCode()
+  public java.lang.String com.modi.connect.core.protocols.ProtocolCompanionDecision.toString()
+com.modi.connect.core.protocols.ProtocolCompanionEvent
+  public com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.ProtocolCompanionEvent.getBinding()
+com.modi.connect.core.protocols.ProtocolCompanionRequest
+  public com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.ProtocolCompanionRequest.getBinding()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolCompanionRequest.getPluginId-mdt2mBU()
+  public final java.lang.String com.modi.connect.core.protocols.ProtocolCompanionRequest.getSource()
+  public final java.util.List<com.modi.connect.core.plugins.RemoteCapabilityRequirement> com.modi.connect.core.protocols.ProtocolCompanionRequest.getRequirements()
+  public final java.util.UUID com.modi.connect.core.protocols.ProtocolCompanionRequest.getRequestId()
 com.modi.connect.core.protocols.ProtocolInvitationDocument
   public boolean com.modi.connect.core.protocols.ProtocolInvitationDocument.equals(java.lang.Object)
   public com.modi.connect.core.protocols.ProtocolInvitationDocument(java.lang.String,java.time.Instant)

@@ -60,19 +60,24 @@ class ProtocolSessionOwnerTest {
         assertEquals(1, sessions.getSnapshot().sessions.size); assertTrue(runCatching { scope.stop() }.isFailure)
     } }
     internal class Protocol : IProtocolControl {
-        var missing = false; var wrongBinding = false; var authority = true; var lease: Lease? = null; var opening: CompletableDeferred<Unit>? = null
+        var companions = false; var missing = false; var wrongBinding = false; var authority = true; var lease: Lease? = null; var opening: CompletableDeferred<Unit>? = null
         private val sessions = java.util.concurrent.ConcurrentHashMap<ProtocolSessionBinding, Lease>()
         override fun getSnapshot() = ProtocolAvailability("test-only", "test-only", "test-only", emptyList())
         override fun isCurrentAuthenticated(binding: ProtocolSessionBinding) = authority && sessions[binding]?.getSnapshot()?.let { it.binding == binding && it.phase == ProtocolSessionPhase.Authenticated } == true
         override suspend fun openSession(binding: ProtocolSessionBinding, usage: IProtocolConnectionUsage): IProtocolSessionLease {
             if (missing) throw ProtocolCapabilityUnavailableException("TEST_MISSING")
             opening?.let { it.complete(Unit); awaitCancellation() }
-            return Lease(if (wrongBinding) binding.copy(expectedPeer = PeerId.parse("wrong")) else binding, usage).also { lease = it; sessions[binding] = it }
+            return Lease(if (wrongBinding) binding.copy(expectedPeer = PeerId.parse("wrong")) else binding, usage, companions).also { lease = it; sessions[binding] = it }
         }
     }
-    internal class Lease(private val binding: ProtocolSessionBinding, private val usage: IProtocolConnectionUsage) : IProtocolSessionLease {
-        @Volatile private var snapshot = ProtocolSessionSnapshot(binding, ProtocolSessionPhase.Authenticated, emptyList())
+    internal class Lease(override val binding: ProtocolSessionBinding, private val usage: IProtocolConnectionUsage, companions: Boolean = false) : IProtocolSessionLease, IProtocolCompanionSession {
+        @Volatile private var snapshot = ProtocolSessionSnapshot(binding, ProtocolSessionPhase.Authenticated, if (companions) listOf(ProvidedService(CapabilityId.parse("plugin.install-coordination"), "0.1.0")) else emptyList())
         private val events = Channel<ProtocolSessionSnapshot>(Channel.UNLIMITED)
+        val companionEvents = Channel<ProtocolCompanionEvent>(Channel.UNLIMITED)
+        val companionDecisions = Channel<ProtocolCompanionDecision>(Channel.UNLIMITED)
+        override fun receiveEvents() = companionEvents.receiveAsFlow()
+        override suspend fun sendRequest(request: ProtocolCompanionRequest) { }
+        override suspend fun sendDecision(decision: ProtocolCompanionDecision) { companionDecisions.send(decision) }
         var closes = 0; var failClose = false
         var wrongChannel = false; val channels = mutableListOf<TestChannel>()
         override fun getSnapshot() = snapshot

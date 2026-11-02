@@ -52,7 +52,15 @@ class PluginCompanionCoordinator(
     private fun isCurrent(entry: Entry): Boolean = !synchronized(gate) { closing } && entry.lifetime.isActive &&
         now() - entry.created < 600_000_000_000L && isCurrentAuthenticated(entry.read().binding)
     private fun reconcile(entry: Entry): Boolean {
-        if (isCurrent(entry)) return true
+        if (isCurrent(entry)) {
+            val phase = entry.read().phase
+            if (phase in setOf(PluginCompanionPhase.AwaitingCapability, PluginCompanionPhase.Ready) && getLocalCapabilities != null) {
+                val published = getLocalCapabilities.invoke()
+                val available = entry.requirements.all { requirement -> published.any { it.capabilityId == requirement.capabilityId && PluginVersionRange.matches(requirement.contractRange, it.contractVersion) } }
+                entry.transition(phase, if (available) PluginCompanionPhase.Ready else PluginCompanionPhase.AwaitingCapability)
+            }
+            return true
+        }
         entry.end(if (now() - entry.created >= 600_000_000_000L) PluginCompanionPhase.Expired else PluginCompanionPhase.Revoked)
         entry.lifetime.cancel(); return false
     }

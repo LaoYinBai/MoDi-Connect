@@ -39,6 +39,7 @@ internal class AndroidPluginBackend(context: Context, profile: File, private val
             val active = host.snapshots.filter { it.state == PluginRuntimeState.Initialized && it.failure == null }.map { it.id }.toSet()
             host.declarations.filter { it.id in active }.flatMap { it.providedServices.filterNotNull() }
         })
+    val companionExchange = PluginCompanionExchange(companions, protocol::isCurrentAuthenticated)
     init { scope.launch { host.snapshotChanges.collect { publish() } } }
 
     suspend fun restoreAndInitialize() = withContext(Dispatchers.IO) {
@@ -142,7 +143,7 @@ internal class AndroidPluginBackend(context: Context, profile: File, private val
         } catch (_: Exception) { observable.value = PluginCatalogSnapshot(emptyList(), false) }
     }
     suspend fun shutdown() {
-        closing.set(true); companions.shutdown(); imports.shutdown()
+        closing.set(true); companionExchange.shutdown(); companions.shutdown(); imports.shutdown()
         commands.withLock { owner.cancel() }; owner.join()
     }
 }

@@ -7,7 +7,8 @@ namespace MoDi.Sessions;
 
 /// <summary>Core composition exports caller-scoped activity, never transport or session mutation authority.</summary>
 public sealed class SessionDirectoryPlugin(SessionRegistry sessions, ConnectionLeasePool connections, IProtocolControl? protocol = null,
-    Func<PluginInstanceId>? protocolOwner = null, Func<ProtocolSessionBinding, CancellationToken, Task>? revokeCompanions = null) : IPlugin, IServicePlugin
+    Func<PluginInstanceId>? protocolOwner = null, Func<ProtocolSessionBinding, CancellationToken, Task>? revokeCompanions = null,
+    Func<ProtocolSessionOwner, IResourceScope, CancellationToken, Task>? sessionAuthenticated = null) : IPlugin, IServicePlugin
 {
     private readonly object _gate = new();
     private Task? _stop;
@@ -22,7 +23,7 @@ public sealed class SessionDirectoryPlugin(SessionRegistry sessions, ConnectionL
         cancellationToken.ThrowIfCancellationRequested();
         if ((protocol == null) != (protocolOwner == null)) throw new ArgumentException("Incomplete native protocol composition");
         context.Resources.Defer(() => new ValueTask(StopAsync()));
-        if (protocol != null) _lifecycle = new(sessions, protocol, protocolOwner!, revokeCompanions ?? ((_, _) => Task.CompletedTask), context);
+        if (protocol != null) _lifecycle = new(sessions, protocol, protocolOwner!, revokeCompanions ?? ((_, _) => Task.CompletedTask), context, sessionAuthenticated);
         return Task.CompletedTask;
     }
     /// <summary>Native confirmed-target/listener dispatcher only; never offered by the read-only directory service.</summary>

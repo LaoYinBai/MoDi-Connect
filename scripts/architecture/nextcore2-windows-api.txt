@@ -693,6 +693,12 @@ MoDi.App.Contracts.Plugins.TransportProviderId
   Method System.String ToString()
   Method System.String get_Value()
   Property System.String Value
+MoDi.App.Contracts.Protocols.IProtocolCompanionSession
+  Method MoDi.App.Contracts.Protocols.ProtocolSessionBinding get_Binding()
+  Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Protocols.ProtocolCompanionEvent] ReceiveEventsAsync(System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task SendDecisionAsync(MoDi.App.Contracts.Protocols.ProtocolCompanionDecision, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task SendRequestAsync(MoDi.App.Contracts.Protocols.ProtocolCompanionRequest, System.Threading.CancellationToken)
+  Property MoDi.App.Contracts.Protocols.ProtocolSessionBinding Binding
 MoDi.App.Contracts.Protocols.IProtocolConnectionUsage
   Method Boolean get_IsActive()
   Method MoDi.App.Contracts.Plugins.PluginInstanceId get_OwnerId()
@@ -748,6 +754,58 @@ MoDi.App.Contracts.Protocols.ProtocolCapabilityUnavailableException
   Constructor Void .ctor(System.String)
   Method System.String get_Code()
   Property System.String Code
+MoDi.App.Contracts.Protocols.ProtocolCompanionDecision
+  Constructor Void .ctor(MoDi.App.Contracts.Protocols.ProtocolSessionBinding, System.Guid, MoDi.App.Contracts.Plugins.PluginCompanionPhase)
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolCompanionDecision)
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolCompanionEvent)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolCompanionDecision, MoDi.App.Contracts.Protocols.ProtocolCompanionDecision)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Protocols.ProtocolCompanionDecision, MoDi.App.Contracts.Protocols.ProtocolCompanionDecision)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.PluginCompanionPhase get_Phase()
+  Method MoDi.App.Contracts.Protocols.ProtocolCompanionDecision <Clone>$()
+  Method System.Guid get_RequestId()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Protocols.ProtocolSessionBinding ByRef, System.Guid ByRef, MoDi.App.Contracts.Plugins.PluginCompanionPhase ByRef)
+  Method Void set_Phase(MoDi.App.Contracts.Plugins.PluginCompanionPhase)
+  Method Void set_RequestId(System.Guid)
+  Property MoDi.App.Contracts.Plugins.PluginCompanionPhase Phase
+  Property System.Guid RequestId
+MoDi.App.Contracts.Protocols.ProtocolCompanionEvent
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolCompanionEvent)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolCompanionEvent, MoDi.App.Contracts.Protocols.ProtocolCompanionEvent)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Protocols.ProtocolCompanionEvent, MoDi.App.Contracts.Protocols.ProtocolCompanionEvent)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Protocols.ProtocolCompanionEvent <Clone>$()
+  Method MoDi.App.Contracts.Protocols.ProtocolSessionBinding get_Binding()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Protocols.ProtocolSessionBinding ByRef)
+  Method Void set_Binding(MoDi.App.Contracts.Protocols.ProtocolSessionBinding)
+  Property MoDi.App.Contracts.Protocols.ProtocolSessionBinding Binding
+MoDi.App.Contracts.Protocols.ProtocolCompanionRequest
+  Constructor Void .ctor(MoDi.App.Contracts.Protocols.ProtocolSessionBinding, System.Guid, MoDi.App.Contracts.Plugins.PluginId, System.String, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement])
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolCompanionEvent)
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolCompanionRequest)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolCompanionRequest, MoDi.App.Contracts.Protocols.ProtocolCompanionRequest)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Protocols.ProtocolCompanionRequest, MoDi.App.Contracts.Protocols.ProtocolCompanionRequest)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.PluginId get_PluginId()
+  Method MoDi.App.Contracts.Protocols.ProtocolCompanionRequest <Clone>$()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement] get_Requirements()
+  Method System.Guid get_RequestId()
+  Method System.String ToString()
+  Method System.String get_Source()
+  Method Void Deconstruct(MoDi.App.Contracts.Protocols.ProtocolSessionBinding ByRef, System.Guid ByRef, MoDi.App.Contracts.Plugins.PluginId ByRef, System.String ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement] ByRef)
+  Method Void set_PluginId(MoDi.App.Contracts.Plugins.PluginId)
+  Method Void set_RequestId(System.Guid)
+  Method Void set_Requirements(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement])
+  Method Void set_Source(System.String)
+  Property MoDi.App.Contracts.Plugins.PluginId PluginId
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement] Requirements
+  Property System.Guid RequestId
+  Property System.String Source
 MoDi.App.Contracts.Protocols.ProtocolInvitationDocument
   Constructor Void .ctor(System.String, System.DateTimeOffset)
   Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolInvitationDocument)

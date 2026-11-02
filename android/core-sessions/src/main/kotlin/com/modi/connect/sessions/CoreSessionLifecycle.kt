@@ -13,7 +13,7 @@ internal class CoreSessionCleanupException(failures: List<Throwable>) : IllegalS
 /** Protected Session plugin's lifecycle ownership, not a duplicate authenticated state or a discovery/Connect API. */
 internal class CoreSessionLifecycle(private val sessions: SessionRegistry, private val protocol: IProtocolControl,
     private val protocolOwner: () -> PluginInstanceId, private val revoke: suspend (ProtocolSessionBinding) -> Unit,
-    private val context: IPluginContext) {
+    private val context: IPluginContext, private val sessionAuthenticated: (suspend (ProtocolSessionOwner, IResourceScope) -> Unit)?) {
     private val gate = Any()
     private val entries = linkedMapOf<UUID, Entry>()
     private var closing = false
@@ -36,7 +36,7 @@ internal class CoreSessionLifecycle(private val sessions: SessionRegistry, priva
         }
         try {
             val owner = ProtocolSessionOwner.open(sessions, connection, peer, context.instanceId, protocolOwner(), protocol, entry.scope.resources, revoke)
-            synchronized(gate) { entry.session = owner }; entry.opened.complete(Unit)
+            synchronized(gate) { entry.session = owner }; sessionAuthenticated?.invoke(owner, entry.scope.resources); entry.opened.complete(Unit)
             currentCoroutineContext().ensureActive()
             synchronized(gate) { if (!closing) return owner }
             throw CancellationException("Session host stopped during authentication")

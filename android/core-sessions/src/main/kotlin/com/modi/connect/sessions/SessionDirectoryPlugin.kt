@@ -9,7 +9,8 @@ import kotlinx.coroutines.*
 /** Core composition exports caller-scoped activity, never physical transport or session mutation authority. */
 class SessionDirectoryPlugin(private val sessions: SessionRegistry, private val connections: ConnectionLeasePool,
     private val protocol: IProtocolControl? = null, private val protocolOwner: (() -> PluginInstanceId)? = null,
-    private val revokeCompanions: suspend (ProtocolSessionBinding) -> Unit = { }) : IPlugin, IServicePlugin {
+    private val revokeCompanions: suspend (ProtocolSessionBinding) -> Unit = { },
+    private val sessionAuthenticated: (suspend (ProtocolSessionOwner, IResourceScope) -> Unit)? = null) : IPlugin, IServicePlugin {
     private val gate = Any()
     private var stop: Deferred<Unit>? = null
     private var lifecycle: CoreSessionLifecycle? = null
@@ -20,7 +21,7 @@ class SessionDirectoryPlugin(private val sessions: SessionRegistry, private val 
     override suspend fun initialize(context: IPluginContext) {
         require((protocol == null) == (protocolOwner == null)) { "Incomplete native protocol composition" }
         context.resources.defer { stop() }
-        if (protocol != null) lifecycle = CoreSessionLifecycle(sessions, protocol, protocolOwner!!, revokeCompanions, context)
+        if (protocol != null) lifecycle = CoreSessionLifecycle(sessions, protocol, protocolOwner!!, revokeCompanions, context, sessionAuthenticated)
     }
     /** Native confirmed-target/listener dispatch only, never exported by the read-only service. */
     suspend fun openRegisteredConnection(connection: ConnectionLeasePool.ConnectionOwner, peer: PeerId): ProtocolSessionOwner =

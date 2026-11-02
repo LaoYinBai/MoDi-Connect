@@ -20,6 +20,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
     internal PluginImportCoordinator Imports { get; }
     internal RuntimePluginCatalogService Catalog { get; }
     internal PluginCompanionCoordinator Companions { get; }
+    internal PluginCompanionExchange CompanionExchange { get; }
     internal Dictionary<PluginId, string> RestoreFailures { get; } = [];
 
     internal async Task RestoreAndInitializeAsync(PluginRuntimeHost host)
@@ -94,6 +95,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
                 var active = host.Snapshots.Where(item => item.State == PluginRuntimeState.Initialized && item.Failure == null).Select(item => item.Id).ToHashSet();
                 return host.Declarations.Where(item => active.Contains(item.Id)).SelectMany(item => item.ProvidedServices).ToArray();
             });
+        CompanionExchange = new(Companions, protocol.IsCurrentAuthenticated);
         // The native UI supplies bytes to the review/confirmation port. ImportAsync must not
         // silently run an unreviewed picker result or claim that a canceled chooser installed it.
         Catalog = new RuntimePluginCatalogService(host, Inventory, manager,
@@ -116,6 +118,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        await CompanionExchange.CloseAsync().ConfigureAwait(false);
         await Companions.DisposeAsync().ConfigureAwait(false);
         await Imports.DisposeAsync().ConfigureAwait(false);
         Imports.ReviewChanged -= Catalog.RecordReview; await Catalog.DisposeAsync().ConfigureAwait(false);

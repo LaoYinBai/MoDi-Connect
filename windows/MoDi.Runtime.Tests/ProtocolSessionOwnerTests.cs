@@ -81,7 +81,7 @@ public sealed class ProtocolSessionOwnerTests
     }
     internal sealed class Protocol : IProtocolControl
     {
-        public bool Missing, WrongBinding; public bool Authority = true; public SessionLease? Lease; public TaskCompletionSource? Opening;
+        public bool Missing, WrongBinding, Companions; public bool Authority = true; public SessionLease? Lease; public TaskCompletionSource? Opening;
         private readonly System.Collections.Concurrent.ConcurrentDictionary<ProtocolSessionBinding, SessionLease> _sessions = new();
         public ProtocolAvailability GetSnapshot() => new("test-only", "test-only", "test-only", []);
         public bool IsCurrentAuthenticated(ProtocolSessionBinding binding) => Authority && _sessions.TryGetValue(binding, out var session) &&
@@ -90,13 +90,19 @@ public sealed class ProtocolSessionOwnerTests
         {
             if (Missing) throw new ProtocolCapabilityUnavailableException("TEST_MISSING");
             if (Opening != null) { Opening.TrySetResult(); await Task.Delay(Timeout.Infinite, token); }
-            Lease = new(WrongBinding ? binding with { ExpectedPeer = PeerId.Parse("wrong") } : binding, usage); _sessions[binding] = Lease; return Lease;
+            Lease = new(WrongBinding ? binding with { ExpectedPeer = PeerId.Parse("wrong") } : binding, usage, Companions); _sessions[binding] = Lease; return Lease;
         }
     }
-    internal sealed class SessionLease(ProtocolSessionBinding binding, IProtocolConnectionUsage usage) : IProtocolSessionLease
+    internal sealed class SessionLease(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, bool companions = false) : IProtocolSessionLease, IProtocolCompanionSession
     {
-        private ProtocolSessionSnapshot _snapshot = new(binding, ProtocolSessionPhase.Authenticated, []);
+        private ProtocolSessionSnapshot _snapshot = new(binding, ProtocolSessionPhase.Authenticated, companions ? [new(CapabilityId.Parse("plugin.install-coordination"), "0.1.0")] : []);
         private readonly Channel<ProtocolSessionSnapshot> _events = System.Threading.Channels.Channel.CreateUnbounded<ProtocolSessionSnapshot>();
+        public ProtocolSessionBinding Binding => binding;
+        internal readonly Channel<ProtocolCompanionEvent> CompanionEvents = System.Threading.Channels.Channel.CreateUnbounded<ProtocolCompanionEvent>();
+        internal readonly Channel<ProtocolCompanionDecision> CompanionDecisions = System.Threading.Channels.Channel.CreateUnbounded<ProtocolCompanionDecision>();
+        public IAsyncEnumerable<ProtocolCompanionEvent> ReceiveEventsAsync(CancellationToken token) => CompanionEvents.Reader.ReadAllAsync(token);
+        public Task SendRequestAsync(ProtocolCompanionRequest request, CancellationToken token) => Task.CompletedTask;
+        public Task SendDecisionAsync(ProtocolCompanionDecision decision, CancellationToken token) => CompanionDecisions.Writer.WriteAsync(decision, token).AsTask();
         public int Closes; public bool FailClose;
         public readonly List<TestChannel> Channels = [];
         public bool WrongChannel;

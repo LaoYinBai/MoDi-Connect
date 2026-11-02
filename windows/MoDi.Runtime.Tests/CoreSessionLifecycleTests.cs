@@ -15,6 +15,26 @@ public sealed class CoreSessionLifecycleTests
         var host = new PluginRuntimeHost([new(SessionDirectoryPlugin.Declaration, () => plugin)]); return (sessions, pool, plugin, host);
     }
     [Fact]
+    public async Task Actual_core_session_callback_binds_companion_route_and_close_revokes_the_same_generation()
+    {
+        var protocol = new ProtocolSessionOwnerTests.Protocol { Companions = true };
+        var sessions = new SessionRegistry(PeerId.Parse("local")); var pool = new ConnectionLeasePool(sessions);
+        await using var manager = new MoDi.Plugin.Hosting.PluginCompanionCoordinator(protocol.IsCurrentAuthenticated,
+            (_, _, _, _) => throw new InvalidOperationException("No consent"), (_, _, _) => Task.FromResult(MoDi.App.Contracts.OperationResult.Success()));
+        var exchange = new MoDi.Plugin.Hosting.PluginCompanionExchange(manager, protocol.IsCurrentAuthenticated, TimeSpan.FromMilliseconds(10));
+        var plugin = new SessionDirectoryPlugin(sessions, pool, protocol, PluginInstanceId.New,
+            async (binding, token) => { await exchange.CloseRouteAsync(binding); await manager.RevokeBindingAsync(binding, token); },
+            async (owner, resources, token) => { if (owner.GetCompanionSession() is { } profile) await exchange.AttachAsync(owner.GetSnapshot().Binding, profile, resources); });
+        var host = new PluginRuntimeHost([new(SessionDirectoryPlugin.Declaration, () => plugin)]); await host.InitializeAsync();
+        var session = await plugin.OpenRegisteredConnectionAsync(pool.Register(PeerId.Parse("remote"), new ProtocolSessionOwnerTests.Wire()), PeerId.Parse("remote"), default);
+        var binding = session.GetSnapshot().Binding; var raw = protocol.Lease!; var id = Guid.NewGuid(); var companion = PluginId.Parse("community.companion");
+        await raw.CompanionEvents.Writer.WriteAsync(new MoDi.App.Contracts.Protocols.ProtocolCompanionRequest(binding, id, companion, "https://github.com/community/plugin", [new(CapabilityId.Parse("example.capability"), "^1.0.0", companion)]));
+        var state = await raw.CompanionDecisions.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)); Assert.Equal(PluginCompanionPhase.AwaitingConsent, state.Phase);
+        await session.CloseAsync(default); Assert.Equal(PluginCompanionPhase.Revoked, Assert.Single(await manager.GetSnapshotsAsync(default)).Phase);
+        await Assert.ThrowsAnyAsync<Exception>(() => exchange.SendRequestAsync(new(binding, Guid.NewGuid(), companion, "https://github.com/community/plugin", [new(CapabilityId.Parse("example.capability"), "^1.0.0", companion)]), default));
+        await host.ShutdownAsync(default); await exchange.CloseAsync();
+    }
+    [Fact]
     public async Task Actual_protected_core_plugin_owns_two_devices_and_reaps_only_the_closed_session()
     {
         var protocol = new ProtocolSessionOwnerTests.Protocol(); var (sessions, pool, plugin, host) = Product(protocol); await host.InitializeAsync();

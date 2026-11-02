@@ -38,6 +38,7 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
     internal IPluginCatalogService PluginCatalog => _plugins.Catalog;
     internal IPluginCompanionCommands PluginCompanions => _plugins.Companions;
     internal PluginCompanionCoordinator PluginCompanionControl => _plugins.Companions;
+    internal PluginCompanionExchange PluginCompanionExchange => _plugins.CompanionExchange;
 
     private NextCoreProductComposition(NextCoreStateStore state, string profile)
     {
@@ -46,7 +47,7 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
         Sessions = new(LocalPeer); Connections = new(Sessions);
         var protocol = new ApprovedProtocolPlugin(); Protocol = protocol;
         Transports = new(IsCurrentPlugin);
-        SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync);
+        SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync, AttachCompanionSessionAsync);
         ConnectionControl = new(Peers, Transports, Connections, SessionControl, protocol, IsCurrentPlugin, Peers.ConfirmInvitationTarget);
         Host = new PluginRuntimeHost([
             new(MoDi.Sessions.ConfirmedConnectionDispatcher.Declaration, () => ConnectionControl),
@@ -60,7 +61,16 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
     }
     private bool IsCurrentPlugin(PluginInstanceId instance) => Host.IsCurrentPlugin(instance);
     private PluginInstanceId CurrentProtocolOwner() => Host.Snapshots.Single(entry => entry.Id.Value == "core.protocol" && entry.State == PluginRuntimeState.Initialized).InstanceId;
-    private Task RevokeCompanionBindingAsync(ProtocolSessionBinding binding, CancellationToken token) => _plugins.Companions.RevokeBindingAsync(binding, token);
+    private async Task AttachCompanionSessionAsync(MoDi.Sessions.ProtocolSessionOwner session, IResourceScope resources, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (session.GetCompanionSession() is { } profile) await _plugins.CompanionExchange.AttachAsync(session.GetSnapshot().Binding, profile, resources).ConfigureAwait(false);
+    }
+    private async Task RevokeCompanionBindingAsync(ProtocolSessionBinding binding, CancellationToken token)
+    {
+        await _plugins.CompanionExchange.CloseRouteAsync(binding).ConfigureAwait(false);
+        await _plugins.Companions.RevokeBindingAsync(binding, token).ConfigureAwait(false);
+    }
     private string OwnedDataPath(PluginId id, string profile) => Host.Snapshots.Any(entry => entry.Id == id && entry.Protected)
         ? Path.Combine(profile, "nextcore2", "builtin-data", id.Value) : _plugins.Inventory.DataPath(id);
     internal static NextCoreProductComposition Open(string ownedProfileRoot)

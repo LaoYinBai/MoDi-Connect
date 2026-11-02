@@ -23,7 +23,8 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val transports: TransportRuntime = TransportRuntime { host.isCurrentPlugin(it) }
     val sessionControl: SessionDirectoryPlugin = SessionDirectoryPlugin(sessions, connections, protocol,
         { host.snapshots.single { it.id.value == "core.protocol" && it.state == PluginRuntimeState.Initialized }.instanceId },
-        { binding -> plugins?.companions?.revokeBinding(binding); Unit })
+        { binding -> plugins?.companionExchange?.closeRoute(binding); plugins?.companions?.revokeBinding(binding); Unit },
+        { session, resources -> session.getCompanionSession()?.let { plugins?.companionExchange?.attach(session.getSnapshot().binding, it, resources) }; Unit })
     val connectionControl: ConfirmedConnectionDispatcher = ConfirmedConnectionDispatcher(peers, transports, connections, sessionControl, protocol, confirmInvitation = peers::confirmInvitationTarget) { host.isCurrentPlugin(it) }
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { connectionControl }),
@@ -43,6 +44,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val pluginCompanions: com.modi.connect.core.plugins.IPluginCompanionCommands
         get() = checkNotNull(plugins) { "Native Context is required for DEX management" }.companions
     val pluginCompanionControl get() = checkNotNull(plugins) { "Native Context is required for DEX management" }.companions
+    val pluginCompanionExchange get() = checkNotNull(plugins) { "Native Context is required for peer management" }.companionExchange
     private var initialization: Deferred<Unit>? = null
     private var shutdown: Deferred<Unit>? = null
     suspend fun initialize() {

@@ -74,6 +74,17 @@ public sealed partial class ProtocolSessionOwner
             return snapshot with { PeerCapabilities = Array.AsReadOnly(snapshot.PeerCapabilities.ToArray()) };
         }
     }
+    public IProtocolCompanionSession? GetCompanionSession()
+    {
+        var snapshot = GetSnapshot();
+        if (snapshot.Phase != ProtocolSessionPhase.Authenticated || !snapshot.PeerCapabilities.Any(item => item.CapabilityId.Value == "plugin.install-coordination" && item.ContractVersion == "0.1.0")) return null;
+        lock (_gate)
+        {
+            if (_lease is not IProtocolCompanionSession profile) return null;
+            if (profile.Binding != snapshot.Binding) throw new InvalidDataException("Companion profile belongs to another Session");
+            return profile;
+        }
+    }
     private async Task ObserveAsync(IProtocolSessionLease lease, ProtocolSessionBinding binding)
     {
         try
