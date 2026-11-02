@@ -523,6 +523,8 @@ com.modi.connect.core.plugins.RemoteCapabilityRequirement
   public final java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.getContractRange()
   public int com.modi.connect.core.plugins.RemoteCapabilityRequirement.hashCode()
   public java.lang.String com.modi.connect.core.plugins.RemoteCapabilityRequirement.toString()
+com.modi.connect.core.plugins.ResourceScopeStoppedException
+  public com.modi.connect.core.plugins.ResourceScopeStoppedException()
 com.modi.connect.core.plugins.ServiceAccessException
   public com.modi.connect.core.plugins.ServiceAccessException(com.modi.connect.core.plugins.PluginFailureCode)
   public final com.modi.connect.core.plugins.PluginFailureCode com.modi.connect.core.plugins.ServiceAccessException.getCode()

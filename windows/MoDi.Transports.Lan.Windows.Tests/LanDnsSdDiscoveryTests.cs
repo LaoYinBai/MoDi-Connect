@@ -11,6 +11,37 @@ namespace MoDi.Transports.Lan.Windows.Tests;
 public sealed class LanDnsSdDiscoveryTests(ITestOutputHelper output)
 {
     [Fact]
+    public async Task Registration_failure_stays_visible_but_successful_owned_release_is_not_reported_as_failed_cleanup()
+    {
+        var advertisement = new WindowsLanAdvertisement("modi-rejected-registration", IPAddress.Loopback, 18123, 1,
+            static (ref WindowsDnsNative.RegisterRequest request) => 87);
+        await Assert.ThrowsAsync<System.ComponentModel.Win32Exception>(() => advertisement.StartAsync(default));
+        Assert.Equal(0, WindowsLanAdvertisement.ActiveNativeRegistrations);
+        await advertisement.DisposeAsync(); await advertisement.DisposeAsync();
+        Assert.Equal(LanAdvertisementState.Closed, advertisement.State); Assert.Equal(0, WindowsLanAdvertisement.ActiveNativeRegistrations);
+    }
+    [Fact]
+    public async Task Pending_discovery_does_not_block_root_initialization_or_explicit_UDP_transfer()
+    {
+        var api = new FakeApi { BlockBrowse = true };
+        var plugin = new WindowsLanTransportPlugin(new LanTransportPlugin("127.0.0.1", 0), new LanDnsSdDiscovery(api));
+        var host = new PluginRuntimeHost([new(LanTransportPlugin.Declaration, () => plugin)]);
+        var initialization = host.InitializeAsync(); await api.BrowseEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            await initialization.WaitAsync(TimeSpan.FromSeconds(1));
+            using var receiver = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp); receiver.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            var port = ((IPEndPoint)receiver.LocalEndPoint!).Port;
+            var wire = await plugin.ConnectAsync(new(MoDi.App.Contracts.Connectivity.PeerId.Parse("expected"),
+                MoDi.App.Contracts.Connectivity.TransportEndpoint.Parse($"udp://127.0.0.1:{port}"), MoDi.App.Contracts.Transports.ConnectionIntent.ExplicitTarget,
+                MoDi.App.Contracts.Plugins.ExecutionGeneration.From(1)), default);
+            await wire.SendAsync(new byte[] { 1, 2, 3 }, default);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)); var buffer = new byte[8];
+            Assert.Equal(3, await receiver.ReceiveAsync(buffer, SocketFlags.None, timeout.Token)); await wire.CloseAsync(default);
+        }
+        finally { api.AllowBrowse.Set(); api.BrowseClosed.TrySetResult(); await initialization; await host.ShutdownAsync(default); }
+    }
+    [Fact]
     public async Task Lost_service_cancels_owned_lookup_and_rediscovery_waits_for_its_terminal_before_resolving_again()
     {
         var first = new TaskCompletionSource<LanDnsSdEndpoint?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -104,7 +135,7 @@ public sealed class LanDnsSdDiscoveryTests(ITestOutputHelper output)
         host.RegisterExternal(new(LanTransportPlugin.Declaration, () => plugin));
         try
         {
-            await host.InitializeAsync(); Assert.Equal(LanDnsSdState.Active, plugin.DiscoveryState); var port = plugin.ListeningPort!.Value;
+            await host.InitializeAsync(); await plugin.DiscoverAsync(default); Assert.Equal(LanDnsSdState.Active, plugin.DiscoveryState); var port = plugin.ListeningPort!.Value;
             await Assert.ThrowsAsync<InvalidOperationException>(() => host.DeactivateExternalAsync(LanTransportPlugin.Declaration.Id, default));
             await host.ShutdownAsync(default).WaitAsync(TimeSpan.FromSeconds(10)); Assert.Equal(LanDnsSdState.Closed, plugin.DiscoveryState);
             using var reuse = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp); reuse.Bind(new IPEndPoint(IPAddress.Loopback, port));
@@ -116,7 +147,7 @@ public sealed class LanDnsSdDiscoveryTests(ITestOutputHelper output)
     {
         var api = new FakeApi(); var raw = new LanTransportPlugin("127.0.0.1", 0);
         var plugin = new WindowsLanTransportPlugin(raw, new LanDnsSdDiscovery(api)); var host = new PluginRuntimeHost([]);
-        host.RegisterExternal(new(LanTransportPlugin.Declaration, () => plugin)); await host.InitializeAsync(); var port = plugin.ListeningPort!.Value;
+        host.RegisterExternal(new(LanTransportPlugin.Declaration, () => plugin)); await host.InitializeAsync(); await api.BrowseEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)); var port = plugin.ListeningPort!.Value;
         var closing = plugin.ReleaseAsync(default);
         try
         {

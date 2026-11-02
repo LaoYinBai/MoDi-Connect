@@ -12,6 +12,8 @@ public enum LanAdvertisementState { New, Starting, Active, Closing, Closed, Rele
 /// Local-link reachability text only; contains no peer identity, credential or protocol claim.</summary>
 public sealed class WindowsLanAdvertisement : IAsyncDisposable
 {
+    internal delegate uint RegisterOperation(ref WindowsDnsNative.RegisterRequest request);
+    private readonly RegisterOperation _register;
     private readonly object _gate = new();
     private readonly string _name, _host;
     private readonly IPAddress _address;
@@ -30,7 +32,10 @@ public sealed class WindowsLanAdvertisement : IAsyncDisposable
     private LanAdvertisementState _state;
     public LanAdvertisementState State { get { lock (_gate) return _state; } }
     public WindowsLanAdvertisement(string serviceName, IPAddress address, int port, uint interfaceIndex)
+        : this(serviceName, address, port, interfaceIndex, static (ref WindowsDnsNative.RegisterRequest request) => WindowsDnsNative.DnsServiceRegister(ref request, 0)) { }
+    internal WindowsLanAdvertisement(string serviceName, IPAddress address, int port, uint interfaceIndex, RegisterOperation register)
     {
+        _register = register;
         var hostName = Dns.GetHostName() + ".local"; // The platform owns A/AAAA for this host; an invented SRV target can never resolve.
         if (string.IsNullOrWhiteSpace(serviceName) || Encoding.UTF8.GetByteCount(serviceName) > 63 || serviceName.Any(c => char.IsControl(c) || c is '.' or '\\') ||
             string.IsNullOrWhiteSpace(hostName) || hostName.Length > 253 || !hostName.EndsWith(".local", StringComparison.OrdinalIgnoreCase) || hostName.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-')) ||
@@ -53,7 +58,7 @@ public sealed class WindowsLanAdvertisement : IAsyncDisposable
                 if (_original == 0) throw new InvalidOperationException("DNS-SD instance allocation failed");
                 _root = GCHandle.Alloc(this); Interlocked.Increment(ref _active);
                 _request = new() { Version = 1, InterfaceIndex = _interfaceIndex, Instance = _original, Callback = Marshal.GetFunctionPointerForDelegate(Callback), Context = GCHandle.ToIntPtr(_root) };
-                var status = WindowsDnsNative.DnsServiceRegister(ref _request, 0);
+                var status = _register(ref _request);
                 if (status != WindowsDnsNative.Pending) throw new Win32Exception((int)status, "DNS-SD registration failed");
             }
             catch (Exception error) { _registrationFailed = true; Free(); _state = LanAdvertisementState.ReleaseFailed; _registered.TrySetException(error); }
@@ -73,7 +78,15 @@ public sealed class WindowsLanAdvertisement : IAsyncDisposable
                 try
                 {
                     try { await _registered.Task.ConfigureAwait(false); }
-                    catch { lock (_gate) { if (_registrationFailed) Free(); } throw; }
+                    catch
+                    {
+                        lock (_gate)
+                        {
+                            if (!_registrationFailed) throw; // Unknown terminal outcome still retains ownership.
+                            Free(); _state = LanAdvertisementState.Closed;
+                        }
+                        return; // Start still failed; a terminal rejected registration leaves no registration to remove.
+                    }
                     lock (_gate)
                     {
                         _deregistering = true; _request.Instance = _current != 0 ? _current : _original;

@@ -295,3 +295,11 @@ not silently replaced and missing protocol admission is not bypassed.
 ### Native transport role attachment
 
 A reviewed transport package is selected at restart; its actual ITransport and optional discovery/connector/listener roles attach through the native host after initialization. Provider IDs remain open-ended. Ordinary service publication cannot lend these native controls to a business plugin. Registration and passive discovery never connect or authenticate. The protected transport registry owns each transferred physical handle; listener cancellation closes unclaimed buffered handles but does not close handles already handed to a Session. Cleanup failure keeps ownership and makes that provider unavailable. This cooperative lifetime contract is not a malicious-code sandbox.
+
+### Registration rejected during stop (SDK 0.1.15)
+
+`IResourceScope.Run`/`launch`, `Defer`/`defer` and supported child-scope creation reject new registrations with `ResourceScopeStoppedException` once ownership invalidation begins. It derives from the existing invalid-operation/state exception family; budget/depth errors and cleanup failures remain distinct. A caller must close only its own not-yet-registered result, then stop that producer. Do not match exception text, dispose shared providers, or treat a canceled waiter as completed cleanup. The runtime still joins existing work and retains failed effect cleanup.
+
+### Passive provider discovery
+
+The protected Peer discovery plugin consumes the native transport registry's actual discovery roles and writes bounded reachability observations into the one Peer directory. Per-provider child workers prevent a pending native browse from blocking other sources. Missing observations expire/become unavailable; failures remain queryable. Neither observations nor names/addresses become authenticated identities or trigger connection/installation. Native LAN composition starts owned DNS-SD work asynchronously, while explicit endpoint UDP remains independent of DNS readiness. These native consumers are not proof of approved protocol authentication or completed GUI adoption.

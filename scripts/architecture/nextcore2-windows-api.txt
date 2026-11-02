@@ -659,6 +659,8 @@ MoDi.App.Contracts.Plugins.RemoteCapabilityRequirement
   Property System.String ContractRange
 MoDi.App.Contracts.Plugins.ResourceScopeExtensions
   Method MoDi.App.Contracts.Plugins.IChildResourceScope CreateChild(MoDi.App.Contracts.Plugins.IResourceScope)
+MoDi.App.Contracts.Plugins.ResourceScopeStoppedException
+  Constructor Void .ctor()
 MoDi.App.Contracts.Plugins.ServiceAccessException
   Constructor Void .ctor(MoDi.App.Contracts.Plugins.PluginFailureCode)
   Method MoDi.App.Contracts.Plugins.PluginFailureCode get_Code()

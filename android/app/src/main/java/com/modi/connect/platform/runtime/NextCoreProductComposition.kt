@@ -26,7 +26,10 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
         { binding -> plugins?.companionExchange?.closeRoute(binding); plugins?.companions?.revokeBinding(binding); Unit },
         { session, resources -> session.getCompanionSession()?.let { plugins?.companionExchange?.attach(session.getSnapshot().binding, it, resources) }; Unit })
     val connectionControl: ConfirmedConnectionDispatcher = ConfirmedConnectionDispatcher(peers, transports, connections, sessionControl, protocol, confirmInvitation = peers::confirmInvitationTarget) { host.isCurrentPlugin(it) }
+    val discovery = PeerDiscoveryPlugin(peers, transports::getDiscoveryProviders, transports::discover)
+    val nativeLan = context?.let { com.modi.connect.transports.lan.android.AndroidLanTransportPlugin(it, "0.0.0.0", 0, "MoDi-" + localPeer.value.take(8)) }
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
+        HostPluginDefinition(PeerDiscoveryPlugin.declaration, { discovery }),
         HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { connectionControl }),
         HostPluginDefinition(TransportRuntime.declaration, { transports }),
         HostPluginDefinition(PeerDirectoryPlugin.declaration, { PeerDirectoryPlugin(peers) }),
@@ -36,7 +39,10 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
             if (host.snapshots.any { it.id == id && it.protectedCore }) File(profile, "nextcore2/builtin-data/${id.value}")
             else File(profile, "nextcore2/plugins/data/${id.value}")
         } }),
-    ))
+    ) + listOfNotNull(nativeLan?.let { lan ->
+        val declaration = com.modi.connect.transports.lan.LanTransportPlugin.declaration
+        HostPluginDefinition(declaration, { lan }, attachNative = { plugin, resources -> transports.attach(declaration, plugin, resources) })
+    }))
     private val gate = Any()
     private val plugins = context?.let { AndroidPluginBackend(it, profile, host, protocol, transports) }
     val pluginImports get() = checkNotNull(plugins) { "Native Context is required for DEX management" }.imports

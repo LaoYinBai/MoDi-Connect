@@ -33,6 +33,9 @@ class TransportRuntime(private val isCurrentPlugin: (PluginInstanceId) -> Boolea
     fun getProviders(): List<TransportProviderDescriptor> = synchronized(gate) {
         Collections.unmodifiableList(providers.values.filter(::live).map { it.descriptor }.sortedBy { it.id.value })
     }
+    fun getDiscoveryProviders(): List<TransportProviderDescriptor> = synchronized(gate) {
+        java.util.Collections.unmodifiableList(providers.values.filter { live(it) && it.plugin is ITransportDiscovery }.map { it.descriptor })
+    }
     private fun require(provider: TransportProviderId): Entry = synchronized(gate) {
         providers[provider]?.takeIf(::live) ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
     }
@@ -45,7 +48,7 @@ class TransportRuntime(private val isCurrentPlugin: (PluginInstanceId) -> Boolea
         try {
             val work = call.resources.launch { require(entry); result = discovery.discover(); currentCoroutineContext().ensureActive() }
             work.awaitCompletion(); currentCoroutineContext().ensureActive(); require(entry)
-            return Collections.unmodifiableList(checkNotNull(result).toList())
+            val captured = checkNotNull(result).take(1025); require(captured.size <= 1024) { "Observation budget exceeded" }; return Collections.unmodifiableList(captured)
         } finally { withContext(NonCancellable) { call.release() } }
     }
     suspend fun connect(provider: TransportProviderId, request: TransportConnectRequest): ITransportConnection {

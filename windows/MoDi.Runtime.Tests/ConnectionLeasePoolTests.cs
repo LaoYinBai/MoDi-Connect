@@ -99,7 +99,7 @@ public sealed class ConnectionLeasePoolTests
         await file.StopAsync(CancellationToken.None); Assert.Equal(1, wire.CloseCalls);
         var stopped = new OwnedResourceScope(); await stopped.StopAsync(CancellationToken.None);
         var secondWire = new FakeConnection(); var secondOwner = new ConnectionLeasePool(sessions).Register(peer, secondWire);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => secondOwner.AcquireAsync(stopped, session, PluginInstanceId.New(), Request(peer), CapabilityId.Parse("audio")));
+        await Assert.ThrowsAsync<ResourceScopeStoppedException>(() => secondOwner.AcquireAsync(stopped, session, PluginInstanceId.New(), Request(peer), CapabilityId.Parse("audio")));
         Assert.Equal(1, secondWire.CloseCalls); Assert.Empty(session.GetSnapshot().Connections);
     }
     [Fact]

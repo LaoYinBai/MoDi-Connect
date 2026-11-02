@@ -13,7 +13,7 @@ public sealed class ChildResourceScopeTests
         a.Resources.Defer(() => { stopped++; return ValueTask.CompletedTask; }); b.Resources.Defer(() => { stopped++; return ValueTask.CompletedTask; });
         Assert.False(a.Resources is IChildResourceScope); await a.DisposeAsync(); Assert.Equal(1, stopped); Assert.Equal(ResourceScopeState.Active, parent.State);
         await b.Resources.Run(_ => Task.CompletedTask).Completion; Assert.Equal(1, parent.PendingCleanupCount);
-        Assert.Throws<InvalidOperationException>(() => a.Resources.Defer(() => ValueTask.CompletedTask));
+        Assert.Throws<ResourceScopeStoppedException>(() => a.Resources.Defer(() => ValueTask.CompletedTask));
         await parent.StopAsync(default); Assert.Equal(2, stopped); Assert.Equal(0, parent.PendingCleanupCount);
     }
     [Fact]
@@ -45,7 +45,7 @@ public sealed class ChildResourceScopeTests
         await Assert.ThrowsAsync<AggregateException>(() => a.DisposeAsync().AsTask());
         await b.Resources.Run(_ => Task.CompletedTask).Completion; await b.DisposeAsync(); Assert.Equal(1, parent.PendingCleanupCount);
         await Assert.ThrowsAsync<AggregateException>(() => parent.StopAsync(default)); Assert.Equal(ResourceScopeState.Failed, parent.State);
-        Assert.Throws<InvalidOperationException>(() => ((IResourceScope)parent).CreateChild());
+        Assert.Throws<ResourceScopeStoppedException>(() => ((IResourceScope)parent).CreateChild());
     }
     [Fact]
     public async Task Child_work_failure_is_observed_locally_without_escalating_to_sibling_or_parent_work()

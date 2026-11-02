@@ -33,6 +33,8 @@ public sealed class TransportRuntime(Func<PluginInstanceId, bool> isCurrentPlugi
     }
     public IReadOnlyList<TransportProviderDescriptor> GetProviders()
     { lock (_gate) return Array.AsReadOnly(_providers.Values.Where(IsLive).Select(item => item.Descriptor).OrderBy(item => item.Id.Value, StringComparer.Ordinal).ToArray()); }
+    public IReadOnlyList<TransportProviderDescriptor> GetDiscoveryProviders()
+    { lock (_gate) return Array.AsReadOnly(_providers.Values.Where(item => IsLive(item) && item.Plugin is ITransportDiscovery).Select(item => item.Descriptor).ToArray()); }
     private bool IsLive(Entry entry) => _initialized && !_closing && !entry.Closing && entry.Failure == null && isCurrentPlugin(entry.Owner);
     private Entry Require(TransportProviderId provider)
     { lock (_gate) return _providers.TryGetValue(provider, out var entry) && IsLive(entry) ? entry : throw new ServiceAccessException(PluginFailureCode.Unavailable); }
@@ -48,7 +50,9 @@ public sealed class TransportRuntime(Func<PluginInstanceId, bool> isCurrentPlugi
             Require(entry); result = await discovery.DiscoverAsync(linked.Token).ConfigureAwait(false); linked.Token.ThrowIfCancellationRequested();
         });
         await work.Completion.ConfigureAwait(false); Require(entry); token.ThrowIfCancellationRequested();
-        return Array.AsReadOnly((result ?? throw new InvalidDataException("Missing discovery result")).ToArray());
+        var captured = (result ?? throw new InvalidDataException("Missing discovery result")).Take(1025).ToArray();
+        if (captured.Length > 1024) throw new InvalidDataException("Observation budget exceeded");
+        return Array.AsReadOnly(captured);
     }
     public async Task<ITransportConnection> ConnectAsync(TransportProviderId provider, TransportConnectRequest request, CancellationToken token)
     {

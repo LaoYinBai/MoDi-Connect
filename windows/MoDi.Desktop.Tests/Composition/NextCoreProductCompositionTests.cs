@@ -11,6 +11,26 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class NextCoreProductCompositionTests
 {
     [Fact]
+    public async Task Native_product_uses_real_LAN_plugin_and_registers_it_without_connecting()
+    {
+        for (var iteration = 0; iteration < 10; iteration++)
+        {
+        var temp = TempDirectory.Create(); var product = NextCoreProductComposition.OpenNative(temp.Path); var closed = false;
+        try
+        {
+            await product.InitializeAsync(default); Assert.True(product.Host.CoreBootstrapSucceeded);
+            Assert.NotNull(product.NativeLan); Assert.True(product.NativeLan.ListeningPort > 0);
+            Assert.Contains(product.Transports.GetProviders(), item => item.Id.Value == "transport.lan");
+            Assert.True(product.Host.Snapshots.Single(item => item.Id.Value == "builtin.transport.lan").Protected);
+            Assert.Empty(product.Sessions.GetSnapshot().Sessions);
+            await product.ShutdownAsync(default); closed = true;
+        }
+        catch (Exception error) { throw new AggregateException("Native lifecycle evidence retained at " + temp.Path + "; iteration=" + iteration + "; discovery=" + product.NativeLan?.DiscoveryState + "; nativeFailure=" + product.NativeLan?.DiscoveryFailure + "; snapshots=" + string.Join(";", product.Host.Snapshots.Select(value => value.Id.Value + ":" + value.State + ":" + value.Failure)), error); }
+        finally { if (closed) temp.Dispose(); } // Do not mask a retained ownership failure with directory cleanup.
+        }
+
+    }
+    [Fact]
     public async Task Product_core_session_uses_actual_approved_binary_and_cleans_its_missing_protocol_attempt()
     {
         using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);

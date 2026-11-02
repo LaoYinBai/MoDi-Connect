@@ -11,3 +11,6 @@ interface IOwnedWork {
     /** Request only. Await actual completion separately. */
     fun requestCancel()
 }
+
+/** Owner is stopping: registration rejected, distinct from budget exhaustion or cleanup failure. */
+class ResourceScopeStoppedException : IllegalStateException("Owner no longer accepts work")

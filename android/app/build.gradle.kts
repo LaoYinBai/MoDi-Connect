@@ -225,6 +225,7 @@ tasks.named("preBuild").configure { dependsOn(generateBuildIdentity) }
 dependencies {
     implementation(project(":core-contracts"))
     implementation(project(":protocol-adapter"))
+    implementation(project(":transport-lan-android"))
     implementation(project(":core-runtime"))
     implementation(project(":core-peers"))
     implementation(project(":core-state"))

@@ -1,5 +1,7 @@
 package com.modi.connect.runtime
 
+import com.modi.connect.core.plugins.ResourceScopeStoppedException
+
 import com.modi.connect.core.plugins.IOwnedWork
 import com.modi.connect.core.plugins.IResourceScope
 import com.modi.connect.core.plugins.IChildResourceScope
@@ -114,7 +116,7 @@ class OwnedResourceScope(private val maximumEntries: Int = 256) : IChildResource
     }
 
     private fun ensureActive() {
-        check(state == ResourceScopeState.Active) { "Owner no longer accepts work" }
+        if (state != ResourceScopeState.Active) throw ResourceScopeStoppedException()
         check(work.size + cleanups.size < maximumEntries) { "Owner resource budget exceeded" }
     }
 

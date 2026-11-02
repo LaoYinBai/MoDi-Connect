@@ -38,6 +38,7 @@
   <ItemGroup>
     <!-- MoDi Protocol -->
     <PackageReference Include="MoDi.Protocol" Version="0.1.1" />
+    <ProjectReference Include="../MoDi.Transports.Lan.Windows/MoDi.Transports.Lan.Windows.csproj" />
     <ProjectReference Include="../MoDi.Protocol.Adapter/MoDi.Protocol.Adapter.csproj" />
     <ProjectReference Include="..\MoDi.App.Contracts\MoDi.App.Contracts.csproj" />
     <ProjectReference Include="..\MoDi.Presentation\MoDi.Presentation.csproj" />

@@ -150,7 +150,7 @@ public sealed partial class OwnedResourceScope : IChildResourceScopeFactory
 
     private void EnsureActive()
     {
-        if (_state != ResourceScopeState.Active) throw new InvalidOperationException("Owner no longer accepts work");
+        if (_state != ResourceScopeState.Active) throw new ResourceScopeStoppedException();
         if (_work.Count + _cleanups.Count >= _maximumEntries) throw new InvalidOperationException("Owner resource budget exceeded");
     }
 

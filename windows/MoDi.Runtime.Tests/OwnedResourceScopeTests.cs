@@ -1,3 +1,4 @@
+using MoDi.App.Contracts.Plugins;
 using Xunit;
 
 namespace MoDi.Runtime.Tests;
@@ -16,7 +17,7 @@ public sealed class OwnedResourceScopeTests
         await scope.RequestStopAsync();
         Assert.Equal(ResourceScopeState.Stopping, scope.State);
         Assert.False(cleaned);
-        Assert.Throws<InvalidOperationException>(() => scope.Run(_ => Task.CompletedTask));
+        Assert.Throws<ResourceScopeStoppedException>(() => scope.Run(_ => Task.CompletedTask));
         await scope.StopAsync(CancellationToken.None);
         Assert.True(work.Completion.IsCanceled);
         Assert.True(cleaned);
@@ -38,8 +39,8 @@ public sealed class OwnedResourceScopeTests
         Assert.Equal(ResourceScopeState.Stopped, scope.State);
         Assert.Equal([2, 1], order);
         Assert.True(work.Completion.IsCanceled);
-        Assert.Throws<InvalidOperationException>(() => scope.Run(_ => Task.CompletedTask));
-        Assert.Throws<InvalidOperationException>(() => scope.Defer(() => ValueTask.CompletedTask));
+        Assert.Throws<ResourceScopeStoppedException>(() => scope.Run(_ => Task.CompletedTask));
+        Assert.Throws<ResourceScopeStoppedException>(() => scope.Defer(() => ValueTask.CompletedTask));
     }
 
     [Fact]

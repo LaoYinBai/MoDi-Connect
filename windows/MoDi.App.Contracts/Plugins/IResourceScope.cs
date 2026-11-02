@@ -17,3 +17,7 @@ public interface IOwnedWork
     /// <summary>Request only; await Completion to observe actual termination.</summary>
     void RequestCancel();
 }
+
+/// <summary>The owner has begun stopping and cannot accept registrations. Not a budget or cleanup error.
+/// Callers must release only their own unregistered results; this never grants shared-resource disposal.</summary>
+public sealed class ResourceScopeStoppedException() : InvalidOperationException("Owner no longer accepts work");

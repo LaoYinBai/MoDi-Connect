@@ -18,13 +18,14 @@ namespace MoDi.Desktop.Composition;
 /// <summary>Trusted product assembly, outside the generic kernel. C01 registers real Peer/Session roots;
 /// later takeover slices supply the remaining admitted plugins before production adoption.
 /// Open performs profile I/O; native startup must execute/own it before mounting UI, not from a view.</summary>
-internal sealed class NextCoreProductComposition : IAsyncDisposable
+internal sealed partial class NextCoreProductComposition : IAsyncDisposable
 {
     private readonly object _gate = new();
     private Task? _shutdown;
     private Task? _initialization;
     internal NextCoreStateStore State { get; }
     internal PeerDirectory Peers { get; }
+    internal PeerDiscoveryPlugin Discovery { get; }
     internal MoDi.Sessions.SessionRegistry Sessions { get; }
     internal MoDi.Sessions.ConnectionLeasePool Connections { get; }
     internal PluginRuntimeHost Host { get; }
@@ -40,7 +41,7 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
     internal PluginCompanionCoordinator PluginCompanionControl => _plugins.Companions;
     internal PluginCompanionExchange PluginCompanionExchange => _plugins.CompanionExchange;
 
-    private NextCoreProductComposition(NextCoreStateStore state, string profile)
+    private NextCoreProductComposition(NextCoreStateStore state, string profile, bool nativePlatform = false)
     {
         State = state; LocalPeer = PeerId.Parse(state.GetSnapshot().LocalPeer);
         Peers = new PeerDirectory(memory: new StatePeerMemoryStore(state));
@@ -49,14 +50,18 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
         Transports = new(IsCurrentPlugin);
         SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync, AttachCompanionSessionAsync);
         ConnectionControl = new(Peers, Transports, Connections, SessionControl, protocol, IsCurrentPlugin, Peers.ConfirmInvitationTarget);
-        Host = new PluginRuntimeHost([
+        Discovery = new(Peers, Transports.GetDiscoveryProviders, Transports.DiscoverAsync);
+        var definitions = new System.Collections.Generic.List<HostPluginDefinition> {
+            new(PeerDiscoveryPlugin.Declaration, () => Discovery),
             new(MoDi.Sessions.ConfirmedConnectionDispatcher.Declaration, () => ConnectionControl),
             new(MoDi.Sessions.TransportRuntime.Declaration, () => Transports),
             new(PeerDirectoryPlugin.Declaration, () => new PeerDirectoryPlugin(Peers)),
             new(ApprovedProtocolPlugin.Declaration, () => protocol),
             new(MoDi.Sessions.SessionDirectoryPlugin.Declaration, () => SessionControl),
             new(PluginDataPlugin.Declaration, () => new PluginDataPlugin(id => OwnedDataPath(id, profile))),
-        ]);
+        };
+        if (nativePlatform) definitions.AddRange(CreatePlatformTransportDefinitions());
+        Host = new PluginRuntimeHost(definitions);
         _plugins = new ManagedPluginBackend(profile, Host, Protocol, Transports);
     }
     private bool IsCurrentPlugin(PluginInstanceId instance) => Host.IsCurrentPlugin(instance);
