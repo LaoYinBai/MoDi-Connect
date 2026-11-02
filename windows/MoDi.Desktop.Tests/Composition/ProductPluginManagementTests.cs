@@ -10,6 +10,12 @@ namespace MoDi.Desktop.Tests.Composition;
 
 public sealed class ProductPluginManagementTests
 {
+    [Fact]
+    public async Task Repeated_import_business_uninstall_shutdown_preserves_native_lifetime_evidence()
+    {
+        for (var iteration = 0; iteration < 5; iteration++)
+            await Real_package_uses_product_review_install_business_and_uninstall_without_a_private_test_factory();
+    }
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -38,7 +44,8 @@ public sealed class ProductPluginManagementTests
     [Fact]
     public async Task Real_package_uses_product_review_install_business_and_uninstall_without_a_private_test_factory()
     {
-        using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);
+        var temp = TempDirectory.Create(); var product = NextCoreProductComposition.Open(temp.Path); var closed = false;
+        try {
         await product.InitializeAsync(CancellationToken.None);
         var review = await product.PluginImports.ReviewLocalPackageAsync(Package(), CancellationToken.None);
         Assert.DoesNotContain(product.Host.Snapshots, entry => entry.Id.Value == "sample.product-local");
@@ -52,6 +59,11 @@ public sealed class ProductPluginManagementTests
         Assert.True(removed.IsSuccess, ((MoDi.Runtime.RuntimePluginCatalogService)product.PluginCatalog).LastDiagnostic?.Diagnostic ?? removed.ErrorCode);
         Assert.Equal(BusinessInstanceState.Stopped, two.Snapshot.State);
         Assert.DoesNotContain(product.PluginCatalog.Snapshot.Entries, entry => entry.Id == id.Value);
+        await product.ShutdownAsync(default); closed = true;
+        } catch (Exception error) {
+            throw new AggregateException("Product management evidence at " + temp.Path + "; snapshots=" + string.Join(";", product.Host.Snapshots.Select(item => item.Id.Value + ":" + item.State + ":" + item.Failure)), error);
+        } finally { if (closed) temp.Dispose(); } // Keep the original failure and retained writer/ownership evidence.
+
     }
     [Fact]
     public async Task Confirmed_inventory_restores_but_disabled_plugin_stays_disabled_after_restart()

@@ -35,7 +35,8 @@ public sealed class LocalPlugin : IPlugin, IBusinessPlugin
             if (_work != null)
             {
                 _work.RequestCancel();
-                await _work.Completion.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try { await _work.Completion.WaitAsync(cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (_work.Completion.IsCanceled) { /* Confirmed terminal work, including cancellation before dispatch. */ }
                 _work = null;
             }
             Snapshot = Snapshot with { State = BusinessInstanceState.Stopped };

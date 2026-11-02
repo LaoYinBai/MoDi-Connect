@@ -6,6 +6,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../examples/plugins/windows/SamplePlugins.cs" Link="SdkConsumer/SamplePlugins.cs" />
     <ProjectReference Include="../MoDi.Runtime/MoDi.Runtime.csproj" />
     <ProjectReference Include="../MoDi.Peers/MoDi.Peers.csproj" />
     <ProjectReference Include="../MoDi.Sessions/MoDi.Sessions.csproj" />
