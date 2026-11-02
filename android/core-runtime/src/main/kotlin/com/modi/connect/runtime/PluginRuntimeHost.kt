@@ -147,6 +147,8 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         val entry = checkNotNull(entries[id])
         check(entry.snapshot.state == PluginRuntimeState.Initialized)
         val plugin = entry.implementation as? IBusinessPlugin ?: error("No initialized business implementation")
+        entry.businesses.removeAll { it.snapshot.state == BusinessInstanceState.Released }
+        check(entry.businesses.size < 128) { "Business owner budget exceeded" }
         val factory = entry.businessFactory ?: SerializedBusinessFactory(plugin).also { entry.businessFactory = it }
         val loadInstance = entry.snapshot.instanceId
         BusinessInstanceController(factory, BusinessInstanceId.new(), scope) { request, resources ->

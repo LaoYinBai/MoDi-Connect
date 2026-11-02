@@ -166,6 +166,8 @@ public sealed class PluginRuntimeHost
             if (!_coreSucceeded || _shuttingDown || !_entries.TryGetValue(id, out var entry) ||
                 entry.Snapshot.State != PluginRuntimeState.Initialized || entry.Implementation is not IBusinessPlugin plugin)
                 throw new InvalidOperationException("Business implementation is not initialized");
+            entry.Businesses.RemoveAll(item => item.Snapshot.State == BusinessInstanceState.Released);
+            if (entry.Businesses.Count >= 128) throw new ServiceAccessException(PluginFailureCode.Unavailable);
             entry.BusinessFactory ??= new SerializedBusinessFactory(plugin);
             var loadInstance = entry.Snapshot.InstanceId;
             var controller = new BusinessInstanceController(entry.BusinessFactory, BusinessInstanceId.New(), scope,

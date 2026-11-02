@@ -36,6 +36,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     internal MoDi.Sessions.SessionDirectoryPlugin SessionControl { get; }
     internal MoDi.Sessions.BusinessChannelServicesPlugin BusinessChannels { get; }
     internal MoDi.Plugins.Audio.Windows.WindowsAudioServicesPlugin AudioPlatform { get; }
+    internal ProductBusinessPlugin AudioClient { get; }
     private readonly ManagedPluginBackend _plugins;
     internal IPluginImportCommands PluginImports => _plugins.Imports;
     internal IPluginCatalogService PluginCatalog => _plugins.Catalog;
@@ -55,8 +56,10 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
         Discovery = new(Peers, Transports.GetDiscoveryProviders, Transports.DiscoverAsync);
         BusinessChannels = new(IsCurrentPlugin, AuthorizeBusinessChannel);
         AudioPlatform = new();
+        AudioClient = new(CurrentHost, BusinessChannels, MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id);
         var definitions = new System.Collections.Generic.List<HostPluginDefinition> {
             new(MoDi.Sessions.BusinessChannelServicesPlugin.Declaration, () => BusinessChannels),
+            new(ProductBusinessPlugin.Declaration(MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id), () => AudioClient),
             new(MoDi.Plugins.Audio.Windows.WindowsAudioServicesPlugin.Declaration, () => AudioPlatform),
             new(MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration, () => new MoDi.Plugins.Audio.Business.AudioReceiverPlugin()),
             new(PeerDiscoveryPlugin.Declaration, () => Discovery),
@@ -78,6 +81,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
         return manifest != null && manifest.ProvidedCapabilities.Contains(purpose) && manifest.RemoteRequirements.All(requirement =>
             session.PeerCapabilities.Count(item => item.CapabilityId == requirement.CapabilityId && PluginVersionRange.Matches(requirement.ContractRange, item.ContractVersion)) == 1);
     }
+    private PluginRuntimeHost CurrentHost() => Host;
     private bool IsCurrentPlugin(PluginInstanceId instance) => Host.IsCurrentPlugin(instance);
     private PluginInstanceId CurrentProtocolOwner() => Host.Snapshots.Single(entry => entry.Id.Value == "core.protocol" && entry.State == PluginRuntimeState.Initialized).InstanceId;
     private async Task AttachCompanionSessionAsync(MoDi.Sessions.ProtocolSessionOwner session, IResourceScope resources, CancellationToken token)

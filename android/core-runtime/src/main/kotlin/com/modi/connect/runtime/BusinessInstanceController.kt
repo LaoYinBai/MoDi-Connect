@@ -16,6 +16,8 @@ class BusinessInstanceController(
     @Volatile var snapshot = BusinessInstanceSnapshot(id, scope, ExecutionGeneration.from(1), BusinessInstanceState.Created)
         private set
     private var startedBefore = false
+    private var releaseRequested = false
+    private var releasing: Deferred<Unit>? = null
     private var resources: OwnedResourceScope? = null
     private var instance: IBusinessInstance? = null
     private var starting: Deferred<Unit>? = null
@@ -25,6 +27,7 @@ class BusinessInstanceController(
     /** Caller only awaits. Cancelling an actual startup is an explicit stop operation. */
     suspend fun start() {
         val start = synchronized(gate) {
+            check(!releaseRequested) { "Business handle is retired" }
             if (snapshot.state == BusinessInstanceState.Starting || snapshot.state == BusinessInstanceState.Running) starting!!
             else {
                 check(snapshot.state == BusinessInstanceState.Created || snapshot.state == BusinessInstanceState.Stopped) {
@@ -50,6 +53,15 @@ class BusinessInstanceController(
         val stop = requestStopOperation()
         stop.start()
         stop.await()
+    }
+
+    /** Final native-owner retirement. Cancelled wait cannot abandon the retained cleanup operation. */
+    suspend fun release() {
+        val task = synchronized(gate) {
+            releaseRequested = true
+            releasing ?: operation { stop(); synchronized(gate) { snapshot = snapshot.copy(state = BusinessInstanceState.Released) } }.also { releasing = it }
+        }
+        task.start(); task.await()
     }
 
     private fun requestStopOperation(): Deferred<Unit> = synchronized(gate) {

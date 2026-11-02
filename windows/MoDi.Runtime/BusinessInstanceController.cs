@@ -12,7 +12,8 @@ public sealed class BusinessInstanceController
     private readonly IBusinessPlugin _plugin;
     private readonly Func<BusinessInstanceRequest, IResourceScope, IServiceResolver> _services;
     private BusinessInstanceSnapshot _snapshot;
-    private bool _startedBefore;
+    private bool _startedBefore, _releaseRequested;
+    private Task? _releaseTask;
     private OwnedResourceScope? _resources;
     private IBusinessInstance? _instance;
     private CancellationTokenSource? _startCancellation;
@@ -36,6 +37,7 @@ public sealed class BusinessInstanceController
     {
         lock (_gate)
         {
+            if (_releaseRequested) return Task.FromException(new ObjectDisposedException(nameof(BusinessInstanceController)));
             if (_snapshot.State is BusinessInstanceState.Starting or BusinessInstanceState.Running) return _startTask!;
             if (_snapshot.State is not BusinessInstanceState.Created and not BusinessInstanceState.Stopped)
                 return Task.FromException(new InvalidOperationException("Prior lifecycle has not stopped successfully"));
@@ -75,6 +77,20 @@ public sealed class BusinessInstanceController
             stop = _stopTask;
         }
         return cancellationToken.CanBeCanceled ? stop.WaitAsync(cancellationToken) : stop;
+    }
+
+    /// <summary>Final native-owner retirement. Revokes future Start before joining Stop; failed cleanup remains retained.</summary>
+    public Task ReleaseAsync(CancellationToken cancellationToken)
+    {
+        Task release;
+        lock (_gate) {
+            _releaseRequested = true;
+            release = _releaseTask ??= Task.Run(async () => {
+                await StopAsync(CancellationToken.None).ConfigureAwait(false);
+                lock (_gate) _snapshot = _snapshot with { State = BusinessInstanceState.Released };
+            });
+        }
+        return cancellationToken.CanBeCanceled ? release.WaitAsync(cancellationToken) : release;
     }
 
     private async Task StartCoreAsync(BusinessInstanceRequest request, OwnedResourceScope resources, CancellationToken token)
