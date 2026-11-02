@@ -49,6 +49,11 @@ class ScopedServiceRegistry(
         entries.filter { it.provider == instance }.forEach { it.active = false }
     }
 
+    internal fun getPublished(owners: Set<PluginInstanceId>): List<ProvidedService> = synchronized(gate) {
+        entries.filter { it.provider in owners && it.active && it.scope.state == ResourceScopeState.Active }
+            .groupBy { it.capability }.filterValues { it.size == 1 }.map { (capability, group) -> ProvidedService(capability, group.single().version) }.sortedBy { it.capabilityId.value }
+    }
+
     internal fun hasPublished(instance: PluginInstanceId, capability: CapabilityId): Boolean = synchronized(gate) {
         entries.any { it.provider == instance && it.capability == capability && it.active }
     }

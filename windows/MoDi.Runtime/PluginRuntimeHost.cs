@@ -55,6 +55,13 @@ public sealed class PluginRuntimeHost
     { lock (_gate) return !_shuttingDown && _entries.Values.Any(entry => entry.Snapshot.InstanceId == instance &&
         entry.Snapshot.State == PluginRuntimeState.Initialized && entry.Snapshot.Failure == null && entry.Resources?.State == ResourceScopeState.Active); }
 
+    /// <summary>Native read-only actual, unambiguous publications. Static claims and plugin package versions are not contracts.</summary>
+    public IReadOnlyList<ProvidedService> GetPublishedCapabilities()
+    {
+        lock (_gate) return _services.GetPublished(_entries.Values.Where(entry => IsCurrentPlugin(entry.Snapshot.InstanceId))
+            .Select(entry => entry.Snapshot.InstanceId).ToHashSet());
+    }
+
     public void RegisterExternal(HostPluginDefinition definition, bool activateAtStartup = false)
     {
         Validate(definition);

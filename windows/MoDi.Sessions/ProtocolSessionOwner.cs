@@ -119,6 +119,8 @@ public sealed partial class ProtocolSessionOwner
         var failures = new List<Exception>();
         try { await _lifetime.CancelAsync().ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
         if (_opening != null) try { await _opening.ConfigureAwait(false); } catch { /* Startup failure is separate from cleanup outcome. */ }
+        if (_capabilityOpening != null) try { await _capabilityOpening.ConfigureAwait(false); } catch { /* Admission observes initial publication failure; cleanup still joins it. */ }
+        if (_capabilityPublication != null) try { await _capabilityPublication.Completion.ConfigureAwait(false); } catch (OperationCanceledException) { } catch (Exception error) { failures.Add(error); }
         if (_monitor != null) try { await _monitor.ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
         if (_bytes != null)
             try { await _revokeCompanions(_bytes.Binding, CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }

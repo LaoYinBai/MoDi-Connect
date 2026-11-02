@@ -21,6 +21,8 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
     private var closing: Deferred<Unit>? = null
     private var closed = false
     private var failure: PluginFailure? = null
+    private var capabilityPublication: ProtocolLocalCapabilityPublication? = null
+    private var capabilityOpening: Deferred<Unit>? = null
     private val channels = ProtocolSessionChannels(session, connection, ::channelAuthority,
         { diagnostic -> synchronized(gate) { failure = PluginFailure(PluginFailureCode.InternalFailure, diagnostic) } }, lifetime)
     companion object {
@@ -88,6 +90,21 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
             return@synchronized ProtocolSessionSnapshot(use.binding, ProtocolSessionPhase.Revoked, emptyList(), PluginFailure(PluginFailureCode.Unauthorized, "Protocol authority revoked"))
         ProtocolSessionSnapshot(snapshot.binding, snapshot.phase, snapshot.peerCapabilities, snapshot.failure)
     }
+    /** Native product callback; initial publication is joined before business admission. */
+    suspend fun publishLocalCapabilities(read: () -> List<ProvidedService>, resources: IResourceScope) {
+        val task = synchronized(gate) {
+            val snapshot = getSnapshot()
+            val profile = lease as? IProtocolLocalCapabilities
+            if (capabilityOpening != null || snapshot.phase != ProtocolSessionPhase.Authenticated || profile?.binding != snapshot.binding)
+                throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_LOCAL_CAPABILITY_PROFILE")
+            val publication = ProtocolLocalCapabilityPublication(profile, snapshot.binding,
+                { getSnapshot().phase == ProtocolSessionPhase.Authenticated },
+                { error -> synchronized(gate) { failure = PluginFailure(PluginFailureCode.Unavailable, "local-capabilities:${error.javaClass.simpleName}") }; beginClose(); Unit })
+            capabilityPublication = publication
+            operation { owned { publication.start(read, resources) } }.also { capabilityOpening = it; it.start() }
+        }
+        task.await()
+    }
     fun getCompanionSession(): IProtocolCompanionSession? {
         val snapshot = getSnapshot()
         if (snapshot.phase != ProtocolSessionPhase.Authenticated || snapshot.peerCapabilities.none { it.capabilityId.value == "plugin.install-coordination" && it.contractVersion == "0.1.0" }) return null
@@ -123,6 +140,8 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
         val failures = mutableListOf<Exception>()
         lifetime.cancel()
         opening?.let { try { it.await() } catch (_: Exception) { /* Startup error is separate from cleanup. */ } }
+        capabilityOpening?.let { try { it.await() } catch (_: Exception) { /* Admission observes initial error; cleanup still joins. */ } }
+        capabilityPublication?.let { try { it.close() } catch (error: Exception) { failures.add(error) } }
         monitor?.let { try { it.await() } catch (error: Exception) { failures.add(error) } }
         bytes?.let { try { revokeCompanions(it.binding) } catch (error: Exception) { failures.add(error) } }
         failures.addAll(channels.closeAll())

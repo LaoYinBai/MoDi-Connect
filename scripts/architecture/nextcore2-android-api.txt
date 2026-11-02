@@ -583,6 +583,9 @@ com.modi.connect.core.protocols.IProtocolControl
   public abstract boolean com.modi.connect.core.protocols.IProtocolControl.isCurrentAuthenticated(com.modi.connect.core.protocols.ProtocolSessionBinding)
   public abstract com.modi.connect.core.protocols.ProtocolAvailability com.modi.connect.core.protocols.IProtocolControl.getSnapshot()
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolControl.openSession(com.modi.connect.core.protocols.ProtocolSessionBinding,com.modi.connect.core.protocols.IProtocolConnectionUsage,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.IProtocolSessionLease>)
+com.modi.connect.core.protocols.IProtocolLocalCapabilities
+  public abstract com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.IProtocolLocalCapabilities.getBinding()
+  public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolLocalCapabilities.updateLocalCapabilities(java.util.List<com.modi.connect.core.plugins.ProvidedService>,kotlin.coroutines.Continuation<? super kotlin.Unit>)
 com.modi.connect.core.protocols.IProtocolPairingControl
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolPairingControl.createInvitation-M-qh4cs(java.lang.String,java.util.List<com.modi.connect.core.protocols.ProtocolInvitationEndpoint>,java.time.Instant,com.modi.connect.core.plugins.IResourceScope,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.ProtocolInvitationDocument>)
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolPairingControl.readInvitation(java.lang.String,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.ProtocolInvitationTarget>)

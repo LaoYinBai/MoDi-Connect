@@ -57,6 +57,11 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
         entries.values.sortedBy { it.definition.manifest.id.value }.map { it.snapshot }
     }
 
+    /** Native read-only actual/unambiguous publications, never manifest claims or package version inference. */
+    fun getPublishedCapabilities(): List<ProvidedService> = synchronized(gate) {
+        services.getPublished(entries.values.filter { isCurrentPlugin(it.snapshot.instanceId) }.map { it.snapshot.instanceId }.toSet())
+    }
+
     fun registerExternal(definition: HostPluginDefinition, activateAtStartup: Boolean = false) {
         validate(definition)
         synchronized(gate) {

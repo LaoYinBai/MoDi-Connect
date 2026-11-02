@@ -93,7 +93,7 @@ public sealed class ProtocolSessionOwnerTests
             Lease = new(WrongBinding ? binding with { ExpectedPeer = PeerId.Parse("wrong") } : binding, usage, Companions); _sessions[binding] = Lease; return Lease;
         }
     }
-    internal sealed class SessionLease(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, bool companions = false) : IProtocolSessionLease, IProtocolCompanionSession
+    internal sealed class SessionLease(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, bool companions = false) : IProtocolSessionLease, IProtocolCompanionSession, IProtocolLocalCapabilities
     {
         private ProtocolSessionSnapshot _snapshot = new(binding, ProtocolSessionPhase.Authenticated, companions ? [new(CapabilityId.Parse("plugin.install-coordination"), "0.1.0")] : []);
         private readonly Channel<ProtocolSessionSnapshot> _events = System.Threading.Channels.Channel.CreateUnbounded<ProtocolSessionSnapshot>();
@@ -103,6 +103,12 @@ public sealed class ProtocolSessionOwnerTests
         public IAsyncEnumerable<ProtocolCompanionEvent> ReceiveEventsAsync(CancellationToken token) => CompanionEvents.Reader.ReadAllAsync(token);
         public Task SendRequestAsync(ProtocolCompanionRequest request, CancellationToken token) => Task.CompletedTask;
         public Task SendDecisionAsync(ProtocolCompanionDecision decision, CancellationToken token) => CompanionDecisions.Writer.WriteAsync(decision, token).AsTask();
+        public readonly Channel<IReadOnlyList<ProvidedService>> Publications = System.Threading.Channels.Channel.CreateUnbounded<IReadOnlyList<ProvidedService>>();
+        public TaskCompletionSource? PublicationEntered;
+        public async Task UpdateLocalCapabilitiesAsync(IReadOnlyList<ProvidedService> capabilities, CancellationToken token) {
+            if (PublicationEntered != null) { PublicationEntered.TrySetResult(); await Task.Delay(Timeout.Infinite, token); }
+            await Publications.Writer.WriteAsync(capabilities.ToArray(), token);
+        }
         public int Closes; public bool FailClose;
         public readonly List<TestChannel> Channels = [];
         public bool WrongChannel;

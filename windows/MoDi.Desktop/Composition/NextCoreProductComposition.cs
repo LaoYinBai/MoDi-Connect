@@ -69,6 +69,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     private async Task AttachCompanionSessionAsync(MoDi.Sessions.ProtocolSessionOwner session, IResourceScope resources, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        await session.PublishLocalCapabilitiesAsync(Host.GetPublishedCapabilities, resources, token).ConfigureAwait(false);
         if (session.GetCompanionSession() is { } profile) await _plugins.CompanionExchange.AttachAsync(session.GetSnapshot().Binding, profile, resources).ConfigureAwait(false);
     }
     private async Task RevokeCompanionBindingAsync(ProtocolSessionBinding binding, CancellationToken token)

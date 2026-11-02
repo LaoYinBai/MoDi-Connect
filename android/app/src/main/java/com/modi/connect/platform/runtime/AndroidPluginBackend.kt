@@ -35,10 +35,7 @@ internal class AndroidPluginBackend(context: Context, profile: File, private val
         synchronized(evidence) { if (id != null) evidence[id] = review }; publish()
     })
     val companions = PluginCompanionCoordinator(protocol::isCurrentAuthenticated, imports::reviewScopedSource, imports::confirmInstall,
-        getLocalCapabilities = {
-            val active = host.snapshots.filter { it.state == PluginRuntimeState.Initialized && it.failure == null }.map { it.id }.toSet()
-            host.declarations.filter { it.id in active }.flatMap { it.providedServices.filterNotNull() }
-        })
+        getLocalCapabilities = host::getPublishedCapabilities)
     val companionExchange = PluginCompanionExchange(companions, protocol::isCurrentAuthenticated)
     init { scope.launch { host.snapshotChanges.collect { publish() } } }
 

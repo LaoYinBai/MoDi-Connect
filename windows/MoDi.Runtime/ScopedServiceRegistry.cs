@@ -44,6 +44,13 @@ public sealed class ScopedServiceRegistry
             foreach (var entry in _entries.Where(entry => entry.Provider == instance)) Volatile.Write(ref entry.Active, 0);
     }
 
+    internal IReadOnlyList<ProvidedService> GetPublished(IReadOnlySet<PluginInstanceId> owners)
+    {
+        lock (_gate) return Array.AsReadOnly(_entries.Where(entry => owners.Contains(entry.Provider) && entry.Active == 1 && entry.Scope.State == ResourceScopeState.Active)
+            .GroupBy(entry => entry.Capability).Where(group => group.Count() == 1).Select(group => new ProvidedService(group.Key, group.Single().Version))
+            .OrderBy(item => item.CapabilityId.Value, StringComparer.Ordinal).ToArray());
+    }
+
     internal bool HasPublished(PluginInstanceId instance, CapabilityId capability)
     {
         lock (_gate) return _entries.Any(entry => entry.Provider == instance && entry.Capability == capability && entry.Active == 1);

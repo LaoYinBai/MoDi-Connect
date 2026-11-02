@@ -90,11 +90,7 @@ internal sealed class ManagedPluginBackend : IAsyncDisposable
         }, CreateDefinition);
         Imports = new PluginImportCoordinator(Inventory, manager, ManagedPackageRiskReviewer.Review);
         Companions = new PluginCompanionCoordinator(protocol.IsCurrentAuthenticated, Imports.ReviewScopedSourceAsync,
-            Imports.ConfirmInstallAsync, getLocalCapabilities: () =>
-            {
-                var active = host.Snapshots.Where(item => item.State == PluginRuntimeState.Initialized && item.Failure == null).Select(item => item.Id).ToHashSet();
-                return host.Declarations.Where(item => active.Contains(item.Id)).SelectMany(item => item.ProvidedServices).ToArray();
-            });
+            Imports.ConfirmInstallAsync, getLocalCapabilities: host.GetPublishedCapabilities);
         CompanionExchange = new(Companions, protocol.IsCurrentAuthenticated);
         // The native UI supplies bytes to the review/confirmation port. ImportAsync must not
         // silently run an unreviewed picker result or claim that a canceled chooser installed it.

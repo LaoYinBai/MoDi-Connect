@@ -59,6 +59,28 @@ class ProtocolSessionOwnerTest {
         assertEquals(PluginFailureCode.CleanupIncomplete, owner.getSnapshot().failure!!.code)
         assertEquals(1, sessions.getSnapshot().sessions.size); assertTrue(runCatching { scope.stop() }.isFailure)
     } }
+    @Test fun `local contracts publish initially and withdrawal updates same Session`() = runBlocking { withTimeout(5000) {
+        val registry = SessionRegistry(PeerId.parse("local")); val pool = ConnectionLeasePool(registry); val protocol = Protocol(); val scope = OwnedResourceScope(); val wire = Wire()
+        val owner = ProtocolSessionOwner.open(registry, pool.register(PeerId.parse("remote"), wire), PeerId.parse("remote"), PluginInstanceId.new(), PluginInstanceId.new(), protocol, scope, { })
+        val capabilities = java.util.concurrent.atomic.AtomicReference(listOf(ProvidedService(CapabilityId.parse("business.test"), "0.1.0")))
+        owner.publishLocalCapabilities(capabilities::get, scope)
+        assertEquals("0.1.0", protocol.lease!!.publications.receive().single().contractVersion)
+        capabilities.set(emptyList()); assertTrue(protocol.lease!!.publications.receive().isEmpty())
+        owner.close(); scope.stop(); assertEquals(1, wire.closes)
+    } }
+    @Test fun `Session stop joins pending initial publication`() = runBlocking { withTimeout(5000) {
+        val registry = SessionRegistry(PeerId.parse("local")); val pool = ConnectionLeasePool(registry); val protocol = Protocol(); val scope = OwnedResourceScope()
+        val owner = ProtocolSessionOwner.open(registry, pool.register(PeerId.parse("remote"), Wire()), PeerId.parse("remote"), PluginInstanceId.new(), PluginInstanceId.new(), protocol, scope, { })
+        protocol.lease!!.publicationEntered = CompletableDeferred()
+        val publishing = async { runCatching { owner.publishLocalCapabilities({ emptyList() }, scope) } }
+        protocol.lease!!.publicationEntered!!.await(); owner.close()
+        assertTrue(publishing.await().isFailure); scope.stop(); assertTrue(registry.getSnapshot().sessions.isEmpty())
+    } }
+    @Test fun `closed physical usage cannot retain cached authenticated snapshot`() = runBlocking { withTimeout(5000) {
+        val registry = SessionRegistry(PeerId.parse("local")); val pool = ConnectionLeasePool(registry); val protocol = Protocol(); val scope = OwnedResourceScope(); val wire = Wire()
+        val owner = ProtocolSessionOwner.open(registry, pool.register(PeerId.parse("remote"), wire), PeerId.parse("remote"), PluginInstanceId.new(), PluginInstanceId.new(), protocol, scope, { })
+        wire.close(); assertEquals(ProtocolSessionPhase.Revoked, owner.getSnapshot().phase); owner.close(); scope.stop()
+    } }
     internal class Protocol : IProtocolControl {
         var companions = false; var missing = false; var wrongBinding = false; var authority = true; var lease: Lease? = null; var opening: CompletableDeferred<Unit>? = null
         private val sessions = java.util.concurrent.ConcurrentHashMap<ProtocolSessionBinding, Lease>()
@@ -70,7 +92,7 @@ class ProtocolSessionOwnerTest {
             return Lease(if (wrongBinding) binding.copy(expectedPeer = PeerId.parse("wrong")) else binding, usage, companions).also { lease = it; sessions[binding] = it }
         }
     }
-    internal class Lease(override val binding: ProtocolSessionBinding, private val usage: IProtocolConnectionUsage, companions: Boolean = false) : IProtocolSessionLease, IProtocolCompanionSession {
+    internal class Lease(override val binding: ProtocolSessionBinding, private val usage: IProtocolConnectionUsage, companions: Boolean = false) : IProtocolSessionLease, IProtocolCompanionSession, IProtocolLocalCapabilities {
         @Volatile private var snapshot = ProtocolSessionSnapshot(binding, ProtocolSessionPhase.Authenticated, if (companions) listOf(ProvidedService(CapabilityId.parse("plugin.install-coordination"), "0.1.0")) else emptyList())
         private val events = Channel<ProtocolSessionSnapshot>(Channel.UNLIMITED)
         val companionEvents = Channel<ProtocolCompanionEvent>(Channel.UNLIMITED)
@@ -78,6 +100,9 @@ class ProtocolSessionOwnerTest {
         override fun receiveEvents() = companionEvents.receiveAsFlow()
         override suspend fun sendRequest(request: ProtocolCompanionRequest) { }
         override suspend fun sendDecision(decision: ProtocolCompanionDecision) { companionDecisions.send(decision) }
+        val publications = Channel<List<ProvidedService>>(Channel.UNLIMITED)
+        var publicationEntered: CompletableDeferred<Unit>? = null
+        override suspend fun updateLocalCapabilities(capabilities: List<ProvidedService>) { publicationEntered?.let { it.complete(Unit); awaitCancellation() }; publications.send(capabilities.toList()) }
         var closes = 0; var failClose = false
         var wrongChannel = false; val channels = mutableListOf<TestChannel>()
         override fun getSnapshot() = snapshot
