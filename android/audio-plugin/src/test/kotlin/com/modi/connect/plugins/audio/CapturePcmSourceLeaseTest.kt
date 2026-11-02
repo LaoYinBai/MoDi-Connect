@@ -12,6 +12,16 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class CapturePcmSourceLeaseTest {
+    @Test fun `readiness waits for native startup and cancelled late preparation cannot start input`() = runBlocking { withTimeout(5000) {
+        val input = Input().apply { prepareEntered = CountDownLatch(1); prepareGate = CountDownLatch(1) }
+        val lease = CapturePcmSourceLease(listOf(input)); val ready = async { runCatching { lease.service.awaitReady() } }
+        val collecting = launch { runCatching { lease.service.frames().collect() } }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { input.prepareEntered!!.await(3, TimeUnit.SECONDS) }); assertFalse(ready.isCompleted)
+            collecting.cancel(); input.prepareGate!!.countDown(); collecting.join()
+            assertEquals(0, input.starts.get()); assertTrue(ready.await().isFailure)
+        } finally { input.prepareGate!!.countDown(); collecting.cancelAndJoin(); lease.release() }
+    } }
     @Test fun `construction and unused release do not start capture`() = runBlocking {
         val input = Input(); val lease = CapturePcmSourceLease(listOf(input))
         assertEquals(0, input.starts.get()); lease.release(); lease.release()
@@ -62,7 +72,8 @@ class CapturePcmSourceLeaseTest {
         @Volatile private var stopped = false
         var startAllowed = true; var releaseFails = false
         var releaseEntered: CountDownLatch? = null; var releaseGate: CountDownLatch? = null
-        override fun prepare() = true
+        var prepareEntered: CountDownLatch? = null; var prepareGate: CountDownLatch? = null
+        override fun prepare(): Boolean { prepareEntered?.countDown(); check(prepareGate?.await(3, TimeUnit.SECONDS) != false); return true }
         override fun start(): Boolean { starts.incrementAndGet(); return startAllowed }
         override fun readFrame(buffer: ByteArray, offset: Int, count: Int): Int {
             val value = frames.poll(50, TimeUnit.MILLISECONDS) ?: return 0

@@ -17,5 +17,11 @@ public interface IChannelLease
     ExecutionGeneration Generation { get; }
     Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken);
     IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken cancellationToken);
+    /// <summary>Optional approved protocol feature. Replaces this direction's complete application metadata;
+    /// completion is local acceptance, not remote business readiness. Never modifies physical transport.</summary>
+    Task UpdateLocalPropertiesAsync(ChannelProperties properties, CancellationToken cancellationToken) => throw new NotSupportedException("Channel properties unavailable");
+    /// <summary>Current full peer snapshot followed by changes, separately from the one payload reader.
+    /// Bidirectional control even for send/receive-only payload usages. Must observe this usage's revocation.</summary>
+    IAsyncEnumerable<ChannelProperties> WatchPeerPropertiesAsync(CancellationToken cancellationToken) => throw new NotSupportedException("Channel properties unavailable");
     Task ReleaseAsync(CancellationToken cancellationToken);
 }

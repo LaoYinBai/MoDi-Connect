@@ -8,5 +8,9 @@ import kotlinx.coroutines.flow.Flow
  * No transport, protocol, global device close or permission bypass is exposed here.
  */
 interface IAudioPcmSource {
+    /** Route is business configuration, never protocol identity. Four existing routes retain values 1..4. */
+    val route: Int get() = 1
+    /** Completes only after native inputs and worker actually start; failure/cancellation stays failure. */
+    suspend fun awaitReady(): Unit = throw UnsupportedOperationException("PCM readiness unavailable")
     fun frames(): Flow<ByteArray>
 }

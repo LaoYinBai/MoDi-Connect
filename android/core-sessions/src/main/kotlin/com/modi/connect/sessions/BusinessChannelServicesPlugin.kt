@@ -79,6 +79,8 @@ class BusinessChannelServicesPlugin(private val isCurrent: (PluginInstanceId) ->
         override val generation get() = run { check(); inner.generation }
         override suspend fun send(payload: ByteArray) { check(); inner.send(payload) }
         override fun receive(): Flow<ByteArray> = flow { check(); inner.receive().collect { check(); emit(it) } }
+        override suspend fun updateLocalProperties(properties: ChannelProperties) { check(); inner.updateLocalProperties(properties) }
+        override fun watchPeerProperties(): Flow<ChannelProperties> = flow { check(); inner.watchPeerProperties().collect { check(); emit(it) } }
         override suspend fun release() { inner.release() }
     }
     private class MessageLease(private val inner: IChannelMessageLease, private val check: () -> Unit) : Lease(inner, check), IChannelMessageLease {

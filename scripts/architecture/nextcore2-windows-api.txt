@@ -9,6 +9,26 @@ MoDi.App.Contracts.Channels.ChannelMessage
   Method System.ReadOnlyMemory`1[System.Byte] get_Payload()
   Property System.Nullable`1[MoDi.App.Contracts.Channels.ChannelSequence] Sequence
   Property System.ReadOnlyMemory`1[System.Byte] Payload
+MoDi.App.Contracts.Channels.ChannelProperties
+  Constructor Void .ctor(System.Collections.Generic.IEnumerable`1[MoDi.App.Contracts.Channels.ChannelProperty])
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Channels.ChannelProperty] get_Values()
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Channels.ChannelProperty] Values
+MoDi.App.Contracts.Channels.ChannelProperty
+  Constructor Void .ctor(System.String, System.String)
+  Method Boolean Equals(MoDi.App.Contracts.Channels.ChannelProperty)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Channels.ChannelProperty, MoDi.App.Contracts.Channels.ChannelProperty)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Channels.ChannelProperty, MoDi.App.Contracts.Channels.ChannelProperty)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Channels.ChannelProperty <Clone>$()
+  Method System.String ToString()
+  Method System.String get_Name()
+  Method System.String get_Value()
+  Method Void Deconstruct(System.String ByRef, System.String ByRef)
+  Method Void set_Name(System.String)
+  Method Void set_Value(System.String)
+  Property System.String Name
+  Property System.String Value
 MoDi.App.Contracts.Channels.ChannelSequence
   Method Boolean Equals(MoDi.App.Contracts.Channels.ChannelSequence)
   Method Boolean Equals(System.Object)
@@ -29,9 +49,11 @@ MoDi.App.Contracts.Channels.IChannelLease
   Method MoDi.App.Contracts.Connectivity.SessionId get_SessionId()
   Method MoDi.App.Contracts.Plugins.BusinessInstanceId get_OwnerId()
   Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_Generation()
+  Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Channels.ChannelProperties] WatchPeerPropertiesAsync(System.Threading.CancellationToken)
   Method System.Collections.Generic.IAsyncEnumerable`1[System.ReadOnlyMemory`1[System.Byte]] ReceiveAsync(System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task ReleaseAsync(System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task SendAsync(System.ReadOnlyMemory`1[System.Byte], System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task UpdateLocalPropertiesAsync(MoDi.App.Contracts.Channels.ChannelProperties, System.Threading.CancellationToken)
   Property MoDi.App.Contracts.Connectivity.ChannelId ChannelId
   Property MoDi.App.Contracts.Connectivity.SessionId SessionId
   Property MoDi.App.Contracts.Plugins.BusinessInstanceId OwnerId

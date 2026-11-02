@@ -28,7 +28,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
         _router = router;
         _decoder = new(settings.SampleRate, settings.Channels, settings.FrameSize, message => diagnostic?.Invoke("OpusDecode", message));
         _buffer = new(settings.BufferCapacity, settings.PreFillCount);
-        _frames = new(_buffer, () => _decoder.DecodePlc(Volume), router.OnAudioFrame, () => router.IsSpeakerReady,
+        _frames = new(_buffer, () => _decoder.DecodePlc(Volume), router.OnAudioFrame, () => router.IsCurrentOutputReady,
             () => (receivedPackets?.Invoke() ?? 0, Interlocked.Read(ref _audioPackets), DecodedFrames, Interlocked.Read(ref _decodeFailed)),
             message => diagnostic?.Invoke("Playback", message));
         _playback = new(_frames); _watchdog = new(settings.TimeoutMs);

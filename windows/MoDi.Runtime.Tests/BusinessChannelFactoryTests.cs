@@ -29,7 +29,11 @@ public sealed class BusinessChannelFactoryTests
         var laneA = consumer.Instances[a.Snapshot.Id].Lane!; var laneB = consumer.Instances[b.Snapshot.Id].Lane!;
         Assert.Equal(session.GetSnapshot().Binding.SessionId, laneA.SessionId); Assert.Equal(a.Snapshot.Id, laneA.OwnerId);
         await using (var input = laneA.ReceiveMessagesAsync(default).GetAsyncEnumerator()) { Assert.True(await input.MoveNextAsync()); Assert.NotNull(input.Current.Sequence); }
+        await laneA.UpdateLocalPropertiesAsync(new([new("test.local", "value")]), default);
+        Assert.Equal("value", protocol.Lease!.Channels.Single(item => item.OwnerId == a.Snapshot.Id).LocalProperties!.Values.Single().Value);
+        await using (var properties = laneA.WatchPeerPropertiesAsync(default).GetAsyncEnumerator()) { Assert.True(await properties.MoveNextAsync()); Assert.Equal("test.peer", properties.Current.Values.Single().Name); }
         bindA.Dispose();
+        await Assert.ThrowsAnyAsync<Exception>(() => laneA.UpdateLocalPropertiesAsync(new([]), default));
         await Assert.ThrowsAnyAsync<Exception>(() => laneA.SendAsync(new byte[] { 1 }, default));
         await laneB.SendAsync(new byte[] { 1 }, default);
         await a.StopAsync(default); Assert.Equal(0, wire.Closes); await laneB.SendAsync(new byte[] { 1 }, default);

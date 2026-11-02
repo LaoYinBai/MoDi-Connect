@@ -54,6 +54,8 @@ class AudioServicesCompositionTest {
         override val sessionId = SessionId.parse(request.id.value.toString()); override val channelId = ChannelId.parse("audio/primary")
         val sent = Channel<ByteArray>(8)
         override suspend fun send(payload: ByteArray) { sent.send(payload.copyOf()) }
+        override suspend fun updateLocalProperties(properties: ChannelProperties) { }
+        override fun watchPeerProperties(): Flow<ChannelProperties> = flowOf(ChannelProperties(listOf(ChannelProperty("audio.route-ack", "1"))))
         override fun receive(): Flow<ByteArray> = emptyFlow()
         override suspend fun release() { }
     }

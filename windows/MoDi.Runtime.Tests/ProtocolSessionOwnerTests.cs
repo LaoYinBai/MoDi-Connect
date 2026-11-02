@@ -130,6 +130,9 @@ public sealed class ProtocolSessionOwnerTests
         public ExecutionGeneration Generation => request.Generation;
         public SessionId SessionId => session;
         public ChannelId ChannelId => channel;
+        public ChannelProperties? LocalProperties;
+        public Task UpdateLocalPropertiesAsync(ChannelProperties properties, CancellationToken token) { token.ThrowIfCancellationRequested(); LocalProperties = properties; return Task.CompletedTask; }
+        public async IAsyncEnumerable<ChannelProperties> WatchPeerPropertiesAsync([EnumeratorCancellation] CancellationToken token) { yield return new([new("test.peer", "value")]); await Task.Delay(Timeout.Infinite, token); }
         public int Sends, Releases; public bool FailRelease;
         public Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken token) { token.ThrowIfCancellationRequested(); Sends++; return Task.CompletedTask; }
         public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync([EnumeratorCancellation] CancellationToken token) { yield return new byte[] { 42 }; await Task.CompletedTask; }

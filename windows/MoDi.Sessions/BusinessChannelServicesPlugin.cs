@@ -89,6 +89,10 @@ public sealed class BusinessChannelServicesPlugin(Func<PluginInstanceId, bool> i
         public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) {
             check(); await foreach (var item in inner.ReceiveAsync(token).WithCancellation(token).ConfigureAwait(false)) { check(); yield return item; }
         }
+        public Task UpdateLocalPropertiesAsync(ChannelProperties properties, CancellationToken token) { check(); return inner.UpdateLocalPropertiesAsync(properties, token); }
+        public async IAsyncEnumerable<ChannelProperties> WatchPeerPropertiesAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) {
+            check(); await foreach (var snapshot in inner.WatchPeerPropertiesAsync(token).WithCancellation(token).ConfigureAwait(false)) { check(); yield return snapshot; }
+        }
         // Revocation never revokes permission to clean up exactly this already-owned usage.
         public Task ReleaseAsync(CancellationToken token) => inner.ReleaseAsync(token);
     }

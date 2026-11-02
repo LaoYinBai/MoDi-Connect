@@ -115,6 +115,7 @@ class AudioPluginTest {
     }
 
     private class Source : IAudioPcmSource {
+        override suspend fun awaitReady() { }
         val pcm = Channel<ByteArray>(Channel.UNLIMITED)
         var releases = 0
         override fun frames(): Flow<ByteArray> = pcm.receiveAsFlow()
@@ -133,6 +134,8 @@ class AudioPluginTest {
             if (holdWrite) withContext(NonCancellable) { entered.complete(Unit); writeGate.await() }
             sent.send(payload.copyOf())
         }
+        override suspend fun updateLocalProperties(properties: ChannelProperties) { }
+        override fun watchPeerProperties(): Flow<ChannelProperties> = flowOf(ChannelProperties(listOf(ChannelProperty("audio.route-ack", "1"))))
         override fun receive(): Flow<ByteArray> = emptyFlow()
         override suspend fun release() { releases++; if (failRelease) error("injected cleanup failure") }
     }

@@ -118,6 +118,9 @@ class ProtocolSessionOwnerTest {
         override val channelId: ChannelId) : IChannelMessageLease {
         override val ownerId get() = request.id
         override val generation get() = request.generation
+        var localProperties: ChannelProperties? = null
+        override suspend fun updateLocalProperties(properties: ChannelProperties) { localProperties = properties }
+        override fun watchPeerProperties(): Flow<ChannelProperties> = flow { emit(ChannelProperties(listOf(ChannelProperty("test.peer", "value")))); awaitCancellation() }
         var sends = 0; var releases = 0; var failRelease = false
         override suspend fun send(payload: ByteArray) { currentCoroutineContext().ensureActive(); sends++ }
         override fun receive(): Flow<ByteArray> = flowOf(byteArrayOf(42))

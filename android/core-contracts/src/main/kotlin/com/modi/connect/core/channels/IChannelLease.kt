@@ -20,4 +20,8 @@ interface IChannelLease {
     suspend fun send(payload: ByteArray)
     fun receive(): Flow<ByteArray>
     suspend fun release()
+    /** Optional approved feature: replace all local metadata. No remote Ready or physical-close authority. */
+    suspend fun updateLocalProperties(properties: ChannelProperties): Unit = throw UnsupportedOperationException("Channel properties unavailable")
+    /** Current full peer snapshot then changes, separate from payload consumer; bidirectional control. */
+    fun watchPeerProperties(): Flow<ChannelProperties> = throw UnsupportedOperationException("Channel properties unavailable")
 }

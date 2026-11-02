@@ -22,10 +22,12 @@ interface IAudioCaptureInput : IPcmCaptureSource {
 /** Lazy, one-shot PCM usage. Native inputs are released even on partial startup or collection cancellation.
  * The worker's reused buffer is copied before enqueueing. A bounded live queue drops oldest frames.
  */
-class CapturePcmSourceLease(inputs: List<IAudioCaptureInput>, diagnostic: (String, String) -> Unit = { _, _ -> }) : IServiceLease<IAudioPcmSource> {
+class CapturePcmSourceLease(inputs: List<IAudioCaptureInput>, diagnostic: (String, String) -> Unit = { _, _ -> }, private val configuredRoute: Int = 1) : IServiceLease<IAudioPcmSource> {
     private val inputs = inputs.toList().also { list ->
         require(list.size in 1..2 && list.indices.none { i -> (0 until i).any { j -> list[i] === list[j] } })
     }
+    init { require(configuredRoute in 1..4) }
+    private val ready = CompletableDeferred<Unit>()
     private val lifecycle = Mutex()
     private val gate = Any()
     private val collected = AtomicBoolean(false)
@@ -34,6 +36,8 @@ class CapturePcmSourceLease(inputs: List<IAudioCaptureInput>, diagnostic: (Strin
     private var closing: Deferred<Unit>? = null
     private var released = false
     override val service: IAudioPcmSource = object : IAudioPcmSource {
+        override val route get() = configuredRoute
+        override suspend fun awaitReady() { ready.await() }
         override fun frames(): Flow<ByteArray> = flow {
             check(collected.compareAndSet(false, true)) { "PCM usage permits one collector" }
             var failure: Throwable? = null
@@ -41,14 +45,16 @@ class CapturePcmSourceLease(inputs: List<IAudioCaptureInput>, diagnostic: (Strin
                 withContext(Dispatchers.IO) {
                     lifecycle.withLock {
                         check(!released && synchronized(gate) { closing == null }) { "PCM usage is released or closing" }
-                        inputs.forEach { check(it.prepare()) { "Capture input preparation failed" } }
-                        inputs.forEach { check(it.start()) { "Capture input start failed" } }
+                        inputs.forEach { currentCoroutineContext().ensureActive(); check(it.prepare()) { "Capture input preparation failed" } }
+                        inputs.forEach { currentCoroutineContext().ensureActive(); check(it.start()) { "Capture input start failed" } }
+                        currentCoroutineContext().ensureActive()
                         check(if (inputs.size == 1) worker.startSingle(inputs[0]) else worker.startMixed(inputs[0], inputs[1]))
+                        ready.complete(Unit)
                         worker.completion.whenComplete { _, error -> pcm.close(error) }
                     }
                 }
                 for (frame in pcm) emit(frame)
-            } catch (error: Throwable) { failure = error; throw error }
+            } catch (error: Throwable) { ready.completeExceptionally(error); failure = error; throw error }
             finally {
                 withContext(NonCancellable) {
                     try { release() } catch (cleanup: Throwable) {
@@ -65,7 +71,7 @@ class CapturePcmSourceLease(inputs: List<IAudioCaptureInput>, diagnostic: (Strin
                 CoroutineScope(job + Dispatchers.IO).async(start = CoroutineStart.LAZY) {
                     try {
                         lifecycle.withLock {
-                            released = true
+                            released = true; ready.completeExceptionally(CancellationException("PCM usage stopped"))
                             val failures = mutableListOf<Throwable>()
                             try { worker.stop() } catch (error: Exception) { failures.add(error) }
                             inputs.forEach { try { it.release() } catch (error: Exception) { failures.add(error) } }

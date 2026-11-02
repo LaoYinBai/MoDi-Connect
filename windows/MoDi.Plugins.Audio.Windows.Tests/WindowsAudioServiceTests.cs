@@ -68,6 +68,8 @@ public sealed class WindowsAudioServiceTests
         public Task SendAsync(ReadOnlyMemory<byte> bytes, CancellationToken token) => throw new NotSupportedException();
         public IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken token) => throw new NotSupportedException();
         public async IAsyncEnumerable<ChannelMessage> ReceiveMessagesAsync([EnumeratorCancellation] CancellationToken token) { await Task.Delay(Timeout.Infinite, token); yield break; }
+        public Task UpdateLocalPropertiesAsync(ChannelProperties properties, CancellationToken token) => Task.CompletedTask;
+        public async IAsyncEnumerable<ChannelProperties> WatchPeerPropertiesAsync([EnumeratorCancellation] CancellationToken token) { yield return new([new("audio.route", "1")]); await Task.Delay(Timeout.Infinite, token); }
         public Task ReleaseAsync(CancellationToken token) => Task.CompletedTask;
     }
     private sealed class Player : IWavePlayer {

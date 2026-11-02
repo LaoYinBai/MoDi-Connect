@@ -7,6 +7,7 @@ import com.modi.connect.core.plugins.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.EOFException
@@ -40,6 +41,11 @@ internal class AudioSendingInstance(
         check(lane.ownerId == context.request.id && lane.generation == context.request.generation) { "Audio channel owner or generation mismatch" }
         ownsChannel = true
         source = context.services.acquire(AudioPlugin.pcmSource, IAudioPcmSource::class.java)
+        val route = source!!.service.route
+        require(route in 1..4) { "Unsupported audio route" }
+        lane.updateLocalProperties(ChannelProperties(listOf(ChannelProperty("audio.route", route.toString()))))
+        val acknowledgement = lane.watchPeerProperties().first { properties -> properties.values.any { it.name == "audio.route-ack" || it.name == "audio.route-error" } }
+        check(acknowledgement.values.singleOrNull { it.name == "audio.route-ack" }?.value == route.toString()) { "Peer audio output unavailable" }
         check(pipeline.prepare()) { "Audio encoder initialization failed" }
         work += context.resources.launch { for (payload in queue) lane.send(payload) }
         work += context.resources.launch {
@@ -51,6 +57,7 @@ internal class AudioSendingInstance(
             }
             throw EOFException("Audio capture ended unexpectedly")
         }
+        source!!.service.awaitReady()
         snapshot = snapshot.copy(state = BusinessInstanceState.Running)
     }
 

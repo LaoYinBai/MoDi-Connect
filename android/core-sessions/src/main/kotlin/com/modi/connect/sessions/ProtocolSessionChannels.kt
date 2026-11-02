@@ -75,7 +75,7 @@ internal class ProtocolSessionChannels(private val session: SessionRegistry.Sess
     private open inner class BoundChannel(val pluginOwner: PluginInstanceId, val request: BusinessInstanceRequest,
         override val channelId: ChannelId, private val direction: ChannelFlowDirection, protected val underlying: IChannelLease,
         private val use: IConnectionUsageLease) : IChannelLease {
-        private val callGate = Any(); private val io = Job(); private val reader = AtomicBoolean()
+        private val callGate = Any(); private val io = Job(); private val reader = AtomicBoolean(); private val propertyReader = AtomicBoolean()
         private var ending = false; private var calls = 0
         private val drained = CompletableDeferred<Unit>(); private var releaseTask: Deferred<Unit>? = null
         override val ownerId get() = request.id
@@ -87,13 +87,16 @@ internal class ProtocolSessionChannels(private val session: SessionRegistry.Sess
             check(direction != ChannelFlowDirection.ReceiveOnly) { "Receive-only Channel" }; enter()
             try { owned(io) { underlying.send(payload) } } finally { exit() }
         }
-        protected fun <T> read(source: () -> Flow<T>): Flow<T> = flow {
-            check(direction != ChannelFlowDirection.SendOnly) { "Send-only Channel" }; enter(); var ownsReader = false
+        protected fun <T> read(source: () -> Flow<T>, properties: Boolean = false): Flow<T> = flow {
+            val selectedReader = if (properties) propertyReader else reader
+            check(properties || direction != ChannelFlowDirection.SendOnly) { "Send-only Channel" }; enter(); var ownsReader = false
             try {
-                check(reader.compareAndSet(false, true)) { "Channel already has a receive consumer" }; ownsReader = true
+                check(selectedReader.compareAndSet(false, true)) { "Channel already has a receive consumer" }; ownsReader = true
                 owned(io) { source().collect { currentCoroutineContext().ensureActive(); authority(); emit(it) } }
-            } finally { if (ownsReader) reader.set(false); exit() }
+            } finally { if (ownsReader) selectedReader.set(false); exit() }
         }
+        override suspend fun updateLocalProperties(properties: ChannelProperties) { enter(); try { owned(io) { underlying.updateLocalProperties(properties) } } finally { exit() } }
+        override fun watchPeerProperties() = read(underlying::watchPeerProperties, true)
         override fun receive() = read(underlying::receive)
         override suspend fun release() {
             val task = synchronized(callGate) {

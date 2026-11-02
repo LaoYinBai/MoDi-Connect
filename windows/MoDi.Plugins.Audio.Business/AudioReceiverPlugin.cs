@@ -16,7 +16,7 @@ public sealed class AudioReceiverPlugin : IPlugin, IBusinessPlugin, IServicePlug
     public static CapabilityId CableOutput => CapabilityId.Parse("audio.output.virtual-microphone");
     public static PluginManifest Declaration => new()
     {
-        Id = PluginId.Parse("builtin.business.audio"), Publisher = "modi.core", Version = "0.1.0", ApiRange = "^0.1.20",
+        Id = PluginId.Parse("builtin.business.audio"), Publisher = "modi.core", Version = "0.1.0", ApiRange = "^0.1.21",
         Deployment = PluginDeployment.Coordinated, Roles = [PluginRole.Business],
         ProvidedCapabilities = [ReceiveCapability], ProvidedServices = [new(ReceiveCapability, "0.1.0")],
         ServiceDependencies = [new(ChannelFactory, "^0.1.0"), new(SpeakerOutput, "^0.1.0"), new(CableOutput, "^0.1.0")],

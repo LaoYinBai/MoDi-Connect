@@ -101,7 +101,7 @@ internal class AndroidCaptureOwnerPlugin(private val context: Context?, private 
         }
         synchronized(gate) { check(!entry.closed); inputs.forEach { it.volume = volume }; entry.inputs.addAll(inputs) }
         binding.resources.defer { synchronized(gate) { entry.inputs.removeAll(inputs.toSet()) } }
-        return CapturePcmSourceLease(inputs)
+        return CapturePcmSourceLease(inputs, configuredRoute = entry.route)
     }
     private suspend fun closeEntry(entry: Entry) {
         synchronized(gate) { entry.closed = true; entry.permission = null; entry.consent = null }

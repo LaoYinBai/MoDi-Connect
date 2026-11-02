@@ -28,7 +28,10 @@ class BusinessChannelFactoryTest {
         val laneA = checkNotNull(consumer.instances[a.snapshot.id]?.lane); val laneB = checkNotNull(consumer.instances[b.snapshot.id]?.lane)
         assertEquals(session.getSnapshot().binding.sessionId, laneA.sessionId); assertEquals(a.snapshot.id, laneA.ownerId)
         assertNotNull(laneA.receiveMessages().first().sequence)
-        bindA.close(); assertTrue(runCatching { laneA.send(byteArrayOf(1)) }.isFailure); laneB.send(byteArrayOf(1))
+        laneA.updateLocalProperties(ChannelProperties(listOf(ChannelProperty("test.local", "value"))))
+        assertEquals("value", protocol.lease!!.channels.single { it.ownerId == a.snapshot.id }.localProperties!!.values.single().value)
+        assertEquals("test.peer", laneA.watchPeerProperties().first().values.single().name)
+        bindA.close(); assertTrue(runCatching { laneA.updateLocalProperties(ChannelProperties(emptyList())) }.isFailure); assertTrue(runCatching { laneA.send(byteArrayOf(1)) }.isFailure); laneB.send(byteArrayOf(1))
         a.stop(); assertEquals(0, wire.closes); laneB.send(byteArrayOf(1)); assertTrue(runCatching { laneA.send(byteArrayOf(1)) }.isFailure)
         b.stop(); assertEquals(0, wire.closes); bindA.close(); bindB.close(); host.shutdown(); assertEquals(1, wire.closes)
     } }

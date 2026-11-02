@@ -76,6 +76,7 @@ public sealed class AudioRouter : IDisposable
 
     public RouteMode Mode => _mode;
     public bool IsOutputToMic => _mode is RouteMode.MicOnly or RouteMode.Both or RouteMode.MicOnlySys;
+    public bool IsCurrentOutputReady { get { lock (_lock) return !_disposed && _operationFailure == null && _releaseFailure == null && OutputsReady(_mode); } }
     public bool IsSpeakerReady { get { lock (_lock) return _speaker.IsReady; } }
 
     // ── 生命周期 ──

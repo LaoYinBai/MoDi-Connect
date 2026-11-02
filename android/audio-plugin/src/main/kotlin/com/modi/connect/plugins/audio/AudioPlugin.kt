@@ -17,7 +17,7 @@ class AudioPlugin : IPlugin, IBusinessPlugin, IServicePlugin, IBusinessCapabilit
         val channelFactory = CapabilityId.parse("channel.factory")
         val sendCapability = CapabilityId.parse("business.audio.send")
         val pcmSource = CapabilityId.parse("audio.capture.pcm")
-        val declaration get() = PluginManifest(PluginId.parse("builtin.business.audio"), "modi.core", "0.1.0", "^0.1.20",
+        val declaration get() = PluginManifest(PluginId.parse("builtin.business.audio"), "modi.core", "0.1.0", "^0.1.21",
             deployment = PluginDeployment.Coordinated, roles = listOf(PluginRole.Business),
             providedCapabilities = listOf(sendCapability), providedServices = listOf(ProvidedService(sendCapability, "0.1.0")),
             serviceDependencies = listOf(ServiceDependency(channelFactory, "^0.1.0"), ServiceDependency(pcmSource, "^0.1.0")),

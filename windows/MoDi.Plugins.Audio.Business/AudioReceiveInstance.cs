@@ -17,7 +17,7 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
     private IAudioOutputLease? _speaker, _cable;
     private bool _ownsChannel;
     private AudioPlaybackPipeline? _pipeline;
-    private IOwnedWork? _receiving, _monitor;
+    private IOwnedWork? _receiving, _monitor, _properties;
     private Task? _stopping;
     private BusinessInstanceSnapshot _snapshot;
     public AudioReceiveInstance(IBusinessContext context, Action<AudioReceiveInstance> stopped)
@@ -39,13 +39,24 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
             if (channel.OwnerId != _context.Request.Id || channel.Generation != _context.Request.Generation)
                 throw new InvalidOperationException("Audio channel owner or generation mismatch");
             _ownsChannel = true;
+            var route = 0;
+            await foreach (var properties in channel.WatchPeerPropertiesAsync(cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false)) {
+                var value = properties.Values.SingleOrDefault(item => item.Name == "audio.route")?.Value;
+                if (value == null) continue;
+                route = value switch { "1" => 1, "2" => 2, "3" => 3, "4" => 4, _ => throw new InvalidDataException("Unsupported audio route") };
+                break;
+            }
+            if (route == 0) throw new EndOfStreamException("Audio route was not supplied");
             _speakerFactory = await _context.Services.AcquireAsync<IAudioOutputFactory>(AudioReceiverPlugin.SpeakerOutput, cancellationToken).ConfigureAwait(false);
             _speaker = await _speakerFactory.Service.OpenAsync(cancellationToken).ConfigureAwait(false);
             _cableFactory = await _context.Services.AcquireAsync<IAudioOutputFactory>(AudioReceiverPlugin.CableOutput, cancellationToken).ConfigureAwait(false);
             _cable = await _cableFactory.Service.OpenAsync(cancellationToken).ConfigureAwait(false);
             var router = new AudioRouter(_speaker, _cable);
-            router.Start();
-            if (!router.IsSpeakerReady) throw new IOException("Audio output unavailable");
+            var mode = route switch { 1 => AudioRouter.RouteMode.SpeakerOnly, 2 => AudioRouter.RouteMode.MicOnly, 3 => AudioRouter.RouteMode.Both, 4 => AudioRouter.RouteMode.MicOnlySys, _ => throw new InvalidDataException() };
+            if (!router.SetMode(mode) || !router.IsCurrentOutputReady) {
+                await channel.UpdateLocalPropertiesAsync(new([new("audio.route-error", "output-unavailable")]), cancellationToken).ConfigureAwait(false);
+                throw new IOException("Audio output unavailable for selected route");
+            }
             var pipeline = new AudioPlaybackPipeline(router, new()); _pipeline = pipeline;
             var generation = pipeline.Start();
             _receiving = _context.Resources.Run(async token =>
@@ -59,6 +70,13 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
                 throw new EndOfStreamException("Audio channel ended");
             });
             _monitor = _context.Resources.Run(token => pipeline.Completion.WaitAsync(token));
+            _properties = _context.Resources.Run(async token => {
+                await foreach (var properties in channel.WatchPeerPropertiesAsync(token).WithCancellation(token).ConfigureAwait(false))
+                    if (properties.Values.SingleOrDefault(item => item.Name == "audio.route")?.Value != route.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                        throw new InvalidDataException("Audio route changed; Stop then Start required");
+                throw new EndOfStreamException("Audio route control ended");
+            });
+            await channel.UpdateLocalPropertiesAsync(new([new("audio.route-ack", route.ToString(System.Globalization.CultureInfo.InvariantCulture))]), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             _snapshot = Snapshot with { State = BusinessInstanceState.Running };
         }
@@ -78,10 +96,10 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
         {
             _snapshot = Snapshot with { State = BusinessInstanceState.Stopping };
             var errors = new List<Exception>();
-            foreach (var task in new[] { _receiving, _monitor }) { try { task?.RequestCancel(); } catch (Exception error) { errors.Add(error); } }
+            foreach (var task in new[] { _receiving, _monitor, _properties }) { try { task?.RequestCancel(); } catch (Exception error) { errors.Add(error); } }
             if (_pipeline != null) { try { await _pipeline.StopAsync().ConfigureAwait(false); } catch (Exception error) { errors.Add(error); } }
             if (_ownsChannel && _channel != null) { try { await _channel.ReleaseAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { errors.Add(error); } }
-            foreach (var task in new[] { _receiving, _monitor })
+            foreach (var task in new[] { _receiving, _monitor, _properties })
             {
                 if (task == null) continue;
                 try { await task.Completion.ConfigureAwait(false); }

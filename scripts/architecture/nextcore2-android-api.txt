@@ -9,6 +9,22 @@ com.modi.connect.core.channels.ChannelMessage
   public com.modi.connect.core.channels.ChannelMessage(byte[],com.modi.connect.core.channels.ChannelSequence)
   public final byte[] com.modi.connect.core.channels.ChannelMessage.getPayload()
   public final com.modi.connect.core.channels.ChannelSequence com.modi.connect.core.channels.ChannelMessage.getSequence()
+com.modi.connect.core.channels.ChannelProperties
+  public com.modi.connect.core.channels.ChannelProperties(java.util.List<com.modi.connect.core.channels.ChannelProperty>)
+  public final java.util.List<com.modi.connect.core.channels.ChannelProperty> com.modi.connect.core.channels.ChannelProperties.getValues()
+com.modi.connect.core.channels.ChannelProperties$special$$inlined$sortedBy$1
+  public com.modi.connect.core.channels.ChannelProperties$special$$inlined$sortedBy$1()
+  public final int com.modi.connect.core.channels.ChannelProperties$special$$inlined$sortedBy$1.compare(T,T)
+com.modi.connect.core.channels.ChannelProperty
+  public boolean com.modi.connect.core.channels.ChannelProperty.equals(java.lang.Object)
+  public com.modi.connect.core.channels.ChannelProperty(java.lang.String,java.lang.String)
+  public final com.modi.connect.core.channels.ChannelProperty com.modi.connect.core.channels.ChannelProperty.copy(java.lang.String,java.lang.String)
+  public final java.lang.String com.modi.connect.core.channels.ChannelProperty.component1()
+  public final java.lang.String com.modi.connect.core.channels.ChannelProperty.component2()
+  public final java.lang.String com.modi.connect.core.channels.ChannelProperty.getName()
+  public final java.lang.String com.modi.connect.core.channels.ChannelProperty.getValue()
+  public int com.modi.connect.core.channels.ChannelProperty.hashCode()
+  public java.lang.String com.modi.connect.core.channels.ChannelProperty.toString()
 com.modi.connect.core.channels.ChannelSequence
   public boolean com.modi.connect.core.channels.ChannelSequence.equals(java.lang.Object)
   public final int com.modi.connect.core.channels.ChannelSequence.getBitWidth()
@@ -23,13 +39,21 @@ com.modi.connect.core.channels.IChannelFactory
 com.modi.connect.core.channels.IChannelLease
   public abstract java.lang.Object com.modi.connect.core.channels.IChannelLease.release(kotlin.coroutines.Continuation<? super kotlin.Unit>)
   public abstract java.lang.Object com.modi.connect.core.channels.IChannelLease.send(byte[],kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.channels.IChannelLease.updateLocalProperties(com.modi.connect.core.channels.ChannelProperties,kotlin.coroutines.Continuation<? super kotlin.Unit>)
   public abstract java.lang.String com.modi.connect.core.channels.IChannelLease.getChannelId-jkZPJ5c()
   public abstract java.lang.String com.modi.connect.core.channels.IChannelLease.getSessionId-4aabC8E()
   public abstract java.util.UUID com.modi.connect.core.channels.IChannelLease.getOwnerId-IDEAqf4()
   public abstract kotlinx.coroutines.flow.Flow<byte[]> com.modi.connect.core.channels.IChannelLease.receive()
+  public abstract kotlinx.coroutines.flow.Flow<com.modi.connect.core.channels.ChannelProperties> com.modi.connect.core.channels.IChannelLease.watchPeerProperties()
   public abstract long com.modi.connect.core.channels.IChannelLease.getGeneration-YaKnq-g()
+com.modi.connect.core.channels.IChannelLease$DefaultImpls
+  public static java.lang.Object com.modi.connect.core.channels.IChannelLease$DefaultImpls.updateLocalProperties(com.modi.connect.core.channels.IChannelLease,com.modi.connect.core.channels.ChannelProperties,kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public static kotlinx.coroutines.flow.Flow<com.modi.connect.core.channels.ChannelProperties> com.modi.connect.core.channels.IChannelLease$DefaultImpls.watchPeerProperties(com.modi.connect.core.channels.IChannelLease)
 com.modi.connect.core.channels.IChannelMessageLease
   public abstract kotlinx.coroutines.flow.Flow<com.modi.connect.core.channels.ChannelMessage> com.modi.connect.core.channels.IChannelMessageLease.receiveMessages()
+com.modi.connect.core.channels.IChannelMessageLease$DefaultImpls
+  public static java.lang.Object com.modi.connect.core.channels.IChannelMessageLease$DefaultImpls.updateLocalProperties(com.modi.connect.core.channels.IChannelMessageLease,com.modi.connect.core.channels.ChannelProperties,kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public static kotlinx.coroutines.flow.Flow<com.modi.connect.core.channels.ChannelProperties> com.modi.connect.core.channels.IChannelMessageLease$DefaultImpls.watchPeerProperties(com.modi.connect.core.channels.IChannelMessageLease)
 com.modi.connect.core.peers.ConfirmedPeerTarget
   public boolean com.modi.connect.core.peers.ConfirmedPeerTarget.equals(java.lang.Object)
   public final com.modi.connect.core.peers.ConfirmedPeerTarget com.modi.connect.core.peers.ConfirmedPeerTarget.copy-rAnMIzg(java.util.UUID,java.util.UUID,java.util.UUID,java.lang.String,java.lang.String,java.lang.String,long,com.modi.connect.core.peers.TargetAvailability)

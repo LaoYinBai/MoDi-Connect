@@ -98,7 +98,7 @@ public sealed partial class ProtocolSessionOwner
         private readonly object _gate = new();
         private readonly CancellationTokenSource _lifetime = new();
         private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private bool _closing; private int _calls, _reader; private Task? _release;
+        private bool _closing; private int _calls, _reader, _propertyReader; private Task? _release;
         public PluginInstanceId PluginOwner { get; } = pluginOwner;
         public BusinessInstanceRequest Request { get; } = request;
         public BusinessInstanceId OwnerId => Request.Id;
@@ -118,19 +118,25 @@ public sealed partial class ProtocolSessionOwner
                 await Underlying.SendAsync(payload, linked.Token).ConfigureAwait(false); }
             finally { Exit(); }
         }
-        protected async IAsyncEnumerable<T> Read<T>(Func<CancellationToken, IAsyncEnumerable<T>> source, [EnumeratorCancellation] CancellationToken token)
+        protected async IAsyncEnumerable<T> Read<T>(Func<CancellationToken, IAsyncEnumerable<T>> source, [EnumeratorCancellation] CancellationToken token, bool properties = false)
         {
-            if (direction == ChannelFlowDirection.SendOnly) throw new InvalidOperationException("Send-only Channel");
+            if (!properties && direction == ChannelFlowDirection.SendOnly) throw new InvalidOperationException("Send-only Channel");
             Enter(); var ownsReader = false;
             try
             {
-                if (Interlocked.CompareExchange(ref _reader, 1, 0) != 0) throw new InvalidOperationException("Channel already has a receive consumer");
+                if ((properties ? Interlocked.CompareExchange(ref _propertyReader, 1, 0) : Interlocked.CompareExchange(ref _reader, 1, 0)) != 0) throw new InvalidOperationException("Channel already has a receive consumer");
                 ownsReader = true; using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
                 await foreach (var item in source(linked.Token).WithCancellation(linked.Token).ConfigureAwait(false))
                 { linked.Token.ThrowIfCancellationRequested(); Parent.RequireChannelAuthority(); yield return item; }
             }
-            finally { if (ownsReader) Volatile.Write(ref _reader, 0); Exit(); }
+            finally { if (ownsReader) { if (properties) Volatile.Write(ref _propertyReader, 0); else Volatile.Write(ref _reader, 0); } Exit(); }
         }
+        public async Task UpdateLocalPropertiesAsync(ChannelProperties properties, CancellationToken token) {
+            Enter();
+            try { using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token); linked.Token.ThrowIfCancellationRequested(); await Underlying.UpdateLocalPropertiesAsync(properties, linked.Token).ConfigureAwait(false); }
+            finally { Exit(); }
+        }
+        public IAsyncEnumerable<ChannelProperties> WatchPeerPropertiesAsync(CancellationToken token) => Read(Underlying.WatchPeerPropertiesAsync, token, true);
         public IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken token) => Read(Underlying.ReceiveAsync, token);
         public Task ReleaseAsync(CancellationToken cancellationToken)
         {
