@@ -15,6 +15,8 @@ public sealed class BluetoothTransportPlugin(Func<IBluetoothAcceptServer> create
     private IBluetoothAcceptServer? _server;
     private Task? _loop, _stopping;
     private int _reader;
+    private bool _initialized;
+    private Exception? _lateCleanupFailure;
     public TransportProviderDescriptor Descriptor { get; } = new(TransportProviderId.Parse("transport.bluetooth"), TransportDeliveryMode.ByteStream, 65536);
     public static PluginManifest Declaration => new()
     {
@@ -26,8 +28,8 @@ public sealed class BluetoothTransportPlugin(Func<IBluetoothAcceptServer> create
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (_server != null || _stopping != null) throw new InvalidOperationException("Bluetooth provider cannot be reinitialized");
-            context.Resources.Defer(() => new ValueTask(Stop())); _server = createServer();
+            if (_initialized || _stopping != null) throw new InvalidOperationException("Bluetooth provider cannot be reinitialized");
+            context.Resources.Defer(() => new ValueTask(Stop())); _initialized = true;
         }
         return Task.CompletedTask;
     }
@@ -38,7 +40,7 @@ public sealed class BluetoothTransportPlugin(Func<IBluetoothAcceptServer> create
         {
             lock (_gate)
             {
-                if (_server == null || _stopping != null) throw new InvalidOperationException("Bluetooth provider unavailable");
+                if (!_initialized || _stopping != null) throw new InvalidOperationException("Bluetooth provider unavailable");
                 _loop ??= Task.Run(AcceptCoreAsync);
             }
             await foreach (var child in _accepted.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
@@ -50,6 +52,14 @@ public sealed class BluetoothTransportPlugin(Func<IBluetoothAcceptServer> create
     {
         try
         {
+            // Native server creation may involve blocking platform APIs; this owned loop already runs off UI/kernel locks.
+            var server = createServer(); bool rejected;
+            lock (_gate) { _server = server; rejected = _stopping != null; }
+            if (rejected)
+            {
+                try { server.Stop(); } catch (Exception error) { lock (_gate) _lateCleanupFailure = error; }
+                return;
+            } // Stop owns a late result even if the factory ignored cancellation.
             while (!_lifetime.IsCancellationRequested)
             {
                 var accepted = await _server!.AcceptAsync().ConfigureAwait(false);
@@ -87,6 +97,7 @@ public sealed class BluetoothTransportPlugin(Func<IBluetoothAcceptServer> create
             lock (_gate) { accepting = _loop; children = _owned.ToArray(); }
             var closes = children.Select(child => child.CloseAsync(default)).ToArray();
             if (accepting != null) await accepting.ConfigureAwait(false);
+            lock (_gate) if (_lateCleanupFailure != null) errors.Add(_lateCleanupFailure);
             foreach (var close in closes) try { await close.ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
             _accepted.Writer.TryComplete();
             if (errors.Count != 0) throw new AggregateException("Bluetooth resource cleanup did not converge", errors);

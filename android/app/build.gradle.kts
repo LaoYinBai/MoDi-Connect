@@ -227,6 +227,7 @@ dependencies {
     implementation(project(":protocol-adapter"))
     implementation(project(":transport-lan-android"))
     implementation(project(":transport-usb"))
+    implementation(project(":transport-bluetooth-android"))
     implementation(project(":core-runtime"))
     implementation(project(":core-peers"))
     implementation(project(":core-state"))

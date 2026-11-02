@@ -12,6 +12,7 @@ internal sealed partial class NextCoreProductComposition
 {
     internal WindowsLanTransportPlugin? NativeLan { get; private set; }
     internal MoDi.Transports.Usb.Windows.WindowsUsbTransportPlugin? NativeUsb { get; private set; }
+    internal MoDi.Transports.Bluetooth.BluetoothTransportPlugin? NativeBluetooth { get; private set; }
     // Explicit native composition; Open(profile) remains a platform-free SDK/test composition, not a fallback.
     internal static NextCoreProductComposition OpenNative(string ownedProfileRoot)
     {
@@ -31,6 +32,11 @@ internal sealed partial class NextCoreProductComposition
         var usb = NativeUsb = new MoDi.Transports.Usb.Windows.WindowsUsbTransportPlugin(AppContext.BaseDirectory, System.IO.Path.Combine(profile, "nextcore2", "runtime", "usb"));
         yield return new(MoDi.Transports.Usb.UsbTransportPlugin.Declaration, () => usb,
             AttachNative: (value, context, token) => Transports.AttachAsync(MoDi.Transports.Usb.UsbTransportPlugin.Declaration, value, context, token));
+
+        var bluetooth = NativeBluetooth = new MoDi.Transports.Bluetooth.BluetoothTransportPlugin(
+            () => new MoDi.Transports.Bluetooth.Windows.WindowsBluetoothAcceptServer(TransportIdentity.BluetoothServiceUuid));
+        yield return new(MoDi.Transports.Bluetooth.BluetoothTransportPlugin.Declaration, () => bluetooth,
+            AttachNative: (value, context, token) => Transports.AttachAsync(MoDi.Transports.Bluetooth.BluetoothTransportPlugin.Declaration, value, context, token));
 
     }
 }

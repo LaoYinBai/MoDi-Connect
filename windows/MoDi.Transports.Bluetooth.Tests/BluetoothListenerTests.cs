@@ -12,6 +12,40 @@ namespace MoDi.Transports.Bluetooth.Tests;
 public sealed class BluetoothListenerTests
 {
     [Fact]
+    public async Task Root_initialization_does_not_open_hardware_and_missing_adapter_is_a_listener_operation_failure()
+    {
+        var calls = 0; var plugin = new BluetoothTransportPlugin(() => { calls++; throw new IOException("Fixture adapter unavailable"); });
+        var host = new PluginRuntimeHost([new(BluetoothTransportPlugin.Declaration, () => plugin)]);
+        try
+        {
+            await host.InitializeAsync(); Assert.True(host.CoreBootstrapSucceeded); Assert.Equal(0, calls);
+            await using var reader = plugin.AcceptAsync(default).GetAsyncEnumerator();
+            await Assert.ThrowsAsync<IOException>(() => reader.MoveNextAsync().AsTask()); Assert.Equal(1, calls);
+        }
+        finally { await host.ShutdownAsync(default); }
+    }
+    [Fact]
+    public async Task Shutdown_joins_factory_and_stops_a_late_owned_server_without_ever_accepting()
+    {
+        var server = new Server(); var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); using var finish = new ManualResetEventSlim();
+        var plugin = new BluetoothTransportPlugin(() => { entered.SetResult(); Assert.True(finish.Wait(TimeSpan.FromSeconds(5))); return server; });
+        var host = new PluginRuntimeHost([new(BluetoothTransportPlugin.Declaration, () => plugin)]);
+        await host.InitializeAsync(); await using var reader = plugin.AcceptAsync(default).GetAsyncEnumerator(); var pending = reader.MoveNextAsync().AsTask(); await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var stopping = plugin.ReleaseAsync(default); Assert.False(stopping.IsCompleted); finish.Set();
+        await stopping.WaitAsync(TimeSpan.FromSeconds(5)); await host.ShutdownAsync(default); Assert.False(await pending); Assert.True(server.Stopped); Assert.Equal(0, server.Accepts);
+    }
+    [Fact]
+    public async Task Late_factory_cleanup_failure_is_retained_instead_of_being_swallowed_during_stop()
+    {
+        var server = new Server { FailStop = true }; var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); using var finish = new ManualResetEventSlim();
+        var plugin = new BluetoothTransportPlugin(() => { entered.SetResult(); Assert.True(finish.Wait(TimeSpan.FromSeconds(5))); return server; });
+        var host = new PluginRuntimeHost([new(BluetoothTransportPlugin.Declaration, () => plugin)]); await host.InitializeAsync();
+        await using var reader = plugin.AcceptAsync(default).GetAsyncEnumerator(); var pending = reader.MoveNextAsync().AsTask(); await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var stopping = plugin.ReleaseAsync(default); finish.Set();
+        await Assert.ThrowsAsync<AggregateException>(() => stopping); Assert.False(await pending); Assert.True(server.Stopped);
+        await Assert.ThrowsAsync<AggregateException>(() => host.ShutdownAsync(default));
+    }
+    [Fact]
     public async Task Listener_failure_closes_only_Bluetooth_resources_and_keeps_LAN_usable()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)); var token = deadline.Token;
@@ -66,6 +100,7 @@ public sealed class BluetoothListenerTests
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
         public int Accepts; public bool Stopped;
         public bool FailAfterFirst { get; init; }
+        public bool FailStop { get; init; }
         public TaskCompletionSource FailRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Accepting = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Server() => _listener.Start();
@@ -74,6 +109,6 @@ public sealed class BluetoothListenerTests
             if (FailAfterFirst && Accepts > 1) { await FailRequested.Task; throw new IOException("Fixture adapter lost"); }
             var client = await _listener.AcceptTcpClientAsync(); return new(client.GetStream(), client);
         }
-        public void Stop() { Stopped = true; _listener.Stop(); }
+        public void Stop() { Stopped = true; _listener.Stop(); if (FailStop) throw new IOException("Fixture stop failed after native release"); }
     }
 }
