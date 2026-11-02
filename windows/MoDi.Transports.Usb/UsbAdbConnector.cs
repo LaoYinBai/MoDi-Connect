@@ -20,13 +20,19 @@ public sealed class UsbAdbConnector : ITransport, ITransportConnector
         _handshakeTimeout = handshakeTimeout ?? TimeSpan.FromSeconds(8);
         if (_handshakeTimeout <= TimeSpan.Zero || _handshakeTimeout > TimeSpan.FromMinutes(1)) throw new ArgumentOutOfRangeException(nameof(handshakeTimeout));
     }
-    public async Task<ITransportConnection> ConnectAsync(TransportConnectRequest request, CancellationToken cancellationToken)
+    public static (string Serial, int Port) ValidateTarget(TransportConnectRequest request)
     {
-        ArgumentNullException.ThrowIfNull(request); cancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(request);
         if (!PeerId.TryParse(request.ExpectedPeer.Value, out _) || request.ExpectedPeer.Value.Any(char.IsControl) ||
             request.Generation.Value <= 0 || !Enum.IsDefined(request.Intent)) throw new ArgumentException("Invalid target request");
         var match = Target.Match(request.Endpoint.Value ?? string.Empty);
         if (!match.Success || !int.TryParse(match.Groups[2].Value, out var port) || port > 65535) throw new ArgumentException("Exact confirmed adb://serial/tcp/port required");
+        return (match.Groups[1].Value, port);
+    }
+    public static Task<int> QueryServerVersionAsync(int serverPort, CancellationToken token) => AdbSmartSocket.ReadVersionAsync(serverPort, token);
+    public async Task<ITransportConnection> ConnectAsync(TransportConnectRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested(); var (serial, port) = ValidateTarget(request);
         // Pure socket query: unlike invoking an incompatible adb client, this cannot automatically restart a shared daemon.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(_handshakeTimeout);
@@ -34,7 +40,7 @@ public sealed class UsbAdbConnector : ITransport, ITransportConnector
         {
             if (await AdbSmartSocket.ReadVersionAsync(_serverPort, deadline.Token).ConfigureAwait(false) != _expectedVersion)
                 throw new IOException("Incompatible ADB server; not selecting a device or restarting the server");
-            var client = await AdbSmartSocket.OpenServiceAsync(_serverPort, match.Groups[1].Value, port, deadline.Token).ConfigureAwait(false);
+            var client = await AdbSmartSocket.OpenServiceAsync(_serverPort, serial, port, deadline.Token).ConfigureAwait(false);
             try { deadline.Token.ThrowIfCancellationRequested(); return new UsbStreamConnection(client, Descriptor); }
             catch { client.Dispose(); throw; }
         }

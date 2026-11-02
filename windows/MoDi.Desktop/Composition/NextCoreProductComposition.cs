@@ -60,7 +60,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
             new(MoDi.Sessions.SessionDirectoryPlugin.Declaration, () => SessionControl),
             new(PluginDataPlugin.Declaration, () => new PluginDataPlugin(id => OwnedDataPath(id, profile))),
         };
-        if (nativePlatform) definitions.AddRange(CreatePlatformTransportDefinitions());
+        if (nativePlatform) definitions.AddRange(CreatePlatformTransportDefinitions(profile));
         Host = new PluginRuntimeHost(definitions);
         _plugins = new ManagedPluginBackend(profile, Host, Protocol, Transports);
     }

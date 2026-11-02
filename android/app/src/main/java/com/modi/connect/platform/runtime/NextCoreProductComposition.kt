@@ -28,6 +28,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val connectionControl: ConfirmedConnectionDispatcher = ConfirmedConnectionDispatcher(peers, transports, connections, sessionControl, protocol, confirmInvitation = peers::confirmInvitationTarget) { host.isCurrentPlugin(it) }
     val discovery = PeerDiscoveryPlugin(peers, transports::getDiscoveryProviders, transports::discover)
     val nativeLan = context?.let { com.modi.connect.transports.lan.android.AndroidLanTransportPlugin(it, "0.0.0.0", 0, "MoDi-" + localPeer.value.take(8)) }
+    val nativeUsb = context?.let { com.modi.connect.transports.usb.UsbTransportPlugin(0) }
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(PeerDiscoveryPlugin.declaration, { discovery }),
         HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { connectionControl }),
@@ -42,6 +43,9 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     ) + listOfNotNull(nativeLan?.let { lan ->
         val declaration = com.modi.connect.transports.lan.LanTransportPlugin.declaration
         HostPluginDefinition(declaration, { lan }, attachNative = { plugin, resources -> transports.attach(declaration, plugin, resources) })
+    }, nativeUsb?.let { usb ->
+        val declaration = com.modi.connect.transports.usb.UsbTransportPlugin.declaration
+        HostPluginDefinition(declaration, { usb }, attachNative = { plugin, resources -> transports.attach(declaration, plugin, resources) })
     }))
     private val gate = Any()
     private val plugins = context?.let { AndroidPluginBackend(it, profile, host, protocol, transports) }

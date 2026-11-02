@@ -18,6 +18,7 @@
   <Project Path="MoDi.Transports.P2p/MoDi.Transports.P2p.csproj" />
   <Project Path="MoDi.Transports.P2p.Tests/MoDi.Transports.P2p.Tests.csproj" />
   <Project Path="MoDi.Transports.Usb/MoDi.Transports.Usb.csproj" />
+  <Project Path="MoDi.Transports.Usb.Windows/MoDi.Transports.Usb.Windows.csproj" />
   <Project Path="MoDi.Transports.Usb.Tests/MoDi.Transports.Usb.Tests.csproj" />
   <Project Path="MoDi.Transports.Bluetooth/MoDi.Transports.Bluetooth.csproj" />
   <Project Path="MoDi.Transports.Bluetooth.Tests/MoDi.Transports.Bluetooth.Tests.csproj" />

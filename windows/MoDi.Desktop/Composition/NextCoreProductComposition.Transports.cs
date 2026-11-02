@@ -11,13 +11,14 @@ namespace MoDi.Desktop.Composition;
 internal sealed partial class NextCoreProductComposition
 {
     internal WindowsLanTransportPlugin? NativeLan { get; private set; }
+    internal MoDi.Transports.Usb.Windows.WindowsUsbTransportPlugin? NativeUsb { get; private set; }
     // Explicit native composition; Open(profile) remains a platform-free SDK/test composition, not a fallback.
     internal static NextCoreProductComposition OpenNative(string ownedProfileRoot)
     {
         var state = MoDi.State.NextCoreStateStore.Open(ownedProfileRoot);
         try { return new(state, ownedProfileRoot, nativePlatform: true); } catch { state.Dispose(); throw; }
     }
-    private IEnumerable<HostPluginDefinition> CreatePlatformTransportDefinitions()
+    private IEnumerable<HostPluginDefinition> CreatePlatformTransportDefinitions(string profile)
     {
         var address = Network.LanAddressSelector.GetAdvertisedAddresses().FirstOrDefault();
         var nic = address == null ? null : NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(item => item.GetIPProperties().UnicastAddresses.Any(value => value.Address.Equals(address)));
@@ -27,6 +28,10 @@ internal sealed partial class NextCoreProductComposition
             : new WindowsLanTransportPlugin("0.0.0.0", 0);
         yield return new(LanTransportPlugin.Declaration, () => plugin,
             AttachNative: (value, context, token) => Transports.AttachAsync(LanTransportPlugin.Declaration, value, context, token));
+        var usb = NativeUsb = new MoDi.Transports.Usb.Windows.WindowsUsbTransportPlugin(AppContext.BaseDirectory, System.IO.Path.Combine(profile, "nextcore2", "runtime", "usb"));
+        yield return new(MoDi.Transports.Usb.UsbTransportPlugin.Declaration, () => usb,
+            AttachNative: (value, context, token) => Transports.AttachAsync(MoDi.Transports.Usb.UsbTransportPlugin.Declaration, value, context, token));
+
     }
 }
 
