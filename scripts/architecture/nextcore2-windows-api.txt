@@ -709,6 +709,9 @@ MoDi.App.Contracts.Protocols.IProtocolControl
   Method Boolean IsCurrentAuthenticated(MoDi.App.Contracts.Protocols.ProtocolSessionBinding)
   Method MoDi.App.Contracts.Protocols.ProtocolAvailability GetSnapshot()
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.IProtocolSessionLease] OpenSessionAsync(MoDi.App.Contracts.Protocols.ProtocolSessionBinding, MoDi.App.Contracts.Protocols.IProtocolConnectionUsage, System.Threading.CancellationToken)
+MoDi.App.Contracts.Protocols.IProtocolPairingControl
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolInvitationDocument] CreateInvitationAsync(MoDi.App.Contracts.Connectivity.PeerId, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint], System.DateTimeOffset, MoDi.App.Contracts.Plugins.IResourceScope, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolInvitationTarget] ReadInvitationAsync(System.String, System.Threading.CancellationToken)
 MoDi.App.Contracts.Protocols.IProtocolSessionLease
   Method MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot GetSnapshot()
   Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot] WatchAsync(System.Threading.CancellationToken)
@@ -745,6 +748,57 @@ MoDi.App.Contracts.Protocols.ProtocolCapabilityUnavailableException
   Constructor Void .ctor(System.String)
   Method System.String get_Code()
   Property System.String Code
+MoDi.App.Contracts.Protocols.ProtocolInvitationDocument
+  Constructor Void .ctor(System.String, System.DateTimeOffset)
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolInvitationDocument)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolInvitationDocument, MoDi.App.Contracts.Protocols.ProtocolInvitationDocument)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Protocols.ProtocolInvitationDocument, MoDi.App.Contracts.Protocols.ProtocolInvitationDocument)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Protocols.ProtocolInvitationDocument <Clone>$()
+  Method System.DateTimeOffset get_ExpiresAt()
+  Method System.String ToString()
+  Method System.String get_Presentation()
+  Method Void Deconstruct(System.String ByRef, System.DateTimeOffset ByRef)
+  Method Void set_ExpiresAt(System.DateTimeOffset)
+  Method Void set_Presentation(System.String)
+  Property System.DateTimeOffset ExpiresAt
+  Property System.String Presentation
+MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint
+  Constructor Void .ctor(MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Connectivity.TransportEndpoint)
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint, MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint, MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.TransportEndpoint get_Endpoint()
+  Method MoDi.App.Contracts.Plugins.TransportProviderId get_Provider()
+  Method MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint <Clone>$()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Plugins.TransportProviderId ByRef, MoDi.App.Contracts.Connectivity.TransportEndpoint ByRef)
+  Method Void set_Endpoint(MoDi.App.Contracts.Connectivity.TransportEndpoint)
+  Method Void set_Provider(MoDi.App.Contracts.Plugins.TransportProviderId)
+  Property MoDi.App.Contracts.Connectivity.TransportEndpoint Endpoint
+  Property MoDi.App.Contracts.Plugins.TransportProviderId Provider
+MoDi.App.Contracts.Protocols.ProtocolInvitationTarget
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint], System.DateTimeOffset)
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolInvitationTarget)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolInvitationTarget, MoDi.App.Contracts.Protocols.ProtocolInvitationTarget)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Protocols.ProtocolInvitationTarget, MoDi.App.Contracts.Protocols.ProtocolInvitationTarget)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_ExpectedPeer()
+  Method MoDi.App.Contracts.Protocols.ProtocolInvitationTarget <Clone>$()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint] get_Endpoints()
+  Method System.DateTimeOffset get_ExpiresAt()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint] ByRef, System.DateTimeOffset ByRef)
+  Method Void set_Endpoints(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint])
+  Method Void set_ExpectedPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_ExpiresAt(System.DateTimeOffset)
+  Property MoDi.App.Contracts.Connectivity.PeerId ExpectedPeer
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint] Endpoints
+  Property System.DateTimeOffset ExpiresAt
 MoDi.App.Contracts.Protocols.ProtocolSessionBinding
   Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Connectivity.SessionId, MoDi.App.Contracts.Plugins.ConnectionId, MoDi.App.Contracts.Plugins.ExecutionGeneration)
   Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolSessionBinding)

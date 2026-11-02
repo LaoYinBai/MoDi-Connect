@@ -11,14 +11,16 @@ import java.util.concurrent.atomic.AtomicLong
 /** Native-only dispatch. Claims/endpoints are not authenticated identity; passive discovery never calls connect. */
 class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private val transports: TransportRuntime,
     private val pool: ConnectionLeasePool, private val sessions: SessionDirectoryPlugin, private val protocol: IProtocolControl,
+    private val confirmInvitation: ((PluginInstanceId, com.modi.connect.core.connectivity.PeerId, ProtocolInvitationEndpoint, java.time.Instant) -> UUID)? = null,
     private val isCurrentCaller: (PluginInstanceId) -> Boolean) : IPlugin {
     private val gate = Any(); private val pending = mutableMapOf<UUID, IChildResourceScope>()
+    private var pairing: ProtocolPairingConsumer? = null
     private var resources: IResourceScope? = null; private var closing = false; private val generation = AtomicLong()
     companion object {
-        val declaration get() = PluginManifest(PluginId.parse("core.connections"), "modi.core", "0.1.0", "^0.1.12",
+        val declaration get() = PluginManifest(PluginId.parse("core.connections"), "modi.core", "0.1.0", "^0.1.13",
             roles = listOf(PluginRole.CoreService), packageDependencies = listOf("core.sessions", "core.transports").map { PackageDependency(PluginId.parse(it), "*") })
     }
-    override suspend fun initialize(context: IPluginContext) { currentCoroutineContext().ensureActive(); resources = context.resources; context.resources.defer { release() } }
+    override suspend fun initialize(context: IPluginContext) { currentCoroutineContext().ensureActive(); resources = context.resources; pairing = ProtocolPairingConsumer(protocol, transports, context.resources) { synchronized(gate) { !closing } && isCurrentCaller(it) }; context.resources.defer { release() } }
     private fun require(caller: PluginInstanceId, id: UUID): ConfirmedPeerTarget {
         if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         val target = peers.getSnapshot().targets.singleOrNull { it.confirmationId == id && it.ownerId == caller && it.availability == TargetAvailability.Available }
@@ -27,7 +29,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     }
     suspend fun connect(caller: PluginInstanceId, confirmation: UUID): ProtocolSessionOwner {
         currentCoroutineContext().ensureActive(); val target = require(caller, confirmation); val expectedPeer = checkNotNull(target.expectedPeer); val status = protocol.getSnapshot()
-        if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" })
+        if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
             throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
         val call = synchronized(gate) {
             if (closing || resources == null || pending.size >= 128 || confirmation in pending) throw ServiceAccessException(PluginFailureCode.Unavailable)
@@ -70,6 +72,17 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
             throw error
         }
     }
+    suspend fun readInvitation(caller: PluginInstanceId, presentation: String): ProtocolInvitationTarget =
+        (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).read(caller, presentation)
+    suspend fun confirmInvitation(caller: PluginInstanceId, presentation: String, selected: ProtocolInvitationEndpoint): UUID {
+        val target = readInvitation(caller, presentation)
+        if (selected !in target.endpoints || !isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        currentCoroutineContext().ensureActive()
+        return (confirmInvitation ?: throw ServiceAccessException(PluginFailureCode.Unavailable))(caller, target.expectedPeer, selected, target.expiresAt)
+    }
+    suspend fun createInvitation(caller: PluginInstanceId, localPeer: com.modi.connect.core.connectivity.PeerId,
+        endpoints: List<ProtocolInvitationEndpoint>): OwnedInvitation =
+        (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).create(caller, localPeer, endpoints)
     override suspend fun release() {
         val calls = synchronized(gate) { closing = true; pending.values.toList() }
         val errors = mutableListOf<Throwable>()

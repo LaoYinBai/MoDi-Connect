@@ -19,6 +19,7 @@ class PeerDirectory private constructor(private val clock: () -> Instant, privat
     private val observations = mutableMapOf<Pair<TransportProviderId, String>, Observation>()
     private var revision = 0L
     private val targets = mutableMapOf<UUID, ConfirmedPeerTarget>()
+    private val invitationExpiry = mutableMapOf<UUID, Instant>()
 
     fun openSource(provider: TransportProviderId): Source = synchronized(gate) {
         check(!closed) { "Peer provider released" }
@@ -52,10 +53,19 @@ class PeerDirectory private constructor(private val clock: () -> Instant, privat
         targets[confirmation] = ConfirmedPeerTarget(confirmation, owner, value.id, value.provider, value.endpoint, value.claimedPeer,
             value.generation, TargetAvailability.Available); changed(); confirmation
     }
+    /** Native invitation target only; no trust, authentication, connection or discovery source replacement. */
+    fun confirmInvitationTarget(owner: PluginInstanceId, peer: PeerId, selected: com.modi.connect.core.protocols.ProtocolInvitationEndpoint, expiresAt: Instant): UUID = synchronized(gate) {
+        check(!closed) { "Peer provider released" }; validatePeer(peer); val now = clock()
+        require(owner.value != UUID(0, 0) && TransportProviderId.tryParse(selected.provider.value) != null && selected.endpoint.value.isNotBlank() && expiresAt > now && expiresAt <= now.plusSeconds(600))
+        check(targets.size < 1024 && targets.values.count { it.ownerId == owner } < 32) { "Confirmation budget exceeded" }
+        val id = UUID.randomUUID()
+        targets[id] = ConfirmedPeerTarget(id, owner, UUID(0, 0), selected.provider, selected.endpoint, peer, ExecutionGeneration.from(revision + 1), TargetAvailability.Available)
+        invitationExpiry[id] = expiresAt; changed(); id
+    }
     fun clearTarget(owner: PluginInstanceId, id: UUID) = synchronized(gate) {
         val selected = targets[id] ?: return@synchronized
         if (selected.ownerId != owner) throw ServiceAccessException(PluginFailureCode.Unauthorized)
-        targets.remove(id); changed(); Unit
+        targets.remove(id); invitationExpiry.remove(id); changed(); Unit
     }
     fun createView(caller: PluginInstanceId): IPeerDirectory {
         require(caller.value != UUID(0, 0))
@@ -70,7 +80,9 @@ class PeerDirectory private constructor(private val clock: () -> Instant, privat
         if (closed) return@synchronized
         val expired = observations.filterValues { it.snapshot.expiresAt <= clock() }.keys.toList()
         expired.forEach(observations::remove)
-        if (expired.isNotEmpty()) changed(); Unit
+        val expiredInvitations = invitationExpiry.filterValues { it <= clock() }.keys.toList()
+        expiredInvitations.forEach(invitationExpiry::remove)
+        if (expired.isNotEmpty() || expiredInvitations.isNotEmpty()) changed(); Unit
     }
     override fun getSnapshot(): PeerDirectorySnapshot = synchronized(gate) {
         expireObservations()
@@ -80,8 +92,8 @@ class PeerDirectory private constructor(private val clock: () -> Instant, privat
         val now = clock()
         val seen = observations.values.map { it.snapshot }.filter { it.expiresAt > now }.sortedBy { it.id.toString() }
         val selected = targets.values.map { selected -> selected.copy(availability =
-            if (seen.any { it.id == selected.observationId && it.generation == selected.generation &&
-                    it.endpoint == selected.endpoint && it.claimedPeer == selected.expectedPeer }) TargetAvailability.Available
+            if (!closed && (invitationExpiry[selected.confirmationId]?.let { it > now } ?: seen.any { it.id == selected.observationId && it.generation == selected.generation &&
+                    it.endpoint == selected.endpoint && it.claimedPeer == selected.expectedPeer })) TargetAvailability.Available
             else TargetAvailability.Unavailable) }
         return PeerDirectorySnapshot(revision, memory.getPeers(), Collections.unmodifiableList(seen), Collections.unmodifiableList(selected))
     }
@@ -93,7 +105,7 @@ class PeerDirectory private constructor(private val clock: () -> Instant, privat
     }
     fun close() = synchronized(gate) {
         if (!closed) {
-            closed = true; sources.values.forEach { it.closed = true }; observations.clear(); try { changed() } finally { updates.close() }
+            closed = true; sources.values.forEach { it.closed = true }; observations.clear(); invitationExpiry.clear(); try { changed() } finally { updates.close() }
         }
     }
     private fun changed() {

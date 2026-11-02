@@ -40,13 +40,32 @@ class ConfirmedConnectionTest {
         val connecting = async { runCatching { f.control.connect(f.caller, target) } }; entered.await(); f.host.shutdown()
         assertTrue(connecting.await().isFailure); assertTrue(f.sessionControl.getProtocolSessions().isEmpty())
     } }
+    @Test fun `invitation consumer never connects and only releases issuer scope`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(); f.host.initialize()
+        assertTrue(runCatching { f.control.readInvitation(f.caller, "opaque") }.exceptionOrNull() is ProtocolCapabilityUnavailableException); assertEquals(0, f.protocol.reads)
+        f.protocol.invitations = true; val parsed = f.control.readInvitation(f.caller, "opaque"); assertEquals("remote", parsed.expectedPeer.value)
+        val invitation = f.control.createInvitation(f.caller, PeerId.parse("local"), parsed.endpoints)
+        assertEquals("opaque", invitation.document.presentation); assertEquals(0, f.protocol.issuerReleases); invitation.release()
+        assertEquals(1, f.protocol.issuerReleases)
+        val confirmed = f.control.confirmInvitation(f.caller, "opaque", parsed.endpoints.single())
+        assertTrue(f.directory.getSnapshot().targets.any { it.confirmationId == confirmed && it.ownerId == f.caller && it.expectedPeer == parsed.expectedPeer })
+        assertEquals(0, f.probe.connects); assertTrue(f.sessionControl.getProtocolSessions().isEmpty())
+        f.protocol.expired = true; assertTrue(runCatching { f.control.readInvitation(f.caller, "opaque") }.isFailure); f.host.shutdown()
+    } }
+    @Test fun `incompatible protocol feature contract cannot parse or connect`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(); f.host.initialize(); f.protocol.invitations = true; f.protocol.contractVersion = "2.0.0"
+        val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+        assertTrue(runCatching { f.control.readInvitation(f.caller, "opaque") }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+        assertTrue(runCatching { f.control.connect(f.caller, target) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+        assertEquals(0, f.protocol.reads); assertEquals(0, f.probe.connects); f.host.shutdown()
+    } }
     private class Fixture {
         val directory = PeerDirectory(); val caller = PluginInstanceId.new(); val protocol = Protocol(); val probe = Probe()
         lateinit var host: PluginRuntimeHost
         private val registry = SessionRegistry(PeerId.parse("local")); private val pool = ConnectionLeasePool(registry)
         private val hub = TransportRuntime { host.isCurrentPlugin(it) }
         val sessionControl = SessionDirectoryPlugin(registry, pool, protocol, { PluginInstanceId.new() })
-        val control = ConfirmedConnectionDispatcher(directory, hub, pool, sessionControl, protocol) { it == caller }
+        val control = ConfirmedConnectionDispatcher(directory, hub, pool, sessionControl, protocol, confirmInvitation = directory::confirmInvitationTarget) { it == caller }
         val source = directory.openSource(probe.descriptor.id)
         init {
             val manifest = PluginManifest(PluginId.parse("test.transport"), "test", "0.1.0", "*", roles = listOf(PluginRole.Transport))
@@ -55,9 +74,15 @@ class ConfirmedConnectionTest {
             source.observe("remote", 1, TransportEndpoint.parse("opaque:target"), "not trusted", PeerId.parse("remote"))
         }
     }
-    private class Protocol(private val inner: ProtocolSessionOwnerTest.Protocol = ProtocolSessionOwnerTest.Protocol()) : IProtocolControl by inner {
-        var available = true
-        override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), "0.1.0")) else emptyList())
+    private class Protocol(private val inner: ProtocolSessionOwnerTest.Protocol = ProtocolSessionOwnerTest.Protocol()) : IProtocolControl by inner, IProtocolPairingControl {
+        var contractVersion = "0.1.0"; var available = true; var invitations = false; var expired = false; var reads = 0; var issuerReleases = 0
+        override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion)) + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList())
+        override suspend fun readInvitation(presentation: String): ProtocolInvitationTarget {
+            reads++; return ProtocolInvitationTarget(PeerId.parse("remote"), listOf(ProtocolInvitationEndpoint(TransportProviderId.parse("test.wan"), TransportEndpoint.parse("opaque:target"))), java.time.Instant.now().plusSeconds(if (expired) -60 else 60))
+        }
+        override suspend fun createInvitation(localPeer: PeerId, endpoints: List<ProtocolInvitationEndpoint>, expiresAt: java.time.Instant, resources: IResourceScope): ProtocolInvitationDocument {
+            resources.defer { issuerReleases++ }; return ProtocolInvitationDocument("opaque", expiresAt)
+        }
     }
     private class Probe : IPlugin, ITransport, ITransportConnector {
         val wire = ProtocolSessionOwnerTest.Wire(); var connects = 0; var beforeReturn: (suspend () -> Unit)? = null

@@ -7,15 +7,16 @@ namespace MoDi.Sessions;
 
 /// <summary>Native connection policy. Discovery is not a call to this entry; only a current,
 /// caller-owned confirmation may dispatch. Endpoint/claim remain untrusted until the protocol authenticates.</summary>
-public sealed class ConfirmedConnectionDispatcher(IPeerDirectory peers, TransportRuntime transports, ConnectionLeasePool pool,
-    SessionDirectoryPlugin sessions, IProtocolControl protocol, Func<PluginInstanceId, bool> isCurrentCaller) : IPlugin
+public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, TransportRuntime transports, ConnectionLeasePool pool,
+    SessionDirectoryPlugin sessions, IProtocolControl protocol, Func<PluginInstanceId, bool> isCurrentCaller,
+    Func<PluginInstanceId, MoDi.App.Contracts.Connectivity.PeerId, ProtocolInvitationEndpoint, DateTimeOffset, Guid>? confirmInvitation = null) : IPlugin
 {
     private readonly object _gate = new();
     private readonly Dictionary<Guid, IChildResourceScope> _pending = [];
     private IResourceScope? _resources; private bool _closing;
     private long _generation;
     public static PluginManifest Declaration => new() { Id = PluginId.Parse("core.connections"), Publisher = "modi.core", Version = "0.1.0",
-        ApiRange = "^0.1.12", Roles = [PluginRole.CoreService], PackageDependencies = [new(PluginId.Parse("core.sessions"), "*"), new(PluginId.Parse("core.transports"), "*")] };
+        ApiRange = "^0.1.13", Roles = [PluginRole.CoreService], PackageDependencies = [new(PluginId.Parse("core.sessions"), "*"), new(PluginId.Parse("core.transports"), "*")] };
     public Task InitializeAsync(IPluginContext context, CancellationToken token)
     { token.ThrowIfCancellationRequested(); _resources = context.Resources; context.Resources.Defer(() => new ValueTask(ReleaseAsync(default))); return Task.CompletedTask; }
     private ConfirmedPeerTarget Require(PluginInstanceId caller, Guid id)
@@ -29,7 +30,7 @@ public sealed class ConfirmedConnectionDispatcher(IPeerDirectory peers, Transpor
     {
         token.ThrowIfCancellationRequested(); var target = Require(caller, confirmation);
         var status = protocol.GetSnapshot();
-        if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions"))
+        if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions" && item.ContractVersion == "0.1.0"))
             throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION");
         IChildResourceScope call;
         lock (_gate)

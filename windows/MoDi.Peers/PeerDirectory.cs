@@ -17,6 +17,7 @@ public sealed class PeerDirectory : IPeerDirectory
     private readonly Dictionary<(TransportProviderId, string), Observation> _observations = [];
     private long _revision;
     private readonly Dictionary<Guid, ConfirmedPeerTarget> _targets = [];
+    private readonly Dictionary<Guid, DateTimeOffset> _invitationExpiry = [];
     public PeerDirectory(Func<DateTimeOffset>? clock = null, IPeerMemoryStore? memory = null)
     { _clock = clock ?? (() => DateTimeOffset.UtcNow); _memory = memory ?? new InMemoryPeerMemoryStore(); _updates = new(_gate, GetSnapshot); }
 
@@ -71,13 +72,29 @@ public sealed class PeerDirectory : IPeerDirectory
             Changed(); return id;
         }
     }
+    /// <summary>Native QR/explicit invitation path only; records target intent, never authentication/trust.
+    /// Does not open/replace a discovery source or affect another owner's confirmation.</summary>
+    public Guid ConfirmInvitationTarget(PluginInstanceId owner, PeerId peer, App.Contracts.Protocols.ProtocolInvitationEndpoint selected, DateTimeOffset expiresAt)
+    {
+        ValidatePeer(peer);
+        lock (_gate)
+        {
+            EnsureOpen(); var now = _clock();
+            if (owner.Value == Guid.Empty || !TransportProviderId.TryParse(selected.Provider.Value, out _) || string.IsNullOrWhiteSpace(selected.Endpoint.Value) ||
+                expiresAt <= now || expiresAt > now.AddMinutes(10)) throw new ArgumentException("Invalid explicit invitation target");
+            if (_targets.Count >= 1024 || _targets.Values.Count(target => target.OwnerId == owner) >= 32) throw new InvalidOperationException("Confirmation budget exceeded");
+            var id = Guid.NewGuid();
+            _targets.Add(id, new(id, owner, Guid.Empty, selected.Provider, selected.Endpoint, peer, ExecutionGeneration.From(_revision + 1), TargetAvailability.Available));
+            _invitationExpiry.Add(id, expiresAt); Changed(); return id;
+        }
+    }
     public void ClearTarget(PluginInstanceId owner, Guid id)
     {
         lock (_gate)
         {
             if (!_targets.TryGetValue(id, out var target)) return;
             if (target.OwnerId != owner) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
-            _targets.Remove(id); Changed();
+            _targets.Remove(id); _invitationExpiry.Remove(id); Changed();
         }
     }
     public IPeerDirectory CreateView(PluginInstanceId caller)
@@ -92,7 +109,9 @@ public sealed class PeerDirectory : IPeerDirectory
             if (_closed) return;
             var expired = _observations.Where(pair => pair.Value.Snapshot.ExpiresAt <= _clock()).Select(pair => pair.Key).ToArray();
             foreach (var key in expired) _observations.Remove(key);
-            if (expired.Length > 0) Changed();
+            var expiredInvitations = _invitationExpiry.Where(pair => pair.Value <= _clock()).Select(pair => pair.Key).ToArray();
+            foreach (var key in expiredInvitations) _invitationExpiry.Remove(key);
+            if (expired.Length > 0 || expiredInvitations.Length > 0) Changed();
         }
     }
     public PeerDirectorySnapshot GetSnapshot()
@@ -107,9 +126,9 @@ public sealed class PeerDirectory : IPeerDirectory
     {
             var now = _clock();
             var observations = _observations.Values.Select(item => item.Snapshot).Where(item => item.ExpiresAt > now).OrderBy(item => item.Id).ToArray();
-            var targets = _targets.Values.Select(target => target with { Availability = observations.Any(item =>
+            var targets = _targets.Values.Select(target => target with { Availability = !_closed && (_invitationExpiry.TryGetValue(target.ConfirmationId, out var deadline) ? deadline > now : observations.Any(item =>
                 item.Id == target.ObservationId && item.Generation == target.Generation && item.Endpoint == target.Endpoint &&
-                item.ClaimedPeer == target.ExpectedPeer)
+                item.ClaimedPeer == target.ExpectedPeer))
                 ? TargetAvailability.Available : TargetAvailability.Unavailable }).ToArray();
             return new(_revision, _memory.GetPeers(),
                 Array.AsReadOnly(observations), Array.AsReadOnly(targets));
@@ -131,7 +150,7 @@ public sealed class PeerDirectory : IPeerDirectory
             if (_closed) return;
             _closed = true;
             foreach (var source in _sources.Values) source.Closed = true;
-            _observations.Clear(); try { Changed(); } finally { _updates.Close(); }
+            _observations.Clear(); _invitationExpiry.Clear(); try { Changed(); } finally { _updates.Close(); }
         }
     }
     private void Changed()

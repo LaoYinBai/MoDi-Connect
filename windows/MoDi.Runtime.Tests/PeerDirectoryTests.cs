@@ -11,6 +11,16 @@ public sealed class PeerDirectoryTests
     private static readonly TransportProviderId Lan = TransportProviderId.Parse("transport.lan");
     private static readonly TransportProviderId P2p = TransportProviderId.Parse("transport.p2p");
     [Fact]
+    public void Invitation_confirmation_has_its_own_expiry_without_replacing_passive_discovery_or_trusting_peer()
+    {
+        var now = DateTimeOffset.UtcNow; var directory = new PeerDirectory(() => now); var caller = PluginInstanceId.New();
+        using var source = directory.OpenSource(Lan); source.Observe("normal", 1, TransportEndpoint.Parse("udp://127.0.0.1:1"), "candidate");
+        var target = directory.ConfirmInvitationTarget(caller, PeerId.Parse("invited"), new(Lan, TransportEndpoint.Parse("opaque:invited")), now.AddMinutes(1));
+        var snapshot = directory.GetSnapshot(); Assert.Single(snapshot.Observations); Assert.Empty(snapshot.Peers); Assert.Equal(TargetAvailability.Available, Assert.Single(snapshot.Targets).Availability);
+        now = now.AddMinutes(2); Assert.Equal(TargetAvailability.Unavailable, Assert.Single(directory.GetSnapshot().Targets).Availability);
+        Assert.Throws<ServiceAccessException>(() => directory.ClearTarget(PluginInstanceId.New(), target)); directory.ClearTarget(caller, target); Assert.Empty(directory.GetSnapshot().Targets);
+    }
+    [Fact]
     public void Different_requesters_keep_independent_target_confirmations()
     {
         var directory = new PeerDirectory(); using var source = directory.OpenSource(Lan);

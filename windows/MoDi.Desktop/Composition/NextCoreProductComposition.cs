@@ -47,7 +47,7 @@ internal sealed class NextCoreProductComposition : IAsyncDisposable
         var protocol = new ApprovedProtocolPlugin(); Protocol = protocol;
         Transports = new(IsCurrentPlugin);
         SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync);
-        ConnectionControl = new(Peers, Transports, Connections, SessionControl, protocol, IsCurrentPlugin);
+        ConnectionControl = new(Peers, Transports, Connections, SessionControl, protocol, IsCurrentPlugin, Peers.ConfirmInvitationTarget);
         Host = new PluginRuntimeHost([
             new(MoDi.Sessions.ConfirmedConnectionDispatcher.Declaration, () => ConnectionControl),
             new(MoDi.Sessions.TransportRuntime.Declaration, () => Transports),

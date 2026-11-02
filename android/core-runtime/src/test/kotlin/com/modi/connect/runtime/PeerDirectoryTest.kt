@@ -12,6 +12,14 @@ import org.junit.Test
 
 class PeerDirectoryTest {
     private val lan = TransportProviderId.parse("transport.lan")
+    @Test fun `invitation target expiry does not replace discovery or mark peer trusted`() {
+        var now = Instant.now(); val directory = PeerDirectory { now }; val caller = PluginInstanceId.new()
+        val source = directory.openSource(lan); source.observe("normal", 1, TransportEndpoint.parse("udp://127.0.0.1:1"), "candidate")
+        val target = directory.confirmInvitationTarget(caller, PeerId.parse("invited"), com.modi.connect.core.protocols.ProtocolInvitationEndpoint(lan, TransportEndpoint.parse("opaque:invited")), now.plusSeconds(60))
+        assertEquals(1, directory.getSnapshot().observations.size); assertTrue(directory.getSnapshot().peers.isEmpty()); assertEquals(TargetAvailability.Available, directory.getSnapshot().targets.single().availability)
+        now = now.plusSeconds(120); assertEquals(TargetAvailability.Unavailable, directory.getSnapshot().targets.single().availability)
+        assertThrows(ServiceAccessException::class.java) { directory.clearTarget(PluginInstanceId.new(), target) }; directory.clearTarget(caller, target); assertTrue(directory.getSnapshot().targets.isEmpty()); source.close()
+    }
     @Test fun `different requesters keep independent confirmations and cannot revoke each other`() {
         val directory = PeerDirectory(); val source = directory.openSource(lan)
         source.observe("one", 1, TransportEndpoint.parse("opaque:a"), "One")

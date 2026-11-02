@@ -12,7 +12,7 @@ import kotlinx.coroutines.ensureActive
 
 /** Approved binary consumer, not an application-owned protocol. No old HELLO/anonymous fallback,
  * invented envelope, authentication or channel grant exists in this 0.1.1 profile. */
-class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl {
+class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl, IProtocolPairingControl {
     private val gate = Any()
     private var active = false
     private var instance: PluginInstanceId? = null
@@ -53,6 +53,13 @@ class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtoc
             require(usage.ownerId == instance) { "Byte usage belongs to another plugin load" }
             throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
         }
+    }
+    override suspend fun createInvitation(localPeer: PeerId, endpoints: List<ProtocolInvitationEndpoint>, expiresAt: java.time.Instant,
+        resources: IResourceScope): ProtocolInvitationDocument {
+        currentCoroutineContext().ensureActive(); throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
+    }
+    override suspend fun readInvitation(presentation: String): ProtocolInvitationTarget {
+        currentCoroutineContext().ensureActive(); throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
     }
     override suspend fun release() { synchronized(gate) { active = false } }
     companion object {

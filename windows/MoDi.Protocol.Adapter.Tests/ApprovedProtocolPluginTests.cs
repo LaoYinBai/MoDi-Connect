@@ -21,6 +21,14 @@ public sealed class ApprovedProtocolPluginTests
         await host.DeactivateExternalAsync(PluginId.Parse("test.protocol-reader"), CancellationToken.None);
         Assert.Throws<ServiceAccessException>(() => reader.Status.GetSnapshot()); await host.ShutdownAsync(CancellationToken.None);
     }
+    [Fact]
+    public async Task Approved_old_profile_refuses_invitation_generation_and_parse_without_legacy_QR_fallback()
+    {
+        var plugin = new ApprovedProtocolPlugin(); var scope = new OwnedResourceScope();
+        await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => plugin.CreateInvitationAsync(PeerId.Parse("local"), [], DateTimeOffset.UtcNow.AddMinutes(1), scope, default));
+        await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => plugin.ReadInvitationAsync("old-or-untrusted-presentation", default));
+        await scope.StopAsync(default);
+    }
     private sealed class StatusReader : IPlugin
     {
         public IProtocolStatus? Status;

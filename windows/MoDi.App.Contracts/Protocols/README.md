@@ -56,8 +56,7 @@ authenticated identity or adds an application-private header/envelope to fake mu
 
 Current tests prove rejection, target/generation/owner checks, bootstrap and failure ownership. They
 do not prove a new wire handshake, cryptography, cross-device channels, ART/R8 or real streaming.
-The application's pairing/invitation producer and final native session/channel consumer integration
-remain subsequent takeover consumers; keep them behind the same explicit capability gate.
+The native pairing/invitation consumer and session/channel broker now use these profiles; full UI mounting and peer-control exchange remain takeover consumers. All remain behind explicit capability gates.
 
 ### Native authentication consumer
 
@@ -80,7 +79,7 @@ topology only after convergence. The state reader signals a retained close task 
 itself. Caller cancellation does not abandon owned cleanup.
 
 These native consumers are being integrated in C04; confirmed target/listener dispatch,
-full product wiring and pairing/invitation consumption are still subsequent
+full product wiring and peer-control exchange are still subsequent
 parts. Controlled test leases prove the application contract, not the existence of a new approved
 binary, a new handshake or real cross-device authentication.
 
@@ -141,3 +140,13 @@ vectors. Kernel, transport implementations, Audio and UI must not begin decoding
 Actual binary APIs are not delivered yet: a thin mapping and integration debugging may still be
 needed; replacing one DLL/JAR without any adapter work is not promised. Candidate APIs are reviewed
 again against actual consumers before the takeover is closed, not silently treated as stable SDK.
+
+## Invitation / pairing consumer profile (SDK 0.1.13)
+
+`IProtocolPairingControl` is another native-only profile, not an ordinary business service. The approved adapter alone serializes a presentation and locally parses it. Creating an invitation receives a caller-owned issuer scope; issuer keys/tasks/state must expire and revoke with that scope. Parsed `ProtocolInvitationTarget` is **target selection only**, never an authenticated Peer/Session or permission to auto-connect. Session admission must independently authenticate the exact expected Peer. No application-private QR JSON, credentials or wire envelope is introduced.
+
+The actual protected connection dispatcher consumes the profile: current caller, explicit feature `protocol.invitations`, bounded presentation (64 KiB UTF-8), bounded lifetime (at most ten minutes), and 1–8 distinct registered generic provider endpoints. An owned returned invitation releases only its issuer scope. The UI consumer must release the previous issuer before refreshing and pass a selected parsed endpoint through the same owner-bound target confirmation/connection path. It must not log presentation bodies. The existing approved 0.1.1 bridge explicitly refuses both methods; test producers are not shipped or granted real authentication.
+
+`ConfirmInvitationAsync` / `confirmInvitation` checks that the selected endpoint came from the parsed document, then the native composition records a caller-owned, expiring target in the same authoritative Peer directory. This target has its own lifetime and never replaces the provider's passive discovery source, imports old trust, or starts a transport. It is consumed by the same confirmed-target dispatcher. Both invitation and Session feature contracts are currently version 0.1.0; another reported contract version is refused before parser/connector calls.
+
+Full UI mounting and peer-control exchange remain takeover consumers; these native consumers do not claim that they have already completed.

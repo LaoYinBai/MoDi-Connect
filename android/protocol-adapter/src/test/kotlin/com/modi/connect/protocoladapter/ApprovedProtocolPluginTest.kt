@@ -52,6 +52,12 @@ class ApprovedProtocolPluginTest {
         assertTrue(runCatching { plugin.openSession(other.binding, other) }.exceptionOrNull() is IllegalArgumentException)
         assertEquals(0, usage.sends + usage.reads + usage.releases); host.shutdown()
     }
+    @Test fun `old profile refuses invitations without legacy fallback`() = runBlocking {
+        val plugin = ApprovedProtocolPlugin(); val scope = OwnedResourceScope()
+        assertTrue(runCatching { plugin.createInvitation(PeerId.parse("local"), emptyList(), java.time.Instant.now().plusSeconds(60), scope) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+        assertTrue(runCatching { plugin.readInvitation("old-or-untrusted-presentation") }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+        scope.stop()
+    }
     private class ByteUsage(override val ownerId: PluginInstanceId) : IProtocolConnectionUsage {
         override val binding = ProtocolSessionBinding(PeerId.parse("local"), PeerId.parse("remote"), SessionId.parse("session"), ConnectionId.new(), ExecutionGeneration.from(1))
         override val descriptor = TransportProviderDescriptor(TransportProviderId.parse("community.test"), TransportDeliveryMode.Message, 4096)

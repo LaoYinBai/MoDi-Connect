@@ -24,7 +24,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val sessionControl: SessionDirectoryPlugin = SessionDirectoryPlugin(sessions, connections, protocol,
         { host.snapshots.single { it.id.value == "core.protocol" && it.state == PluginRuntimeState.Initialized }.instanceId },
         { binding -> plugins?.companions?.revokeBinding(binding); Unit })
-    val connectionControl: ConfirmedConnectionDispatcher = ConfirmedConnectionDispatcher(peers, transports, connections, sessionControl, protocol) { host.isCurrentPlugin(it) }
+    val connectionControl: ConfirmedConnectionDispatcher = ConfirmedConnectionDispatcher(peers, transports, connections, sessionControl, protocol, confirmInvitation = peers::confirmInvitationTarget) { host.isCurrentPlugin(it) }
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { connectionControl }),
         HostPluginDefinition(TransportRuntime.declaration, { transports }),

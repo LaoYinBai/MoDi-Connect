@@ -1,0 +1,53 @@
+package com.modi.connect.sessions
+
+import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.plugins.*
+import com.modi.connect.core.protocols.*
+import kotlinx.coroutines.*
+import java.time.Instant
+
+/** Native consumer only. It never serializes a wire/QR format or authenticates a peer. */
+internal class ProtocolPairingConsumer(private val protocol: IProtocolControl, private val transports: TransportRuntime,
+    private val resources: IResourceScope, private val currentCaller: (PluginInstanceId) -> Boolean) {
+    private fun require(caller: PluginInstanceId): IProtocolPairingControl {
+        if (!currentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        val status = protocol.getSnapshot()
+        if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.invitations" && it.contractVersion == "0.1.0" } || protocol !is IProtocolPairingControl)
+            throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
+        return protocol
+    }
+    private fun validateExpiry(expires: Instant) { val now = Instant.now(); require(expires.isAfter(now) && !expires.isAfter(now.plusSeconds(600))) { "Invalid invitation expiry" } }
+    private fun validateEndpoints(endpoints: List<ProtocolInvitationEndpoint>) {
+        val providers = transports.getProviders().map { it.id }.toSet()
+        require(endpoints.size in 1..8 && endpoints.distinct().size == endpoints.size && endpoints.all { it.provider in providers && it.endpoint.value.isNotBlank() }) { "Unsupported invitation endpoints" }
+    }
+    private fun validatePresentation(presentation: String) { require(presentation.isNotBlank() && '\u0000' !in presentation && presentation.toByteArray(Charsets.UTF_8).size <= 65536) { "Invalid invitation presentation" } }
+    suspend fun read(caller: PluginInstanceId, presentation: String): ProtocolInvitationTarget {
+        val pairing = require(caller); validatePresentation(presentation); val call = resources.createChild()
+        var result: ProtocolInvitationTarget? = null; var failure: Throwable? = null
+        try {
+            val work = call.resources.launch { try { result = pairing.readInvitation(presentation) } catch (error: Throwable) { failure = error } }
+            work.awaitCompletion(); currentCoroutineContext().ensureActive(); require(caller); failure?.let { throw it }
+            val target = checkNotNull(result); validateExpiry(target.expiresAt); validateEndpoints(target.endpoints)
+            require(PeerId.tryParse(target.expectedPeer.value) != null)
+            return ProtocolInvitationTarget(target.expectedPeer, target.endpoints, target.expiresAt)
+        } finally { withContext(NonCancellable) { call.release() } }
+    }
+    suspend fun create(caller: PluginInstanceId, localPeer: PeerId, endpoints: List<ProtocolInvitationEndpoint>): OwnedInvitation {
+        val pairing = require(caller); validateEndpoints(endpoints); require(PeerId.tryParse(localPeer.value) != null)
+        val call = resources.createChild(); var result: ProtocolInvitationDocument? = null; var failure: Throwable? = null
+        try {
+            val work = call.resources.launch {
+                try { result = pairing.createInvitation(localPeer, endpoints.toList(), Instant.now().plusSeconds(120), call.resources) }
+                catch (error: Throwable) { failure = error }
+            }
+            work.awaitCompletion(); currentCoroutineContext().ensureActive(); require(caller); failure?.let { throw it }
+            val document = checkNotNull(result); validateExpiry(document.expiresAt); validatePresentation(document.presentation)
+            return OwnedInvitation(document, call)
+        } catch (error: Throwable) { withContext(NonCancellable) { call.release() }; throw error }
+    }
+}
+/** Issuer-only lifetime; release never closes a Session or a different invitation. */
+class OwnedInvitation internal constructor(val document: ProtocolInvitationDocument, private val resources: IChildResourceScope) {
+    suspend fun release() = resources.release()
+}
