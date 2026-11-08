@@ -35,7 +35,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
         }
     }
     val audioRoot = com.modi.connect.plugins.audio.AudioPlugin()
-    val audioCapture: AndroidCaptureOwnerPlugin = AndroidCaptureOwnerPlugin(context) { audioClient }
+    val audioCapture: AndroidCaptureOwnerPlugin = AndroidCaptureOwnerPlugin(context, { audioClient })
     val audioPlatform = com.modi.connect.audio.platform.AndroidAudioServicesPlugin(audioCapture::createSource)
     val audioClient: ProductBusinessPlugin = ProductBusinessPlugin({ host }, businessChannels, com.modi.connect.plugins.audio.AudioPlugin.declaration.id,
         prepareNative = audioCapture::prepare, prepareIntent = audioCapture::register)

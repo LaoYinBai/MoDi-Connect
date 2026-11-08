@@ -16,7 +16,7 @@ import org.junit.Test
 class ProductBusinessPluginTest {
     @Test fun `capture consent and route are bound to exact prepared request and old results cannot revive it`() = runBlocking { withTimeout(5000) {
         lateinit var f: Fixture
-        val capture = AndroidCaptureOwnerPlugin(null) { f.client }
+        val capture = AndroidCaptureOwnerPlugin(null, client = { f.client })
         f = Fixture(intentPrepared = capture::register, extra = listOf(HostPluginDefinition(AndroidCaptureOwnerPlugin.declaration, { capture })))
         f.host.initialize(); val session = f.open(); val request = f.client.prepare(session)
         assertTrue(capture.needsProjection(request)); val permission = capture.createProjectionRequest(request)

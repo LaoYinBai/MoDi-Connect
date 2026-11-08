@@ -11,7 +11,10 @@ import kotlinx.coroutines.*
 
 /** Native permission/FGS owner for exact prepared business requests. No Activity or transport is owned here.
  * Configuration changes select the next intent; live link/route switches still require Stop then Start. */
-internal class AndroidCaptureOwnerPlugin(private val context: Context?, private val client: () -> ProductBusinessPlugin) : IPlugin {
+internal class AndroidCaptureOwnerPlugin(private val context: Context?, private val client: () -> ProductBusinessPlugin,
+    private val reconcileOnStart: suspend () -> MuteReconcileResult = {
+        if (context == null) MuteReconcileResult.NONE else withContext(Dispatchers.IO) { AndroidMuteRecovery.reconcileOnColdStart(context) }
+    }) : IPlugin {
     companion object {
         val declaration = PluginManifest(PluginId.parse("builtin.audio.capture-owner"), "modi.core", "0.1.0", "^0.1.20", roles = listOf(PluginRole.CoreService))
         private fun projection(route: Int) = route != 2
@@ -21,7 +24,15 @@ internal class AndroidCaptureOwnerPlugin(private val context: Context?, private 
     private var closing = false; private var route = 1; private var volume = 1f
     val selectedRoute get() = synchronized(gate) { route }
     val selectedVolume get() = synchronized(gate) { volume }
-    override suspend fun initialize(context: IPluginContext) { currentCoroutineContext().ensureActive(); context.resources.defer { release() } }
+    @Volatile var muteRecoveryPending = false
+        private set
+    override suspend fun initialize(context: IPluginContext) {
+        currentCoroutineContext().ensureActive(); context.resources.defer { release() }
+        // Restore the previous process's volume lease before admitting another capture.
+        muteRecoveryPending = try { reconcileOnStart() == MuteReconcileResult.FAILED }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { true }
+    }
     fun selectRoute(value: Int) { require(value in 1..4); synchronized(gate) { check(!closing); route = value } }
     fun setVolume(value: Float): Float {
         require(value.isFinite()); val selected = value.coerceIn(0f, 1f)
@@ -61,6 +72,7 @@ internal class AndroidCaptureOwnerPlugin(private val context: Context?, private 
     /** Runs only after user consent, before getMediaProjection or AudioRecord creation. */
     suspend fun prepare(request: BusinessInstanceRequest, resources: IResourceScope) {
         val entry = requireEntry(request); val app = context ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
+        if (muteRecoveryPending) throw ServiceAccessException(PluginFailureCode.CleanupIncomplete)
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) throw SecurityException("RECORD_AUDIO consent required")
         synchronized(gate) { if (projection(entry.route) && entry.consent == null) throw SecurityException("Fresh MediaProjection consent required") }
         val mask = (if (microphone(entry.route)) CaptureForegroundRegistry.MICROPHONE else 0) or

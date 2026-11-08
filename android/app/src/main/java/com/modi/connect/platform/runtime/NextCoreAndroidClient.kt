@@ -42,7 +42,7 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     override val pluginCommands get() = context?.let { core().pluginManagement }
     override val hasMediaProjection get() = synchronized(gate) { permissionAccepted && prepared?.let { core().audioClient.isCurrentPrepared(it) } == true }
     override val batteryOptimizationIgnored get() = context?.let { (it.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(it.packageName) } ?: false
-    override val muteRecoveryPending get() = false // Only NextCore-owned capture recovery may populate this; no old-runtime state is imported.
+    override val muteRecoveryPending get() = core().audioCapture.muteRecoveryPending
     override suspend fun initialize(context: IPluginContext) {
         owner = context.instanceId; resources = context.resources; context.resources.defer { release() }
         publish()
