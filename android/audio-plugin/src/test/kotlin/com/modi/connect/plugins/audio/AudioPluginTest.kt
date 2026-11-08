@@ -11,6 +11,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AudioPluginTest {
+    @Test fun `host metrics count real capture encode and send per generation without claiming activity early`() = runBlocking { withTimeout(5000) {
+        val fixture = Fixture(); fixture.load(); val owner = fixture.owner()
+        owner.start(); val request = owner.snapshot.let { BusinessInstanceRequest(it.id, it.scope, it.generation) }
+        assertEquals(0, fixture.plugin.getMetrics(request)!!.sentPackets)
+        fixture.sources.getValue(owner.snapshot.id).pcm.send(ByteArray(1920))
+        fixture.channels.getValue(owner.snapshot.id).sent.receive()
+        val metrics = fixture.plugin.getMetrics(request)!!
+        assertTrue(metrics.capturedFrames > 0); assertTrue(metrics.encodedPackets > 0)
+        while (fixture.plugin.getMetrics(request)!!.sentPackets == 0L) yield()
+        owner.stop(); assertNull(fixture.plugin.getMetrics(request)); owner.start()
+        assertNull(fixture.plugin.getMetrics(request)); owner.stop(); fixture.unload()
+    } }
     @Test fun `declaration describes only the implemented sending direction`() {
         val declaration = AudioPlugin.declaration
         assertEquals(listOf(CapabilityId.parse("business.audio.send")), declaration.providedCapabilities)

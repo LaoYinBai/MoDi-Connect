@@ -37,6 +37,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     internal MoDi.Sessions.BusinessChannelServicesPlugin BusinessChannels { get; }
     internal MoDi.Plugins.Audio.Windows.WindowsAudioServicesPlugin AudioPlatform { get; }
     internal ProductBusinessPlugin AudioClient { get; }
+    internal MoDi.Plugins.Audio.Business.AudioReceiverPlugin AudioRoot { get; }
     private readonly ManagedPluginBackend _plugins;
     internal IPluginImportCommands PluginImports => _plugins.Imports;
     internal IPluginCatalogService PluginCatalog => _plugins.Catalog;
@@ -55,13 +56,14 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
         ConnectionControl = new(Peers, Transports, Connections, SessionControl, protocol, IsCurrentPlugin, Peers.ConfirmInvitationTarget);
         Discovery = new(Peers, Transports.GetDiscoveryProviders, Transports.DiscoverAsync);
         BusinessChannels = new(IsCurrentPlugin, AuthorizeBusinessChannel);
+        AudioRoot = new();
         AudioPlatform = new();
         AudioClient = new(CurrentHost, BusinessChannels, MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id);
         var definitions = new System.Collections.Generic.List<HostPluginDefinition> {
             new(MoDi.Sessions.BusinessChannelServicesPlugin.Declaration, () => BusinessChannels),
             new(ProductBusinessPlugin.Declaration(MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id), () => AudioClient),
             new(MoDi.Plugins.Audio.Windows.WindowsAudioServicesPlugin.Declaration, () => AudioPlatform),
-            new(MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration, () => new MoDi.Plugins.Audio.Business.AudioReceiverPlugin()),
+            new(MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration, () => AudioRoot),
             new(PeerDiscoveryPlugin.Declaration, () => Discovery),
             new(MoDi.Sessions.ConfirmedConnectionDispatcher.Declaration, () => ConnectionControl),
             new(MoDi.Sessions.TransportRuntime.Declaration, () => Transports),

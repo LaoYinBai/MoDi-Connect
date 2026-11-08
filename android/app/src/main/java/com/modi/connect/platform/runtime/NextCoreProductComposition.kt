@@ -34,6 +34,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
             session.peerCapabilities.count { it.capabilityId == requirement.capabilityId && com.modi.connect.runtime.PluginVersionRange.matches(requirement.contractRange, it.contractVersion) } == 1
         }
     }
+    val audioRoot = com.modi.connect.plugins.audio.AudioPlugin()
     val audioCapture: AndroidCaptureOwnerPlugin = AndroidCaptureOwnerPlugin(context) { audioClient }
     val audioPlatform = com.modi.connect.audio.platform.AndroidAudioServicesPlugin(audioCapture::createSource)
     val audioClient: ProductBusinessPlugin = ProductBusinessPlugin({ host }, businessChannels, com.modi.connect.plugins.audio.AudioPlugin.declaration.id,
@@ -49,7 +50,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
         HostPluginDefinition(com.modi.connect.audio.platform.AndroidAudioServicesPlugin.declaration, { audioPlatform }),
         HostPluginDefinition(AndroidCaptureOwnerPlugin.declaration, { audioCapture }),
         HostPluginDefinition(ProductBusinessPlugin.declaration(com.modi.connect.plugins.audio.AudioPlugin.declaration.id, listOf(AndroidCaptureOwnerPlugin.declaration.id)), { audioClient }),
-        HostPluginDefinition(com.modi.connect.plugins.audio.AudioPlugin.declaration, { com.modi.connect.plugins.audio.AudioPlugin() }),
+        HostPluginDefinition(com.modi.connect.plugins.audio.AudioPlugin.declaration, { audioRoot }),
         HostPluginDefinition(PeerDiscoveryPlugin.declaration, { discovery }),
         HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { connectionControl }),
         HostPluginDefinition(TransportRuntime.declaration, { transports }),

@@ -14,6 +14,22 @@ namespace MoDi.Plugins.Audio.Business.Tests;
 
 public sealed class AudioReceiverPluginTests
 {
+    [Fact]
+    public async Task Native_metrics_and_volume_are_exact_generation_and_do_not_claim_data_before_receiving()
+    {
+        await using var fixture = new Fixture(); await fixture.Load(); var a = fixture.Owner(); var b = fixture.Owner();
+        await a.StartAsync(); await b.StartAsync();
+        static BusinessInstanceRequest Request(BusinessInstanceController owner) => new(owner.Snapshot.Id, owner.Snapshot.Scope, owner.Snapshot.Generation);
+        var requestA = Request(a); var requestB = Request(b);
+        Assert.Equal(0, fixture.Plugin.GetMetrics(requestA)!.DecodedFrames);
+        fixture.Plugin.SetVolume(requestA, .25f); Assert.Equal(.25f, fixture.Plugin.GetMetrics(requestA)!.Volume); Assert.Equal(1f, fixture.Plugin.GetMetrics(requestB)!.Volume);
+        await Feed(fixture.Lanes[a.Snapshot.Id]); await fixture.Speakers[a.Snapshot.Id].First.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var metrics = fixture.Plugin.GetMetrics(requestA)!; Assert.True(metrics.ReceivedPackets > 0); Assert.True(metrics.DecodedFrames > 0); Assert.True(double.IsFinite(metrics.Rms));
+        await a.StopAsync(default); Assert.Null(fixture.Plugin.GetMetrics(requestA));
+        await a.StartAsync(); Assert.Throws<ServiceAccessException>(() => fixture.Plugin.SetVolume(requestA, 1f));
+        Assert.Equal(1f, fixture.Plugin.GetMetrics(Request(a))!.Volume);
+        await a.StopAsync(default); await b.StopAsync(default);
+    }
     [Theory]
     [InlineData(1, true, false)]
     [InlineData(2, false, true)]

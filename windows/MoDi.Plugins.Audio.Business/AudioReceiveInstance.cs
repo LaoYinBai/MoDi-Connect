@@ -20,6 +20,10 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
     private IOwnedWork? _receiving, _monitor, _properties;
     private Task? _stopping;
     private BusinessInstanceSnapshot _snapshot;
+    private float _volume = 1f; private int _route; private long _receivedPackets;
+    private AudioRouter? _router;
+    internal AudioReceiveMetrics Metrics { get { lock (_gate) return new(_context.Request, _route, Interlocked.Read(ref _receivedPackets), _pipeline?.DecodedFrames ?? 0, _pipeline?.Rms ?? 0, _volume, _router?.IsCurrentOutputReady == true); } }
+    internal void SetVolume(float value) { lock (_gate) { _volume = value; if (_pipeline != null) _pipeline.Volume = value; } }
     public AudioReceiveInstance(IBusinessContext context, Action<AudioReceiveInstance> stopped)
     {
         _context = context; _stopped = stopped;
@@ -52,17 +56,19 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
             _cableFactory = await _context.Services.AcquireAsync<IAudioOutputFactory>(AudioReceiverPlugin.CableOutput, cancellationToken).ConfigureAwait(false);
             _cable = await _cableFactory.Service.OpenAsync(cancellationToken).ConfigureAwait(false);
             var router = new AudioRouter(_speaker, _cable);
+            lock (_gate) { _router = router; _route = route; }
             var mode = route switch { 1 => AudioRouter.RouteMode.SpeakerOnly, 2 => AudioRouter.RouteMode.MicOnly, 3 => AudioRouter.RouteMode.Both, 4 => AudioRouter.RouteMode.MicOnlySys, _ => throw new InvalidDataException() };
             if (!router.SetMode(mode) || !router.IsCurrentOutputReady) {
                 await channel.UpdateLocalPropertiesAsync(new([new("audio.route-error", "output-unavailable")]), cancellationToken).ConfigureAwait(false);
                 throw new IOException("Audio output unavailable for selected route");
             }
-            var pipeline = new AudioPlaybackPipeline(router, new()); _pipeline = pipeline;
+            var pipeline = new AudioPlaybackPipeline(router, new()); lock (_gate) { pipeline.Volume = _volume; _pipeline = pipeline; }
             var generation = pipeline.Start();
             _receiving = _context.Resources.Run(async token =>
             {
                 await foreach (var message in channel.ReceiveMessagesAsync(token).WithCancellation(token).ConfigureAwait(false))
                 {
+                    Interlocked.Increment(ref _receivedPackets);
                     if (message.Sequence is not { BitWidth: 32 } sequence)
                         throw new NotSupportedException("Audio requires approved 32-bit channel sequence metadata");
                     pipeline.Accept(generation, (uint)sequence.Value, message.Payload);

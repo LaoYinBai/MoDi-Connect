@@ -3,11 +3,20 @@ using MoDi.App.Contracts.Plugins;
 namespace MoDi.Plugins.Audio.Business;
 
 /// <summary>Built-in receiving implementation. Loading creates no channel/device; product composition owns protection policy.</summary>
-public sealed class AudioReceiverPlugin : IPlugin, IBusinessPlugin, IServicePlugin, IBusinessCapability
+public sealed class AudioReceiverPlugin : IPlugin, IBusinessPlugin, IServicePlugin, IBusinessCapability, IAudioReceiveHostControl
 {
     private readonly object _gate = new();
     private readonly HashSet<AudioReceiveInstance> _instances = [];
     private bool _initialized, _releasing;
+    private float _defaultVolume = 1f;
+    private static float Volume(float value) => float.IsFinite(value) ? Math.Clamp(value, 0, 1) : throw new ArgumentOutOfRangeException(nameof(value));
+    public void SetDefaultVolume(float value) { lock (_gate) _defaultVolume = Volume(value); }
+    public void SetVolume(BusinessInstanceRequest request, float value) { lock (_gate) {
+        var instance = _instances.SingleOrDefault(item => item.Snapshot.Id == request.Id && item.Snapshot.Generation == request.Generation && item.Snapshot.Scope == request.Scope)
+            ?? throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        instance.SetVolume(Volume(value));
+    } }
+    public AudioReceiveMetrics? GetMetrics(BusinessInstanceRequest request) { lock (_gate) return _instances.SingleOrDefault(item => item.Snapshot.Id == request.Id && item.Snapshot.Generation == request.Generation && item.Snapshot.Scope == request.Scope)?.Metrics; }
     public static CapabilityId ChannelFactory => CapabilityId.Parse("channel.factory");
     public static CapabilityId ReceiveCapability => CapabilityId.Parse("business.audio.receive");
     public ProvidedService GetContract() => new(ReceiveCapability, "0.1.0");
@@ -39,6 +48,7 @@ public sealed class AudioReceiverPlugin : IPlugin, IBusinessPlugin, IServicePlug
             if (!_initialized || _releasing) throw new InvalidOperationException("Audio root is unavailable");
             if (context.Request.Scope is not BusinessScope.PeerScope) throw new ArgumentException("Receiving audio requires an explicit peer scope");
             var instance = new AudioReceiveInstance(context, child => { lock (_gate) _instances.Remove(child); });
+            instance.SetVolume(_defaultVolume);
             context.Resources.Defer(() => new ValueTask(instance.StopAsync(CancellationToken.None))); _instances.Add(instance);
             return instance;
         }

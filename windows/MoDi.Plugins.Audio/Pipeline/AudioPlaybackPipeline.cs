@@ -17,6 +17,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
     private readonly AudioWatchdog _watchdog;
     private long _generation, _frameCount, _audioPackets, _decoded, _decodeFailed;
     private float _volume = 1f;
+    private double _rms;
     private bool _running, _disposed;
     private Task? _stopping, _completion;
     private Exception? _cleanupFailure;
@@ -35,6 +36,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
         _watchdog.OnTimeout += Timeout;
     }
     public float Volume { get => Volatile.Read(ref _volume); set => Volatile.Write(ref _volume, Math.Clamp(value, 0, 2)); }
+    public double Rms => Volatile.Read(ref _rms);
     public long DecodedFrames => Interlocked.Read(ref _decoded);
     public Task Completion { get { lock (_state) return _completion ?? Task.CompletedTask; } }
     public bool IsCurrent(long generation) { lock (_state) return _running && _generation == generation; }
@@ -51,7 +53,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
                 if (_cleanupFailure != null || _stopping is { IsCompleted: false }) throw new InvalidOperationException("Audio cleanup has not completed");
                 if (_running) return _generation;
                 _stopping = null; _completion = null; _generation = checked(_generation + 1); generation = _generation;
-                _frameCount = 0; _decoder.ResetTracking(); _buffer.Reset(); _frames.Reset();
+                _frameCount = 0; Volatile.Write(ref _rms, 0); _decoder.ResetTracking(); _buffer.Reset(); _frames.Reset();
             }
             try
             {
@@ -86,6 +88,8 @@ public sealed class AudioPlaybackPipeline : IDisposable
             if (fec.HasValue) { var recovered = _decoder.DecodeFec(bytes, Volume); if (recovered != null) _buffer.Push(fec.Value, recovered); }
             var pcm = _decoder.Decode(bytes, Volume);
             if (pcm == null) { Interlocked.Increment(ref _decodeFailed); return false; }
+            double sum = 0; foreach (var sample in pcm) sum += (double)sample * sample;
+            Volatile.Write(ref _rms, pcm.Length == 0 ? 0 : Math.Sqrt(sum / pcm.Length));
             Interlocked.Increment(ref _decoded); _buffer.Push(sequence, pcm);
             first = _frameCount == 0; _frameCount++; length = pcm.Length;
         }
