@@ -15,10 +15,10 @@ internal sealed partial class NextCoreProductComposition
     internal MoDi.Transports.Bluetooth.BluetoothTransportPlugin? NativeBluetooth { get; private set; }
     internal MoDi.Transports.P2p.Windows.WindowsP2pTransportPlugin? NativeP2p { get; private set; }
     // Explicit native composition; Open(profile) remains a platform-free SDK/test composition, not a fallback.
-    internal static NextCoreProductComposition OpenNative(string ownedProfileRoot)
+    internal static NextCoreProductComposition OpenNative(string ownedProfileRoot, IEnumerable<HostPluginDefinition>? productDefinitions = null)
     {
         var state = MoDi.State.NextCoreStateStore.Open(ownedProfileRoot);
-        try { return new(state, ownedProfileRoot, nativePlatform: true); } catch { state.Dispose(); throw; }
+        try { return new(state, ownedProfileRoot, nativePlatform: true, productDefinitions: productDefinitions); } catch { state.Dispose(); throw; }
     }
     private IEnumerable<HostPluginDefinition> CreatePlatformTransportDefinitions(string profile)
     {

@@ -45,7 +45,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     internal PluginCompanionCoordinator PluginCompanionControl => _plugins.Companions;
     internal PluginCompanionExchange PluginCompanionExchange => _plugins.CompanionExchange;
 
-    private NextCoreProductComposition(NextCoreStateStore state, string profile, bool nativePlatform = false)
+    private NextCoreProductComposition(NextCoreStateStore state, string profile, bool nativePlatform = false, System.Collections.Generic.IEnumerable<HostPluginDefinition>? productDefinitions = null)
     {
         State = state; LocalPeer = PeerId.Parse(state.GetSnapshot().LocalPeer);
         Peers = new PeerDirectory(memory: new StatePeerMemoryStore(state));
@@ -73,6 +73,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
             new(PluginDataPlugin.Declaration, () => new PluginDataPlugin(id => OwnedDataPath(id, profile))),
         };
         if (nativePlatform) definitions.AddRange(CreatePlatformTransportDefinitions(profile));
+        if (productDefinitions != null) definitions.AddRange(productDefinitions);
         Host = new PluginRuntimeHost(definitions);
         _plugins = new ManagedPluginBackend(profile, Host, Protocol, Transports);
     }

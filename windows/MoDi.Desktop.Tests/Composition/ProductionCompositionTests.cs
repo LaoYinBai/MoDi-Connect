@@ -11,6 +11,28 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class ProductionCompositionTests
 {
     [Fact]
+    public async Task Real_production_factory_owns_one_protected_NextCore_host_and_missing_protocol_does_not_prevent_local_ui()
+    {
+        using var temp = TempDirectory.Create();
+        using var composition = await ProductionComposition.CreateAsync(new ProductionHostContext(() => null, () => null, "https://modiconnect.cn") { ProfileRootOverride = temp.Path }, default);
+        Assert.Contains(composition.ApplicationHost.Declarations, entry => entry.Id.Value == "core.peers");
+        await composition.InitializeBackendAsync(default);
+        Assert.True(composition.KernelBootstrapped);
+        Assert.Contains(composition.ApplicationHost.Snapshots, entry => entry.Id.Value == "builtin.business.audio" && entry.Protected);
+        Assert.Contains(composition.ApplicationHost.Snapshots, entry => entry.Id.Value == "builtin.transport.lan" && entry.Protected);
+        Assert.True(composition.Plugins.Snapshot.CanImportExternal);
+        Assert.Equal(MoDi.App.Contracts.ReceiverState.Idle, composition.Receiver.Snapshot.State);
+        Assert.NotNull(composition.Receiver.Snapshot.ErrorCode);
+        Assert.False((await composition.Pairing.RefreshQrAsync(default)).IsSuccess);
+        Assert.Empty(composition.Pairing.Snapshot.QrPng.ToArray());
+        Assert.False((await composition.Pairing.ConnectAsync("not-a-target", default)).IsSuccess);
+        Assert.True((await composition.UiServices.Audio.SetVolumeAsync(.35, default)).IsSuccess);
+        Assert.Equal(.35, composition.UiServices.Audio.Snapshot.Volume);
+        Assert.Contains(composition.ApplicationHost.Snapshots, entry => entry.Id.Value == "builtin.ui.avalonia" && entry.Protected);
+        await composition.ShutdownAsync(default);
+    }
+
+    [Fact]
     public async Task Selected_ui_is_activated_by_host_without_creating_official_pages_or_owning_backend()
     {
         using var temp = TempDirectory.Create();

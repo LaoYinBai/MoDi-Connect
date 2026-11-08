@@ -38,14 +38,15 @@ public sealed class ProductionComposition : IDisposable
     private AppShellViewModel? _shell;
     private readonly object _initializationGate = new();
     private Task<OperationResult>? _backendInitialization;
-    private readonly PluginRuntimeHost _kernel = new([]);
+    private readonly PluginRuntimeHost _kernel;
+    private readonly NextCoreProductComposition? _product;
     private readonly AvaloniaUiPluginRegistration _uiRegistration;
     private IAvaloniaUiPlugin? _uiPlugin;
     private Task? _shutdownTask;
     private bool _uiMounted;
 
     private ProductionComposition(
-        IReceiverRuntime runtime,
+        IReceiverRuntime? runtime,
         ILocalAddressResolver localAddressResolver,
         IRegistryStore registryStore,
         ApplicationDataPaths paths,
@@ -63,13 +64,15 @@ public sealed class ProductionComposition : IDisposable
         IAppearanceService? appearanceOverride,
         IMarkdownContentProvider? markdownOverride,
         ILogExportService? logExportOverride,
-        IPluginCatalogService? pluginCatalogOverride, AvaloniaUiPluginRegistration? uiRegistration = null)
+        IPluginCatalogService? pluginCatalogOverride, AvaloniaUiPluginRegistration? uiRegistration = null,
+        NextCoreProductComposition? product = null, NextCoreWindowsClient? client = null)
     {
         _receiverOwner = receiverOwner;
-        Receiver = new ReceiverStatusAdapter(runtime);
-        Pairing = new PairingAdapter(runtime, timeProvider, payload => QrCodeHelper.GeneratePng(payload));
-        Audio = new AudioSettingsAdapter(runtime);
-        Network = new NetworkStatusAdapter(runtime, localAddressResolver);
+        _product = product; _kernel = product?.Host ?? new([]);
+        Receiver = client is not null ? client : new ReceiverStatusAdapter(runtime!);
+        Pairing = client is not null ? client : new PairingAdapter(runtime!, timeProvider, payload => QrCodeHelper.GeneratePng(payload));
+        Audio = client is not null ? client : new AudioSettingsAdapter(runtime!);
+        Network = client is not null ? client.Network : new NetworkStatusAdapter(runtime!, localAddressResolver);
         Appearance = appearanceOverride ?? storedAppearance;
         ImageSelection = imageSelection;
         Startup = startupOverride ?? new WindowsStartupService(registryStore, executablePath);
@@ -83,20 +86,20 @@ public sealed class ProductionComposition : IDisposable
         Clipboard = clipboard;
 
         AudioFeature = new BuiltInAudioFeature();
-        Plugins = pluginCatalogOverride ?? new BuiltInFeatureCatalogService([AudioFeature], ApplicationVersion());
+        Plugins = pluginCatalogOverride ?? product?.PluginCatalog ?? new BuiltInFeatureCatalogService([AudioFeature], ApplicationVersion());
 
         UiServices = new AvaloniaUiBackend(Receiver, Pairing, Audio, Network, Appearance, ImageSelection, Startup,
             PersonalizationReset, Logs, Markdown, ExternalNavigation, Clipboard, Plugins, [AudioFeature],
             ApplicationVersion(), timeProvider, onboardingService);
         _uiRegistration = uiRegistration ?? new(OfficialUiPlugin.Declaration, () => new OfficialUiPlugin());
-        _kernel.RegisterExternal(new(_uiRegistration.Manifest, () =>
+        if (product == null) _kernel.RegisterExternal(new(_uiRegistration.Manifest, () =>
             _uiPlugin = _uiRegistration.Create() ?? throw new InvalidOperationException("UI factory returned null")));
     }
 
-    public ReceiverStatusAdapter Receiver { get; }
-    public PairingAdapter Pairing { get; }
-    public AudioSettingsAdapter Audio { get; }
-    public NetworkStatusAdapter Network { get; }
+    public IReceiverStatusSource Receiver { get; }
+    public IPairingService Pairing { get; }
+    public IAudioSettingsCommands Audio { get; }
+    public IStateSource<NetworkStatusSnapshot> Network { get; }
     public IStartupService Startup { get; }
     public IAppearanceService Appearance { get; }
     public IImageSelectionService ImageSelection { get; }
@@ -110,6 +113,7 @@ public sealed class ProductionComposition : IDisposable
     public IAvaloniaUiBackend UiServices { get; }
     internal bool IsPresentationCreated => _shell != null;
     internal bool KernelBootstrapped => _kernel.CoreBootstrapSucceeded;
+    internal PluginRuntimeHost ApplicationHost => _kernel;
     // Compatibility entry until the window host migrates to IAvaloniaUiPlugin.
     public AppShellViewModel Shell => _shell ??= OfficialUiComposition.Create(UiServices);
 
@@ -118,8 +122,11 @@ public sealed class ProductionComposition : IDisposable
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(hostContext);
-        var controller = new ReceiverController(new ReceiverLinkRuntime(new LinkManager()));
-        var paths = ApplicationDataPaths.CreateDefault();
+        ProductionComposition? composition = null; NextCoreProductComposition? product = null;
+        var presentationContext = SynchronizationContext.Current;
+        var client = new NextCoreWindowsClient(() => product!, presentationContext);
+        var registration = hostContext.UiPlugin ?? new(OfficialUiPlugin.Declaration, () => new OfficialUiPlugin());
+        var paths = hostContext.ProfileRootOverride is { } profile ? new ApplicationDataPaths(profile) : ApplicationDataPaths.CreateDefault();
         var destinations = BuildDestinations(hostContext.CommunityWebsiteUrl);
         var externalNavigation = new WindowsExternalNavigationService(destinations);
         var executablePath = Environment.ProcessPath
@@ -132,8 +139,11 @@ public sealed class ProductionComposition : IDisposable
             paths,
             TimeProvider.System,
             cancellationToken).ConfigureAwait(false);
-        return new ProductionComposition(
-            new ReceiverRuntime(controller),
+        product = NextCoreProductComposition.OpenNative(paths.RootDirectory, [
+            new(NextCoreWindowsClient.Declaration, () => client),
+            new(registration.Manifest, () => composition!._uiPlugin = registration.Create())]);
+        composition = new ProductionComposition(
+            null,
             new LocalAddressResolver(),
             new RegistryStore(),
             paths,
@@ -146,12 +156,13 @@ public sealed class ProductionComposition : IDisposable
             TimeProvider.System,
             executablePath,
             hostContext.CommunityWebsiteUrl,
-            controller,
+            null,
             startupOverride: null,
             appearanceOverride: null,
             markdownOverride: null,
             logExportOverride: null,
-            pluginCatalogOverride: null, uiRegistration: hostContext.UiPlugin);
+            pluginCatalogOverride: null, uiRegistration: registration, product: product, client: client);
+        return composition;
     }
 
     internal static ProductionComposition CreateForTest(TestProductionDependencies dependencies)
@@ -194,13 +205,14 @@ public sealed class ProductionComposition : IDisposable
     }
     private async Task<OperationResult> InitializeBackendCoreAsync(CancellationToken token)
     {
-        await _kernel.InitializeAsync().WaitAsync(token).ConfigureAwait(false);
+        if (_product != null) await _product.InitializeAsync(token).ConfigureAwait(false);
+        else await _kernel.InitializeAsync().WaitAsync(token).ConfigureAwait(false);
         return await Receiver.InitializeAsync(token).ConfigureAwait(false);
     }
     public async Task<IAvaloniaUiAttachment> MountUiAsync(Avalonia.Application application, CancellationToken token)
     {
-        await _kernel.InitializeAsync().WaitAsync(token);
-        await _kernel.ActivateExternalAsync(_uiRegistration.Manifest.Id).WaitAsync(token);
+        await InitializeBackendAsync(token);
+        if (_product == null) await _kernel.ActivateExternalAsync(_uiRegistration.Manifest.Id).WaitAsync(token);
         token.ThrowIfCancellationRequested();
         var attachment = (_uiPlugin ?? throw new InvalidOperationException("Selected UI not activated")).Mount(application, UiServices); _uiMounted = true; return attachment;
     }
@@ -224,7 +236,7 @@ public sealed class ProductionComposition : IDisposable
     {
         var errors = new List<Exception>();
         try { await ui.ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
-        try { await _kernel.ShutdownAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
+        try { if (_product != null) await _product.ShutdownAsync(default).ConfigureAwait(false); else await _kernel.ShutdownAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
         if (_backendInitialization != null)
         {
             try { await _backendInitialization.ConfigureAwait(false); }
@@ -235,9 +247,9 @@ public sealed class ProductionComposition : IDisposable
         MoDi.Core.Infrastructure.Log.I("Shutdown", "Production composition teardown started");
         try { _shell?.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Shell disposed");
-        try { Network.Dispose(); } catch (Exception error) { errors.Add(error); }
+        try { (Network as IDisposable)?.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Network disposed");
-        try { Audio.Dispose(); } catch (Exception error) { errors.Add(error); }
+        try { (Audio as IDisposable)?.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Audio disposed");
         try { Pairing.Dispose(); } catch (Exception error) { errors.Add(error); }
         MoDi.Core.Infrastructure.Log.D("Shutdown", "Pairing disposed");

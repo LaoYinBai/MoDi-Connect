@@ -23,9 +23,8 @@ public sealed class ReceiverOrchestrationBoundaryTests
         var composition = File.ReadAllText(RepositoryLayout.Resolve(
             "windows/MoDi.Desktop/Composition/ProductionComposition.cs"));
 
-        Assert.Contains(
-            "new ReceiverController(new ReceiverLinkRuntime(new LinkManager()))",
-            composition,
-            StringComparison.Ordinal);
+        Assert.DoesNotContain("new ReceiverController", composition, StringComparison.Ordinal);
+        Assert.DoesNotContain("new ReceiverLinkRuntime", composition, StringComparison.Ordinal);
+        Assert.Contains("NextCoreProductComposition.OpenNative", composition, StringComparison.Ordinal);
     }
 }

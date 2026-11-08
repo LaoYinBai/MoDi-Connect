@@ -10,4 +10,5 @@ public sealed record ProductionHostContext(
     string? CommunityWebsiteUrl)
 {
     public MoDi.Ui.Avalonia.AvaloniaUiPluginRegistration? UiPlugin { get; init; }
+    internal string? ProfileRootOverride { get; init; }
 }
