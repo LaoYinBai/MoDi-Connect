@@ -17,7 +17,10 @@ the common SDK's `plugin-api.props`, not App Version/Build. It is not a publishe
 | `pluginCatalog.snapshots` | `IPluginCatalogView`, read-only lifecycle/risk/dependency presentation. Default reports external management unavailable; no package execution/installation consent is granted |
 | `currentStartRequest`, `selectLink`, `selectLanDevice` | Explicit selection and generation correlation; an observed endpoint is not a trusted peer |
 | `requestStart`, `selectPipeline`, `stopStreaming` | Existing selected audio business commands, not a global transport close |
-| `applyP2pPair` | Submit scanned candidate data to backend validation; do not log complete QR token/password |
+| `prepareStart(request)` | Await the exact authenticated target and business preparation before showing capture consent; false means no capture may start |
+| `applyInvitation(presentation)` | Forward opaque scanned text to the approved protocol; do not parse identity or wire fields in UI |
+| `applyP2pPair` | Historical DTO entry, rejected by NextCore; Core1.0 QR data is not compatible |
+| `pluginImports` / `pluginCommands` | Selected trusted UI receives actual review/confirm/management commands; defaults are absent, not fake success |
 | `setPermissionRequesting`, `cancelPermissionRequest`, `reportError` | Report UI permission results/status; does not acquire a native permission or projection |
 | `setStreamVolume`, hardware-volume commands | Request audio settings changes through backend policy |
 | Pairing/reset/disconnect/diagnostic commands | Existing explicit user operations; handle backend failures and avoid running them as discovery probes |
@@ -57,3 +60,17 @@ objects or backend lifetime methods to a UI implementation.
 
 Build from `android/`: `gradlew.bat --offline :ui-client-contracts:build`.
 Current application consumer checks: `:app:testDebugUnitTest --tests '*UiClientContractTest'`.
+
+## Current product takeover (candidate API 0.1.22)
+
+The Android Application now creates the sole NextCore product host. The official sender client and selected UI
+are protected product definitions in that host. Activity recreation remounts only the UI surface.
+Before native capture: select the desired pipeline, await `prepareStart(currentStartRequest())`, then request
+permissions through `IAndroidUiPlatform`. Return the exact `ProjectionUiRequest` object; capture consent is
+one-shot and bound to a business ID/generation. The UI does not start a foreground service or acquire a
+MediaProjection. Native capture does that after consent. On success call `requestStart(currentStartRequest())`.
+Switching a running pipeline uses awaited Stop/Prepare/consent/Start. `stopStreaming` stops only audio;
+it does not close another plugin's shared Session/connection.
+
+The approved 0.1.1 protocol deliberately rejects NextCore invitations/authentication/Channels. Local
+management can start, but there is no old QR/HELLO fallback and no real cross-device readiness claim.

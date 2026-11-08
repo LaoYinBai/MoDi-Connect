@@ -8,6 +8,12 @@ import kotlinx.coroutines.flow.StateFlow
 /** Current single-active client presentation profile. Borrowed commands/state only: no host lifecycle,
  * native capture authorization, concrete link manager or protocol implementation is granted to a UI. */
 interface IClientUiBackend {
+    val pluginImports: com.modi.connect.core.plugins.IPluginImportCommands? get() = null
+    val pluginCommands: com.modi.connect.core.plugins.IPluginManagementCommands? get() = null
+    /** Prepare an exact authenticated target before requesting native capture consent. */
+    suspend fun prepareStart(request: LinkStartRequest): Boolean = true
+    /** Pass an opaque scanned presentation to the approved protocol; UI never parses wire identity. */
+    suspend fun applyInvitation(presentation: String) { reportError("当前后端不支持连接邀请") }
     val audioStates: StateFlow<AudioUiState>
     val pluginCatalog: IPluginCatalogView get() = UnavailablePluginCatalogView
     val hasMediaProjection: Boolean

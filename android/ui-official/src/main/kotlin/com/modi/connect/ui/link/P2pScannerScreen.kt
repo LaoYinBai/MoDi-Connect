@@ -78,7 +78,7 @@ fun parseMoDiQr(content: String): MoDiQrCode? {
 
 @Composable
 fun P2pScannerScreen(
-    onScanned: (MoDiQrCode) -> Unit,
+    onScanned: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -142,12 +142,11 @@ fun P2pScannerScreen(
                                 if (!owner.beginFrame()) { imageProxy.close(); return@setAnalyzer }
                                 processFrame(imageProxy, scanner, owner::endFrame) { raw ->
                                     if (!owner.isActive || hasScanned || raw == null) return@processFrame
-                                    val parsed = parseMoDiQr(raw)
-                                    if (parsed == null) {
+                                    if (raw.isBlank() || raw.toByteArray(Charsets.UTF_8).size > 65536) {
                                         hintText = "二维码无效，请扫描万能链路配对码"
                                     } else {
                                         hasScanned = true
-                                        onScanned(parsed)
+                                        onScanned(raw)
                                     }
                                 }
                             }

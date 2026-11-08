@@ -316,7 +316,7 @@ fun TestUI() {
                 scope.launch {
                     val needProj = capMode != AudioPipeline.MODE_MIC
                     linkManager.connect(LinkType.WIFI_DIRECT, LinkParams(
-                        token = qr.token, deviceName = qr.deviceName, route = route, proj = if (needProj) proj else null
+                        token = com.modi.connect.ui.link.parseMoDiQr(qr)?.token ?: return@launch, deviceName = com.modi.connect.ui.link.parseMoDiQr(qr)?.deviceName ?: return@launch, route = route, proj = if (needProj) proj else null
                     ))
                 }
             },

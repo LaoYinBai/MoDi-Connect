@@ -23,6 +23,14 @@ public sealed class ProductionTakeoverBoundaryTests
 
     [Theory]
     [InlineData("android/app/src/main/java/com/modi/connect/MoDiApplication.kt")]
-    public void Live_legacy_entry_is_diagnosed_until_the_C08_takeover(string path) =>
-        Assert.NotEmpty(NextCoreDependencyPolicy.Violations("ProductionRoot", File.ReadAllText(RepositoryLayout.Resolve(path))));
+    public void Android_production_entry_no_longer_constructs_legacy_orchestrators(string path) =>
+        Assert.Empty(NextCoreDependencyPolicy.Violations("ProductionRoot", File.ReadAllText(RepositoryLayout.Resolve(path))));
+
+    [Fact]
+    public void Android_audio_stop_does_not_close_the_core_session_shared_by_other_businesses()
+    {
+        var source = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/platform/runtime/NextCoreAndroidClient.kt"));
+        var stop = source.Split("private suspend fun stopOwned()", StringSplitOptions.None)[1].Split("override fun setStreamVolume", StringSplitOptions.None)[0];
+        Assert.DoesNotContain("session?.close()", stop);
+    }
 }

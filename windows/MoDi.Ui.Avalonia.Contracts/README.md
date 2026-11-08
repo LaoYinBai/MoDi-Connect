@@ -47,8 +47,8 @@ backend.Receiver.SnapshotChanged -= Update;
 
 Use cancellation tokens for user commands, surface `OperationResult` failures, and keep window/page
 state separate from backend state. Unmount/rebuild must dispose only UI subscriptions/tasks/resources.
-Current backend façades still bridge the compatibility backend; this profile grants no new wire,
-authentication or multi-channel support.
+The production façade is now backed by the sole NextCore product host. Missing approved protocol
+capabilities are shown explicitly; the UI profile itself does not supply wire/authentication support.
 
 ## UI plugin and mount lifetime
 
@@ -110,3 +110,11 @@ rollback retain existing host-side update policy; the extension is not direct Ru
 credential/loader access. Native host acknowledges the existing update health pipe before invoking
 the startup-check hook, so network checks cannot delay health acknowledgement. This optional profile
 does not imply a stable public package, arbitrary dynamic UI loading or protocol readiness.
+
+## Candidate 0.1.22 management ports
+
+`PluginImports` and `PluginCompanions` are optional controls granted only to the selected trusted UI.
+Review a local package or GitHub/npm source, show the actual review and obtain user confirmation bound
+to its request/hash, then call confirm. No npm scripts run and review never proves a security sandbox.
+`Plugins` provides the actual host-enforced enable/uninstall/lifecycle/risk catalog. An ordinary plugin
+does not acquire these controls by claiming a UI role. No control grants application shutdown ownership.

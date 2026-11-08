@@ -21,6 +21,8 @@ public sealed class ProductionCompositionTests
         Assert.Contains(composition.ApplicationHost.Snapshots, entry => entry.Id.Value == "builtin.business.audio" && entry.Protected);
         Assert.Contains(composition.ApplicationHost.Snapshots, entry => entry.Id.Value == "builtin.transport.lan" && entry.Protected);
         Assert.True(composition.Plugins.Snapshot.CanImportExternal);
+        Assert.NotNull(composition.UiServices.PluginImports);
+        Assert.NotNull(composition.UiServices.PluginCompanions);
         Assert.Equal(MoDi.App.Contracts.ReceiverState.Idle, composition.Receiver.Snapshot.State);
         Assert.NotNull(composition.Receiver.Snapshot.ErrorCode);
         Assert.False((await composition.Pairing.RefreshQrAsync(default)).IsSuccess);

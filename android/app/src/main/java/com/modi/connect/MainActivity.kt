@@ -35,10 +35,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val process = application as MoDiApplication
-        runtime = process.uiBackend
         lifecycleScope.launch {
             try {
                 val surface = process.mountUi()
+                runtime = process.uiBackend
                 setContent { surface.Content() }
             } catch (cancelled: CancellationException) {
                 throw cancelled

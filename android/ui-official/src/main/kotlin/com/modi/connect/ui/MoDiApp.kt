@@ -211,6 +211,11 @@ fun MoDiApp(backend: IClientUiBackend, platform: IAndroidUiPlatform) {
             return@LaunchedEffect
         }
 
+        backend.selectPipeline(action.route)
+        if (!backend.prepareStart(backend.currentStartRequest())) {
+            pendingAudioAction = null
+            return@LaunchedEffect
+        }
         when (option.nextPermission(hasMicrophonePermission, backend.hasMediaProjection)) {
             PermissionRequirement.MICROPHONE -> {
                 permissionRequestInFlight = true
@@ -244,8 +249,8 @@ fun MoDiApp(backend: IClientUiBackend, platform: IAndroidUiPlatform) {
                 backend.setPermissionRequesting(false)
                 backend.selectPipeline(action.route)
                 when (action) {
-                    is PendingAudioAction.Start -> backend.requestStart(action.request)
-                    is PendingAudioAction.Switch -> Unit
+                    is PendingAudioAction.Start -> backend.requestStart(backend.currentStartRequest())
+                    is PendingAudioAction.Switch -> backend.requestStart(backend.currentStartRequest())
                 }
             }
         }
@@ -432,7 +437,7 @@ fun MoDiApp(backend: IClientUiBackend, platform: IAndroidUiPlatform) {
         P2pScannerScreen(
             onScanned = { qr ->
                 showP2pScanner = false
-                scope.launch { backend.applyP2pPair(qr) }
+                scope.launch { backend.applyInvitation(qr) }
             },
             onDismiss = { showP2pScanner = false }
         )

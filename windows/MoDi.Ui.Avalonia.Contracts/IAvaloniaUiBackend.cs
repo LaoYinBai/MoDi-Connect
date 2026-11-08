@@ -20,6 +20,8 @@ public interface IAvaloniaUiBackend
     IExternalNavigationService Navigation { get; }
     IClipboardService Clipboard { get; }
     IPluginCatalogService Plugins { get; }
+    MoDi.App.Contracts.Plugins.IPluginImportCommands? PluginImports => null;
+    MoDi.App.Contracts.Plugins.IPluginCompanionCommands? PluginCompanions => null;
     IReadOnlyList<IBuiltInFeature> Features { get; }
     string ProductVersion { get; }
     TimeProvider Clock { get; }

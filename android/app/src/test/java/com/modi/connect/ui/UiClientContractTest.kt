@@ -6,7 +6,7 @@ import org.junit.Test
 
 class UiClientContractTest {
     @Test fun `existing backend is an actual consumer of the public UI contract`() {
-        assertTrue(IClientUiBackend::class.java.isAssignableFrom(com.modi.connect.ui.runtime.MoDiRuntime::class.java))
+        assertTrue(IClientUiBackend::class.java.isAssignableFrom(com.modi.connect.platform.runtime.NextCoreAndroidClient::class.java))
     }
     @Test fun `client UI backend grants commands and snapshots but not host lifecycle`() {
         val methods = IClientUiBackend::class.java.methods.map { it.name }

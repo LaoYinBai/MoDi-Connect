@@ -4,48 +4,42 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
-import androidx.core.content.ContextCompat
-import com.modi.connect.MediaProjectionService
-import com.modi.connect.ui.android.IAndroidUiPlatform
-import com.modi.connect.ui.android.ProjectionUiRequest
+import com.modi.connect.platform.runtime.NextCoreAndroidClient
+import com.modi.connect.audio.platform.ProjectionPermissionRequest
+import com.modi.connect.core.plugins.BusinessInstanceRequest
+import com.modi.connect.ui.android.*
 import com.modi.connect.ui.runtime.LinkStartRequest
-import com.modi.connect.ui.runtime.MoDiRuntime
+import java.util.IdentityHashMap
 
-/** Native permission/foreground bridge for the compatibility backend, not a new wire authorization. */
-internal class AndroidUiPlatform(private val context: Context, private val backend: MoDiRuntime) : IAndroidUiPlatform {
-    private val requests = ProjectionRequestRegistry<ProjectionUiRequest>()
+/** UI launches consent only. Capture owner starts FGS and acquires projection after exact consent. */
+internal class AndroidUiPlatform(private val context: Context, private val backend: NextCoreAndroidClient) : IAndroidUiPlatform {
+    private data class Pending(val target: LinkStartRequest, val business: BusinessInstanceRequest, val permission: ProjectionPermissionRequest)
+    private val pending = IdentityHashMap<ProjectionUiRequest, Pending>()
     @Suppress("DEPRECATION")
     override val productVersion: String get() = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "未知版本"
     @Synchronized override fun createProjectionRequest(target: LinkStartRequest): ProjectionUiRequest {
-        check(target == backend.currentStartRequest()) { "Capture target changed" }
-        check(!requests.hasPending()) { "A capture permission request is already pending" }
-        val manager = context.getSystemService(MediaProjectionManager::class.java)
-        val request = ProjectionUiRequest(manager.createScreenCaptureIntent())
-        ContextCompat.startForegroundService(context, Intent(context, MediaProjectionService::class.java))
-        requests.register(request, target); return request
+        check(pending.isEmpty()) { "A capture permission request is already pending" }
+        val business = backend.preparedRequest(target)
+        val permission = backendProjection(business)
+        val request = ProjectionUiRequest(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+        pending[request] = Pending(target, business, permission)
+        return request
     }
+    private fun backendProjection(request: BusinessInstanceRequest) = backend.createProjectionRequest(request)
     @Synchronized override fun completeProjectionRequest(request: ProjectionUiRequest, resultCode: Int, data: Intent?): Boolean {
-        val target = requests.take(request) ?: return false
-        if (target != backend.currentStartRequest() || resultCode != Activity.RESULT_OK || data == null) {
-            stopOwnPreparation(); return false
+        val call = pending.remove(request) ?: return false
+        if (resultCode != Activity.RESULT_OK || data == null || call.target != backend.currentStartRequest()) {
+            backend.cancelPreparedProjection(call.target, call.business, "已取消系统音频授权"); return false
         }
-        // Consume before the native call: an exception cannot make the same consent reusable.
-        try {
-            val projection = context.getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
-            if (projection == null) {
-                stopOwnPreparation()
-                return false
-            }
-            backend.setMediaProjection(projection); return true
-        } catch (error: Exception) {
-            stopOwnPreparation()
-            throw error
-        }
+        backend.acceptProjection(call.target, call.business, call.permission, resultCode, data)
+        return true
     }
     @Synchronized override fun cancelProjectionRequest(request: ProjectionUiRequest) {
-        if (requests.cancel(request)) stopOwnPreparation()
+        pending.remove(request)?.let { backend.cancelPreparedProjection(it.target, it.business, "已取消系统音频授权") }
     }
-    private fun stopOwnPreparation() { if (!backend.hasMediaProjection) context.stopService(Intent(context, MediaProjectionService::class.java)) }
-    override fun openKeepAliveSettings() = backend.openKeepAliveSettings()
-    override fun shareDiagnostics() = backend.shareDiagnostics()
+    override fun openKeepAliveSettings(): String = if (com.modi.connect.ui.settings.BatteryOptimizationController(context).openOemSettings()) "已打开后台运行设置" else "请在系统设置中允许墨堤后台运行"
+    override fun shareDiagnostics() {
+        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "墨堤诊断信息").putExtra(Intent.EXTRA_TEXT, backend.diagnosticsText())
+        context.startActivity(Intent.createChooser(intent, "导出诊断信息").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 }

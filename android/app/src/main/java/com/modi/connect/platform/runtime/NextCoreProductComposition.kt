@@ -14,7 +14,7 @@ import java.io.File
 /** Trusted native composition, outside the generic kernel. C01 owns real Peer/Session roots;
  * remaining plugins are assembled in subsequent takeover slices before production adoption.
  * open performs profile I/O; the native startup owner must call it off the UI dispatcher. */
-internal class NextCoreProductComposition private constructor(val state: NextCoreStateStore, profile: File, context: Context?) {
+internal class NextCoreProductComposition private constructor(val state: NextCoreStateStore, profile: File, context: Context?, productDefinitions: List<HostPluginDefinition> = emptyList()) {
     val localPeer = PeerId.parse(state.getSnapshot().localPeer)
     val peers = PeerDirectory(StatePeerMemoryStore(state))
     val sessions = SessionRegistry(localPeer)
@@ -73,7 +73,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     }, nativeP2p?.let { p2p ->
         val declaration = com.modi.connect.transports.p2p.P2pTransportPlugin.declaration
         HostPluginDefinition(declaration, { p2p }, attachNative = { plugin, resources -> transports.attach(declaration, plugin, resources) })
-    }))
+    }) + productDefinitions)
     private val gate = Any()
     private val plugins = context?.let { AndroidPluginBackend(it, profile, host, protocol, transports) }
     val pluginImports get() = checkNotNull(plugins) { "Native Context is required for DEX management" }.imports
@@ -119,16 +119,16 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     }
     companion object {
         /** Headless core composition for JVM consumers; it cannot expose Android DEX management. */
-        fun open(ownedProfileRoot: File): NextCoreProductComposition = openCore(ownedProfileRoot, null)
-        fun open(context: Context, ownedProfileRoot: File): NextCoreProductComposition {
+        fun open(ownedProfileRoot: File, productDefinitions: List<HostPluginDefinition> = emptyList()): NextCoreProductComposition = openCore(ownedProfileRoot, null, productDefinitions)
+        fun open(context: Context, ownedProfileRoot: File, productDefinitions: List<HostPluginDefinition> = emptyList()): NextCoreProductComposition {
             require(ownedProfileRoot.isAbsolute && !java.nio.file.Files.isSymbolicLink(ownedProfileRoot.toPath()))
             // Android's framework-owned /data/user/0 alias is resolved by the trusted native
             // entrypoint, before stricter no-link checks below the owned profile begin.
-            return openCore(ownedProfileRoot.canonicalFile, context.applicationContext)
+            return openCore(ownedProfileRoot.canonicalFile, context.applicationContext, productDefinitions)
         }
-        private fun openCore(ownedProfileRoot: File, context: Context?): NextCoreProductComposition {
+        private fun openCore(ownedProfileRoot: File, context: Context?, productDefinitions: List<HostPluginDefinition>): NextCoreProductComposition {
             val state = NextCoreStateStore.open(ownedProfileRoot)
-            return try { NextCoreProductComposition(state, ownedProfileRoot, context) } catch (error: Throwable) { state.close(); throw error }
+            return try { NextCoreProductComposition(state, ownedProfileRoot, context, productDefinitions) } catch (error: Throwable) { state.close(); throw error }
         }
     }
 }
