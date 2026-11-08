@@ -1,6 +1,7 @@
 package com.modi.connect.platform.runtime
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.file.Files
@@ -11,6 +12,23 @@ import com.modi.connect.core.sessions.ISessionDirectory
 import com.modi.connect.runtime.HostPluginDefinition
 
 class NextCoreProductCompositionTest {
+    @Test fun `shutdown cancels initializing plugin before joining product initialization`() = runBlocking {
+        val directory = Files.createTempDirectory("nextcore-product-shutdown").toFile()
+        val product = NextCoreProductComposition.open(directory)
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val manifest = PluginManifest(id = PluginId.parse("test.cancel-start"), publisher = "test", version = "0.1.0", apiRange = "*", roles = listOf(PluginRole.CoreService))
+        val plugin = object : IPlugin {
+            override suspend fun initialize(context: IPluginContext) { entered.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+            override suspend fun release() { }
+        }
+        product.host.registerExternal(HostPluginDefinition(manifest, { plugin }), activateAtStartup = true)
+        val initialization = kotlinx.coroutines.CoroutineScope(coroutineContext).async { product.initialize() }
+        kotlinx.coroutines.withTimeout(3000) { entered.await() }
+        var passed = false
+        try { kotlinx.coroutines.withTimeout(3000) { product.shutdown() }; initialization.await(); passed = true }
+        finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { product.host.shutdown(); product.shutdown() }; if (passed) removeOwned(directory) }
+    }
+
     @Test fun `real product owns protected audio contract and unbound Start cannot capture`() = runBlocking {
         val directory = Files.createTempDirectory("nextcore-product-audio").toFile(); val product = NextCoreProductComposition.open(directory)
         try {

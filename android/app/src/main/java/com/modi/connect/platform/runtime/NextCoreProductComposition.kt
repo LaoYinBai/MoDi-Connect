@@ -103,9 +103,12 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
                 val root = SupervisorJob()
                 CoroutineScope(root + Dispatchers.Default).async(start = CoroutineStart.LAZY) {
                     try {
-                        initialization?.let { try { it.start(); it.await() } catch (_: Exception) { /* Host retains failure. */ } }
+                        // Start host cancellation before joining product bootstrap.
+                        val hostStop = async { host.shutdown() }
+                        hostStop.start()
                         plugins?.shutdown()
-                        host.shutdown()
+                        hostStop.await()
+                        initialization?.let { try { it.start(); it.await() } catch (_: Exception) { /* Host retains failure. */ } }
                         // Failed cleanup keeps the profile lock; uncertain resources must not get another owner.
                         state.close()
                     } finally { root.complete() }

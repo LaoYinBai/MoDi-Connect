@@ -121,9 +121,12 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     }
     private async Task ShutdownCoreAsync()
     {
+        // Start host cancellation before joining bootstrap. A plugin may be waiting for
+        // its initialization token; joining first prevents that token from ever cancelling.
+        var stoppingHost = Host.ShutdownAsync(CancellationToken.None);
         await _plugins.DisposeAsync().ConfigureAwait(false);
         if (_initialization != null) try { await _initialization.ConfigureAwait(false); } catch { /* Host retains bootstrap failures. */ }
-        await Host.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+        await stoppingHost.ConfigureAwait(false);
         // A failed plugin stop retains the writer lock: another owner must not reuse uncertain resources.
         State.Dispose();
     }

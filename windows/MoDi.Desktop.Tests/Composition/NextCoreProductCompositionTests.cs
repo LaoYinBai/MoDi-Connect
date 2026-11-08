@@ -11,6 +11,24 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class NextCoreProductCompositionTests
 {
     [Fact]
+    public async Task Shutdown_cancels_initializing_plugin_before_joining_product_initialization()
+    {
+        var temp = TempDirectory.Create(); var product = NextCoreProductComposition.Open(temp.Path);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manifest = new PluginManifest { Id = PluginId.Parse("test.cancel-start"), Publisher = "test", Version = "0.1.0", ApiRange = "*", Roles = [PluginRole.CoreService] };
+        product.Host.RegisterExternal(new(manifest, () => new WaitingPlugin(entered)), activateAtStartup: true);
+        var initializing = product.InitializeAsync(default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        try { await product.ShutdownAsync(default).WaitAsync(TimeSpan.FromSeconds(3)); await initializing; }
+        finally { await product.Host.ShutdownAsync(default); await product.ShutdownAsync(default); temp.Dispose(); }
+    }
+    private sealed class WaitingPlugin(TaskCompletionSource entered) : IPlugin
+    {
+        public async Task InitializeAsync(IPluginContext context, CancellationToken token) { entered.SetResult(); await Task.Delay(Timeout.Infinite, token); }
+        public Task ReleaseAsync(CancellationToken token) => Task.CompletedTask;
+    }
+
+    [Fact]
     public async Task Product_registers_actual_protected_audio_and_refuses_unbound_start_before_opening_output()
     {
         using var temp = TempDirectory.Create(); await using var product = NextCoreProductComposition.Open(temp.Path);
