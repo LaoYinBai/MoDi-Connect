@@ -76,7 +76,9 @@ internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposit
             Publish();
             if (!Guid.TryParse(deviceId, out var observation)) return OperationResult.Failure("TARGET_INVALID", "目标设备已不可用");
             var core = product(); var confirmation = core.Peers.ConfirmTarget(_owner, observation);
-            var session = await core.ConnectionControl.ConnectAsync(_owner, confirmation, token).ConfigureAwait(false);
+            ProtocolSessionOwner session;
+            try { session = await core.ConnectionControl.ConnectAsync(_owner, confirmation, token).ConfigureAwait(false); }
+            finally { core.Peers.ClearTarget(_owner, confirmation); }
             BusinessInstanceRequest? accepted = null;
             try { accepted = await AcceptSession(session, token).ConfigureAwait(false); ArmRecovery(confirmation, session, accepted); }
             catch { if (accepted != null) await core.AudioClient.StopPreparedAsync(accepted, default).ConfigureAwait(false); throw; }

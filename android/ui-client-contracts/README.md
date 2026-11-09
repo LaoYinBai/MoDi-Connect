@@ -85,3 +85,13 @@ Cancelling the caller's wait does not abandon the host's operation. UI unmount d
 stop business. Query snapshots for actual status; failed cleanup is not success. The native built-in
 Audio still uses `prepareStart` and the Android platform permission profile. Generic commands cannot
 bypass it. The caller never supplies owner IDs or borrows a shared physical connection's close API.
+
+## Explicit peer controls (candidate 0.1.24)
+
+`connections` grants the selected trusted UI the generic `IPeerConnectionCommands`: query providers/
+observations/actual protocol Session state; explicitly connect one observation or one approved parsed
+invitation endpoint; issue an owned invitation and explicitly listen on a provider. Close the issued
+lease and cancel/join your listener when that intent ends; transferred Sessions remain core-owned.
+Provider IDs are extensible and are not restricted to `LinkChoice`. Missing approved capability
+rejects before native preparation. No peer is trusted by name/address, and no discovery action
+connects. Remembered-peer revocation blocks future reconnect, not another business's live Session.

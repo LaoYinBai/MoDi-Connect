@@ -20,6 +20,7 @@ public interface IAvaloniaUiBackend
     IExternalNavigationService Navigation { get; }
     IClipboardService Clipboard { get; }
     IPluginCatalogService Plugins { get; }
+    MoDi.App.Contracts.Peers.IPeerConnectionCommands? Connections => null;
     MoDi.App.Contracts.Plugins.IBusinessInstanceCommands? BusinessInstances => null;
     MoDi.App.Contracts.Plugins.IPluginImportCommands? PluginImports => null;
     MoDi.App.Contracts.Plugins.IPluginCompanionCommands? PluginCompanions => null;

@@ -346,3 +346,21 @@ Native built-in Audio uses its dedicated product/platform consent profile, not t
 so a UI cannot bypass Android capture consent. Local/peer scope and single/coordinated deployment
 remain separate dimensions. `GetSnapshots` contains current instances plus a bounded recent terminal
 window, not a persistent activity-history feature. No new protocol/wire support is implied.
+
+## Explicit peer connection control (candidate 0.1.24)
+
+The selected UI gets `IPeerConnectionCommands` through its backend `Connections`. Query providers
+by generic `TransportProviderId`, not the legacy four-item UI enum. `GetPeers` returns observations
+and remembered policy, not authentication; `GetSessions` returns the protocol's actual Session state.
+Connect only an explicitly selected observation, or parse an opaque invitation and pass back one of
+its exact endpoints. The host clears consumed confirmations; repeated failures do not exhaust the
+selection budget. Nothing derives trust from name/address or tries every nearby device.
+
+`CreateInvitationAsync(providers)` returns an owned `IPeerInvitationLease`; close it when that UI
+invitation ends. It revokes only the issued document, never a transferred Session. Explicitly call
+`ListenAsync(provider, listenerCancellation)` to authorize an incoming listener. Cancel/join that
+operation when listening ends; already transferred authenticated Sessions remain core-owned. Both
+operations check approved protocol capability before Group/radio/preparation. Missing 0.1.1
+capability is a real error, not an old QR/HELLO fallback. `ForgetPeerAsync` revokes remembered
+reconnect policy; it does not forcibly terminate unrelated running business. Ordinary plugins do
+not obtain this `IHostControl` merely by claiming a role. No wire format is defined here.

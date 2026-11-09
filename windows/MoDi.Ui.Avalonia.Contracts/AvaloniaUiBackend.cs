@@ -14,9 +14,10 @@ public sealed class AvaloniaUiBackend : IAvaloniaUiBackend
         TimeProvider clock, IOnboardingService? onboarding = null,
         MoDi.App.Contracts.Plugins.IPluginImportCommands? pluginImports = null,
         MoDi.App.Contracts.Plugins.IPluginCompanionCommands? pluginCompanions = null,
-        MoDi.App.Contracts.Plugins.IBusinessInstanceCommands? businessInstances = null)
+        MoDi.App.Contracts.Plugins.IBusinessInstanceCommands? businessInstances = null,
+        MoDi.App.Contracts.Peers.IPeerConnectionCommands? connections = null)
     {
-        PluginImports = pluginImports; PluginCompanions = pluginCompanions; BusinessInstances = businessInstances;
+        PluginImports = pluginImports; PluginCompanions = pluginCompanions; BusinessInstances = businessInstances; Connections = connections;
         Receiver = new BorrowedState<ReceiverSnapshot>(receiver); Pairing = new BorrowedPairing(pairing); Audio = new BorrowedAudio(audio);
         Network = new BorrowedState<NetworkStatusSnapshot>(network);
         Appearance = appearance; Images = images; Startup = startup; Personalization = personalization;
@@ -36,6 +37,7 @@ public sealed class AvaloniaUiBackend : IAvaloniaUiBackend
     public IExternalNavigationService Navigation { get; }
     public IClipboardService Clipboard { get; }
     public IPluginCatalogService Plugins { get; }
+    public MoDi.App.Contracts.Peers.IPeerConnectionCommands? Connections { get; }
     public MoDi.App.Contracts.Plugins.IBusinessInstanceCommands? BusinessInstances { get; }
     public MoDi.App.Contracts.Plugins.IPluginImportCommands? PluginImports { get; }
     public MoDi.App.Contracts.Plugins.IPluginCompanionCommands? PluginCompanions { get; }

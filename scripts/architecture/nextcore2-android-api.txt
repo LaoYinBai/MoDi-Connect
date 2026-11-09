@@ -75,8 +75,21 @@ com.modi.connect.core.peers.ConfirmedPeerTarget
   public final long com.modi.connect.core.peers.ConfirmedPeerTarget.getGeneration-YaKnq-g()
   public int com.modi.connect.core.peers.ConfirmedPeerTarget.hashCode()
   public java.lang.String com.modi.connect.core.peers.ConfirmedPeerTarget.toString()
+com.modi.connect.core.peers.IPeerConnectionCommands
+  public abstract com.modi.connect.core.peers.PeerDirectorySnapshot com.modi.connect.core.peers.IPeerConnectionCommands.getPeers()
+  public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.connectInvitation(java.lang.String,com.modi.connect.core.protocols.ProtocolInvitationEndpoint,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.ProtocolSessionSnapshot>)
+  public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.connectObservation(java.util.UUID,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.ProtocolSessionSnapshot>)
+  public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.createInvitation(java.util.List<com.modi.connect.core.plugins.TransportProviderId>,kotlin.coroutines.Continuation<? super com.modi.connect.core.peers.IPeerInvitationLease>)
+  public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.forgetPeer-vqIiCfI(java.lang.String,kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.listen-1X_9x6I(java.lang.String,kotlin.coroutines.Continuation<? super kotlin.Unit>)
+  public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.readInvitation(java.lang.String,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.ProtocolInvitationTarget>)
+  public abstract java.util.List<com.modi.connect.core.protocols.ProtocolSessionSnapshot> com.modi.connect.core.peers.IPeerConnectionCommands.getSessions()
+  public abstract java.util.List<com.modi.connect.core.transports.TransportProviderDescriptor> com.modi.connect.core.peers.IPeerConnectionCommands.getProviders()
 com.modi.connect.core.peers.IPeerDirectory
   public abstract com.modi.connect.core.peers.PeerDirectorySnapshot com.modi.connect.core.peers.IPeerDirectory.getSnapshot()
+com.modi.connect.core.peers.IPeerInvitationLease
+  public abstract com.modi.connect.core.protocols.ProtocolInvitationDocument com.modi.connect.core.peers.IPeerInvitationLease.getDocument()
+  public abstract java.lang.Object com.modi.connect.core.peers.IPeerInvitationLease.close(kotlin.coroutines.Continuation<? super kotlin.Unit>)
 com.modi.connect.core.peers.IPeerSnapshotObserver
   public abstract void com.modi.connect.core.peers.IPeerSnapshotObserver.onSnapshot(com.modi.connect.core.peers.PeerDirectorySnapshot)
 com.modi.connect.core.peers.IPeerTargetCommands

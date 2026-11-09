@@ -31,7 +31,8 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     private val queued = kotlinx.coroutines.channels.Channel<suspend () -> Unit>(32)
     private val calls = mutableSetOf<IChildResourceScope>()
     private var generation = 1L; private var selected = LinkChoice.HOME; private var selectedRoute = 0
-    private var confirmation: UUID? = null; private var session: ProtocolSessionOwner? = null
+    private var confirmation: UUID? = null; private var selectedObservation: UUID? = null
+    private var selectedInvitation: Pair<String, ProtocolInvitationEndpoint>? = null; private var session: ProtocolSessionOwner? = null
     private var prepared: BusinessInstanceRequest? = null; private var permissionAccepted = false
     private var failure: String? = null; private var requesting = false
     private var recovery: com.modi.connect.state.DurableRecoveryOperation? = null
@@ -43,6 +44,7 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     override val audioStates = states.asStateFlow()
     private val catalog = MutableStateFlow(PluginCatalogUiState())
     override val pluginCatalog = object : IPluginCatalogView { override val snapshots = catalog.asStateFlow() }
+    override val connections get() = core().peerConnections
     override val businessInstances get() = core().businessInstances
     override val pluginImports get() = context?.let { core().pluginImports }
     override val pluginCommands get() = context?.let { core().pluginManagement }
@@ -96,10 +98,13 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     }
     private fun errorMessage(error: Throwable) = if (error is ProtocolCapabilityUnavailableException) "当前协议尚不支持NextCore连接" else "操作失败：${error.javaClass.simpleName}"
     override fun currentStartRequest() = synchronized(gate) { LinkStartRequest(selected, generation) }
+    private fun clearConfirmation() {
+        confirmation?.let { core().peers.clearTarget(checkNotNull(owner), it) }; confirmation = null
+    }
     override suspend fun selectLink(choice: LinkChoice): LinkStartRequest? {
         if (choice != selected) requestAudioStop() // Cancel the current recovery before waiting for the command mutex.
         return owned {
-            if (choice != selected) { stopRecoveryOwner(true); stopOwned(); session = null; confirmation = null; selected = choice; generation++; failure = null }
+            if (choice != selected) { stopRecoveryOwner(true); stopOwned(); session = null; clearConfirmation(); selectedObservation = null; selectedInvitation = null; selected = choice; generation++; failure = null }
             publish(); null
         }
     }
@@ -107,7 +112,9 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
         val observation = core().peers.getSnapshot().observations.singleOrNull { item ->
             item.provider.value == "transport.lan" && runCatching { URI(item.endpoint.value) }.getOrNull()?.let { it.host == device.host && it.port == device.port } == true
         } ?: error("目标设备已离开发现列表")
-        stopRecoveryOwner(true); stopOwned(); session = null; selected = LinkChoice.HOME; generation++; confirmation = core().peers.confirmTarget(checkNotNull(owner), observation.id)
+        stopRecoveryOwner(true); stopOwned(); session = null; clearConfirmation(); selectedObservation = observation.id; selectedInvitation = null
+        selected = LinkChoice.HOME; generation++; confirmation = core().peers.confirmTarget(checkNotNull(owner), observation.id)
+        states.value = states.value.copy(targetDeviceName = device.displayName, lanDevices = states.value.lanDevices.copy(selectedEndpointId = device.endpointId))
         failure = null; publish(); currentStartRequest()
     }
     override suspend fun applyP2pPair(qr: MoDiQrCode) { reportError("旧版连接码不兼容NextCore，请使用新连接邀请") }
@@ -118,7 +125,7 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
                 ?: parsed.endpoints.firstOrNull { it.provider.value == "transport.lan" }
                 ?: parsed.endpoints.firstOrNull() ?: error("邀请没有可用端点")
             val confirmed = core().connectionControl.confirmInvitation(checkNotNull(owner), presentation, endpoint)
-            stopRecoveryOwner(true); stopOwned(); session = null; confirmation = confirmed; generation++
+            stopRecoveryOwner(true); stopOwned(); session = null; clearConfirmation(); selectedObservation = null; selectedInvitation = presentation to endpoint; confirmation = confirmed; generation++
             selected = LinkChoice.entries.singleOrNull { provider(it) == endpoint.provider } ?: selected
             failure = null; publish()
         } } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { reportError(errorMessage(error)) }
@@ -133,11 +140,21 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
         core().audioCapture.selectRoute(route(selectedRoute))
         var current = session
         if (current == null || current.getSnapshot().phase != ProtocolSessionPhase.Authenticated) {
-            val target = confirmation ?: error("请明确选择目标设备或扫描连接邀请")
-            current = core().connectionControl.connect(checkNotNull(owner), target); session = current
-            core().peers.rememberPeer(current.getSnapshot().binding.expectedPeer, null)
-            retained?.let { core().connectionControl.releaseRetainedTarget(checkNotNull(owner), it) }
-            retained = core().connectionControl.retainAuthenticatedTarget(checkNotNull(owner), target, current)
+            if (confirmation == null && retained == null) {
+                confirmation = selectedObservation?.let { core().peers.confirmTarget(checkNotNull(owner), it) }
+                    ?: selectedInvitation?.let { core().connectionControl.confirmInvitation(checkNotNull(owner), it.first, it.second) }
+            }
+            val target = confirmation
+            current = if (target != null) {
+                try { core().connectionControl.connect(checkNotNull(owner), target) }
+                finally { core().peers.clearTarget(checkNotNull(owner), target); if (confirmation == target) confirmation = null }
+            } else retained?.let { core().connectionControl.connectRetained(checkNotNull(owner), it) }
+                ?: error("请明确选择目标设备或扫描连接邀请")
+            session = current; core().peers.rememberPeer(current.getSnapshot().binding.expectedPeer, null)
+            if (target != null) {
+                retained?.let { core().connectionControl.releaseRetainedTarget(checkNotNull(owner), it) }
+                retained = core().connectionControl.retainAuthenticatedTarget(checkNotNull(owner), target, current)
+            }
         }
         prepared = core().audioClient.prepare(current); permissionAccepted = false; failure = null; publish(); true
     } } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { reportError(errorMessage(error)); false }
@@ -178,9 +195,9 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     override fun setStreamVolume(value: Float): Float { val changed = core().audioCapture.setVolume(value); publish(); return changed }
     override fun adjustStreamVolumeUp(): Boolean = prepared != null && run { setStreamVolume(core().audioCapture.selectedVolume + 1f/15); true }
     override fun adjustStreamVolumeDown(): Boolean = prepared != null && run { setStreamVolume(core().audioCapture.selectedVolume - 1f/15); true }
-    override fun clearPairing(): String { requestAudioStop(); action { stopRecoveryOwner(true); stopOwned(); session = null; confirmation = null; generation++; publish() }; return "已请求清除当前连接目标" }
+    override fun clearPairing(): String { requestAudioStop(); action { stopRecoveryOwner(true); stopOwned(); session = null; clearConfirmation(); selectedObservation = null; selectedInvitation = null; generation++; publish() }; return "已请求清除当前连接目标" }
     override fun dismissKeepAliveGuide() { states.value = states.value.copy(showKeepAliveGuide = false) }
-    override fun resetConfiguration(): String { requestAudioStop(); action { stopRecoveryOwner(true); stopOwned(); session = null; confirmation = null; selectedRoute = 0; core().audioCapture.selectRoute(1); core().audioCapture.setVolume(1f); generation++; publish() }; return "已请求重置墨堤配置" }
+    override fun resetConfiguration(): String { requestAudioStop(); action { stopRecoveryOwner(true); stopOwned(); session = null; clearConfirmation(); selectedObservation = null; selectedInvitation = null; selectedRoute = 0; core().audioCapture.selectRoute(1); core().audioCapture.setVolume(1f); generation++; publish() }; return "已请求重置墨堤配置" }
     override fun forceDisconnect() = clearPairing()
     override fun networkDiagnostics() = "已发现设备：${core().peers.getSnapshot().observations.size}；当前状态：${states.value.statusMessage}"
     override fun diagnosticsText() = "墨堤 / NextCore 2.0\n${networkDiagnostics()}\n协议制品：${core().protocol.getSnapshot().artifactVersion}"
@@ -263,7 +280,7 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
         val active = synchronized(gate) { closing = true; jobs.toList() }
         recovery?.requestStop(); recoveryWorker?.requestCancel()
         queued.cancel(); commandPump?.requestCancel(); watcher?.requestCancel(); active.forEach { it.cancel() }; active.joinAll()
-        stopRecoveryOwner(true)
+        stopRecoveryOwner(true); clearConfirmation(); selectedObservation = null; selectedInvitation = null
         recoveryWorker?.let { try { it.awaitCompletion() } catch (_: CancellationException) { } }
         val pending = synchronized(gate) { calls.toList() }; for (call in pending) call.release()
         commandPump?.let { try { it.awaitCompletion() } catch (_: CancellationException) { } }
