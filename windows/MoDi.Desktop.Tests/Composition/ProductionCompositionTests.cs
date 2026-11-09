@@ -48,8 +48,9 @@ public sealed class ProductionCompositionTests
     {
         using var temp = TempDirectory.Create();
         var root = new SelectedUi();
-        using var composition = Create(temp.Path, out var runtime,
-            new MoDi.Ui.Avalonia.AvaloniaUiPluginRegistration(SelectedUi.Manifest, () => root));
+        using var composition = await ProductionComposition.CreateAsync(new ProductionHostContext(() => null, () => null, "https://modiconnect.cn") {
+            ProfileRootOverride = temp.Path, UiPlugin = new MoDi.Ui.Avalonia.AvaloniaUiPluginRegistration(SelectedUi.Manifest, () => root)
+        }, default);
         await composition.InitializeBackendAsync(CancellationToken.None);
         Assert.Equal(1, root.InitializeCalls);
         await Assert.ThrowsAsync<UiMountObservedException>(() => composition.MountUiAsync(new Avalonia.Application(), CancellationToken.None));
@@ -57,7 +58,8 @@ public sealed class ProductionCompositionTests
         Assert.Same(composition.UiServices, root.Backend);
         Assert.Equal(0.5, composition.UiServices.Audio.Snapshot.Volume);
         Assert.False(composition.IsPresentationCreated);
-        Assert.Equal(1, runtime.InitializeCalls);
+        Assert.True(composition.ApplicationHost.CoreBootstrapSucceeded);
+        Assert.Contains(composition.ApplicationHost.Snapshots, item => item.Id.Value == "core.sessions" && item.Protected);
         await root.ReleaseAsync(CancellationToken.None);
         Assert.NotNull(composition.UiServices.Receiver.Snapshot);
     }

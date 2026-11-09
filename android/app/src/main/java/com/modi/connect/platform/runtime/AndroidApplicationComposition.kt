@@ -10,6 +10,7 @@ import java.io.File
 
 /** Thin OS bootstrap only. Actual state/tasks belong to the sole product Host and its plugins. */
 internal class AndroidApplicationComposition(context: Context,
+    private val uiRegistration: AndroidUiPluginRegistration = AndroidUiPluginRegistration(OfficialAndroidUiPlugin.declaration, ::OfficialAndroidUiPlugin),
     private val createProduct: suspend (Context, File, List<HostPluginDefinition>) -> NextCoreProductComposition = { app, profile, definitions -> NextCoreProductComposition.open(app, profile, definitions) }) {
     private val app = context.applicationContext
     private val lifetime = SupervisorJob()
@@ -21,10 +22,9 @@ internal class AndroidApplicationComposition(context: Context,
     private val bootstrap = CoroutineScope(lifetime + Dispatchers.IO).async(start = CoroutineStart.LAZY) {
         currentCoroutineContext().ensureActive()
         check(!synchronized(gate) { closing })
-        val registration = AndroidUiPluginRegistration(OfficialAndroidUiPlugin.declaration, ::OfficialAndroidUiPlugin)
         val root = createProduct(app, File(app.filesDir, "client-profile"), listOf(
             HostPluginDefinition(NextCoreAndroidClient.declaration, { backend }),
-            HostPluginDefinition(registration.manifest, { registration.create().also { ui = it } })))
+            HostPluginDefinition(uiRegistration.manifest, { uiRegistration.create().also { ui = it } })))
         product = root
         try {
             currentCoroutineContext().ensureActive()

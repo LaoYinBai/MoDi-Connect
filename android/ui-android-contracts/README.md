@@ -20,7 +20,7 @@ object with the result. On UI disposal cancel only your still-pending request; n
 or stop a global service yourself. Lost/stale/replayed results must be rejected rather than applied
 to a new generation. This correlation prevents accidental ownership errors, not malicious-code attacks.
 
-The current compatibility host implements this bridge in `platform/ui/AndroidUiPlatform`. A process
+The native NextCore host implements this bridge in `platform/ui/AndroidUiPlatform`. A process
 owner supplies `IClientUiBackend`; Activity/Compose borrows it, so UI rebuild does not recreate or close
 connections. Android process termination is not a clean shutdown callback guarantee. Existing foreground
 services, permission rules and cold-start recovery remain necessary.
@@ -92,3 +92,8 @@ The edition profile's `editionUpdatesOrUnavailable()` helper handles absence wit
 Rendering lives in the UI plugin, not the capability interface. Downloaded native UI loading and
 direct backend shutdown are not granted. Source/API details accompany that edition SDK profile;
 do not infer availability from App Version. This is still a local SDK candidate, not a published API.
+
+The native application selects `AndroidUiPluginRegistration` in `AndroidApplicationComposition`.
+Its UI definition joins the same protected product Host as the backend, not a parallel UI-only Host.
+A replacement implements this profile and is selected by native product composition; unmounting it
+does not stop the product or another business. Current appearance is not part of the backend SDK.

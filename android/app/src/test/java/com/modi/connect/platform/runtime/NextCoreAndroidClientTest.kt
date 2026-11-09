@@ -3,11 +3,37 @@ package com.modi.connect.platform.runtime
 import com.modi.connect.runtime.HostPluginDefinition
 import com.modi.connect.ui.model.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.file.Files
 
 class NextCoreAndroidClientTest {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun `official and independent UI use the same actual product backend without owning its lifetime`() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        val directory = Files.createTempDirectory("nextcore-ui-product").toFile()
+        lateinit var product: NextCoreProductComposition
+        val client = NextCoreAndroidClient(null) { product }
+        val official = com.modi.connect.ui.hosting.OfficialAndroidUiPlugin()
+        val alternate = community.example.modi.ui.AlternateAndroidUiPlugin()
+        product = NextCoreProductComposition.open(directory, listOf(
+            HostPluginDefinition(NextCoreAndroidClient.declaration, { client }),
+            HostPluginDefinition(com.modi.connect.ui.hosting.OfficialAndroidUiPlugin.declaration, { official }),
+            HostPluginDefinition(community.example.modi.ui.AlternateAndroidUiPlugin.declaration, { alternate })))
+        val platform = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(com.modi.connect.ui.android.IAndroidUiPlatform::class.java)) { _, _, _ -> error("No platform operation expected before rendering") } as com.modi.connect.ui.android.IAndroidUiPlatform
+        try {
+            product.initialize()
+            val first = official.mount(client, platform); first.unmount()
+            assertEquals(.4f, client.setStreamVolume(.4f))
+            val second = alternate.mount(client, platform); second.unmount()
+            assertEquals(.6f, client.setStreamVolume(.6f))
+            assertTrue(product.host.coreBootstrapSucceeded)
+            assertNotNull(client.connections); assertNotNull(client.businessInstances)
+            assertTrue(client.audioStates.value.statusMessage.contains("协议"))
+        } finally { product.shutdown(); check(directory.deleteRecursively()); Dispatchers.resetMain() }
+    }
     @Test fun `real client plugin uses product state and missing protocol cannot prepare capture or authenticate an invitation`() = runBlocking {
         val directory = Files.createTempDirectory("nextcore-client-test").toFile()
         lateinit var product: NextCoreProductComposition
