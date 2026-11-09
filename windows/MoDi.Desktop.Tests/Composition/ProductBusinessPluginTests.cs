@@ -60,20 +60,38 @@ public sealed class ProductBusinessPluginTests
         Assert.Equal(next, f.Client.Prepared); Assert.Equal(BusinessInstanceState.Running, f.Client.Snapshot!.State); Assert.Equal(0, f.Wire.Closes);
         await f.Host.ShutdownAsync(default);
     }
+    [Fact]
+    public async Task Public_business_broker_binds_two_independent_instances_to_exact_authenticated_session()
+    {
+        var f = new Fixture(); await f.Host.InitializeAsync(); var session = await f.Open();
+        await Assert.ThrowsAsync<ServiceAccessException>(() => f.Manager.PrepareAsync(Fixture.Business.Id, SessionId.Parse("not-admitted"), default));
+        var a = await f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default);
+        var b = await f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default);
+        Assert.Equal(BusinessScope.ForPeer(PeerId.Parse("remote")), a.Scope);
+        await f.Manager.StartAsync(a, default); await f.Manager.StartAsync(b, default);
+        await f.Manager.StopAsync(a, default);
+        Assert.Contains(f.Manager.GetSnapshots(), item => item.Id == b.Id && item.State == BusinessInstanceState.Running);
+        Assert.Equal(0, f.Wire.Closes); Assert.Equal(ProtocolSessionPhase.Authenticated, session.GetSnapshot().Phase);
+        await f.Manager.StopAsync(b, default); Assert.Equal(0, f.Wire.Closes);
+        await session.CloseAsync(default);
+        await Assert.ThrowsAsync<ServiceAccessException>(() => f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default));
+        await f.Host.ShutdownAsync(default); Assert.Equal(1, f.Wire.Closes);
+    }
     private sealed class Fixture
     {
-        private static PluginManifest Business => new() { Id = PluginId.Parse("test.product-business"), Publisher = "test", Version = "0.1.0", ApiRange = "*", Roles = [PluginRole.Business] };
+        internal static PluginManifest Business => new() { Id = PluginId.Parse("test.product-business"), Publisher = "test", Version = "0.1.0", ApiRange = "*", Roles = [PluginRole.Business] };
         internal readonly Probe Probe = new(); internal readonly Wire Wire = new();
         private readonly MoDi.Sessions.SessionRegistry _registry = new(PeerId.Parse("local"));
         private readonly ConnectionLeasePool _pool; private readonly SessionDirectoryPlugin _sessions;
-        internal readonly PluginRuntimeHost Host; internal readonly ProductBusinessPlugin Client;
+        internal readonly PluginRuntimeHost Host; internal readonly ProductBusinessPlugin Client; internal readonly BusinessInstancesPlugin Manager;
         internal Fixture(Func<BusinessInstanceRequest, IResourceScope, CancellationToken, Task>? beforeStart = null) {
             _pool = new(_registry); var protocol = new Protocol();
             _sessions = new(_registry, _pool, protocol, PluginInstanceId.New);
             PluginRuntimeHost host = null!; var channels = new BusinessChannelServicesPlugin(id => host.IsCurrentPlugin(id), (_, _, _) => true);
             Client = new(() => host, channels, Business.Id, beforeStart);
+            Manager = new(() => host, _sessions, channels, _ => false);
             Host = host = new([new(SessionDirectoryPlugin.Declaration, () => _sessions), new(BusinessChannelServicesPlugin.Declaration, () => channels),
-                new(Business, () => Probe), new(ProductBusinessPlugin.Declaration(Business.Id), () => Client)]);
+                new(Business, () => Probe), new(BusinessInstancesPlugin.Declaration, () => Manager), new(ProductBusinessPlugin.Declaration(Business.Id), () => Client)]);
         }
         internal Task<ProtocolSessionOwner> Open() => _sessions.OpenRegisteredConnectionAsync(_pool.Register(PeerId.Parse("remote"), Wire), PeerId.Parse("remote"), default);
     }

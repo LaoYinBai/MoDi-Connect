@@ -60,17 +60,31 @@ class ProductBusinessPluginTest {
         returned.complete(Unit); stopping.await(); assertTrue(opening.await().isFailure); assertEquals(0, f.probe.starts)
         assertNull(f.client.failure); f.host.shutdown()
     } }
+    @Test fun `public business broker uses exact authenticated Session and stopping one preserves the other`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(); f.host.initialize(); val session = f.open(); val id = session.getSnapshot().binding.sessionId
+        assertTrue(runCatching { f.manager.prepare(f.declaration.id, SessionId.parse("not-admitted")) }.exceptionOrNull() is ServiceAccessException)
+        val a = f.manager.prepare(f.declaration.id, id); val b = f.manager.prepare(f.declaration.id, id)
+        assertEquals(BusinessScope.forPeer(PeerId.parse("remote")), a.scope)
+        f.manager.start(a); f.manager.start(b); f.manager.stop(a)
+        assertTrue(f.manager.getSnapshots().any { it.id == b.id && it.state == BusinessInstanceState.Running })
+        assertEquals(0, f.wire.closes); assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
+        f.manager.stop(b); assertEquals(0, f.wire.closes); session.close()
+        assertTrue(runCatching { f.manager.prepare(f.declaration.id, id) }.exceptionOrNull() is ServiceAccessException)
+        f.host.shutdown(); assertEquals(1, f.wire.closes)
+    } }
     private class Fixture(beforeStart: (suspend (BusinessInstanceRequest, IResourceScope) -> Unit)? = null,
         intentPrepared: ((BusinessInstanceRequest, IResourceScope) -> Unit)? = null, extra: List<HostPluginDefinition> = emptyList()) {
         val probe = Probe(); val wire = Wire()
-        private val declaration = PluginManifest(PluginId.parse("test.product-business"), "test", "0.1.0", "*", roles = listOf(PluginRole.Business))
+        val declaration = PluginManifest(PluginId.parse("test.product-business"), "test", "0.1.0", "*", roles = listOf(PluginRole.Business))
         private val registry = SessionRegistry(PeerId.parse("local")); private val pool = ConnectionLeasePool(registry)
         private val sessions = SessionDirectoryPlugin(registry, pool, Protocol(), { PluginInstanceId.new() })
         lateinit var host: PluginRuntimeHost
         private val channels = BusinessChannelServicesPlugin({ host.isCurrentPlugin(it) }, { _, _, _ -> true })
+        val manager = BusinessInstancesPlugin({ host }, sessions, channels, { false })
         val client = ProductBusinessPlugin({ host }, channels, declaration.id, beforeStart, intentPrepared)
         init { host = PluginRuntimeHost(listOf(HostPluginDefinition(SessionDirectoryPlugin.declaration, { sessions }),
             HostPluginDefinition(BusinessChannelServicesPlugin.declaration, { channels }), HostPluginDefinition(declaration, { probe }),
+            HostPluginDefinition(BusinessInstancesPlugin.declaration, { manager }),
             HostPluginDefinition(ProductBusinessPlugin.declaration(declaration.id, extra.map { it.manifest.id }), { client })) + extra) }
         suspend fun open() = sessions.openRegisteredConnection(pool.register(PeerId.parse("remote"), wire), PeerId.parse("remote"))
     }
