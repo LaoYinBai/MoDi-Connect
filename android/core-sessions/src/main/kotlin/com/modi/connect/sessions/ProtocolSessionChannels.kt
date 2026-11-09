@@ -14,8 +14,8 @@ internal data class ChannelAuthority(val binding: ProtocolSessionBinding, val le
 
 /** Native broker of validated business leases, never a wire codec or a physical-close API. */
 internal class ProtocolSessionChannels(private val session: SessionRegistry.SessionHandle, private val connection: ConnectionLeasePool.ConnectionOwner,
-    private val authority: () -> ChannelAuthority, private val quarantine: (String) -> Unit, private val lifetime: Job) {
-    private val gate = Any()
+    private val authority: () -> ChannelAuthority, private val quarantine: (String) -> Unit, private val lifetime: Job, private val gate: Any) {
+    val isIdle get() = synchronized(gate) { channels.isEmpty() && pending.isEmpty() }
     private var closing = false
     private val channels = mutableMapOf<Pair<BusinessInstanceId, ChannelId>, BoundChannel>()
     private val pending = mutableMapOf<Pair<BusinessInstanceId, ChannelId>, CompletableDeferred<Unit>>()

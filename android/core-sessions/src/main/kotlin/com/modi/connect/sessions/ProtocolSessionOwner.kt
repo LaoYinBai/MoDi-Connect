@@ -24,7 +24,8 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
     private var capabilityPublication: ProtocolLocalCapabilityPublication? = null
     private var capabilityOpening: Deferred<Unit>? = null
     private val channels = ProtocolSessionChannels(session, connection, ::channelAuthority,
-        { diagnostic -> synchronized(gate) { failure = PluginFailure(PluginFailureCode.InternalFailure, diagnostic) } }, lifetime)
+        { diagnostic -> synchronized(gate) { failure = PluginFailure(PluginFailureCode.InternalFailure, diagnostic) } }, lifetime, gate)
+    private var businessReservations = 0
     companion object {
         suspend fun open(sessions: SessionRegistry, connection: ConnectionLeasePool.ConnectionOwner, remote: PeerId,
             sessionOwner: PluginInstanceId, protocolOwner: PluginInstanceId, protocol: IProtocolControl, resources: IResourceScope,
@@ -134,6 +135,21 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
     }
     private fun beginClose(): Deferred<Unit> = synchronized(gate) {
         closing ?: operation { closeCore() }.also { closing = it; it.start() }
+    }
+    /** Native reservation includes prepared instances which have not opened a Channel yet. */
+    fun reserveBusinessBinding(): AutoCloseable = synchronized(gate) {
+        channelAuthority(); if (businessReservations >= 128) throw ServiceAccessException(PluginFailureCode.Unavailable)
+        businessReservations++
+        val released = java.util.concurrent.atomic.AtomicBoolean()
+        AutoCloseable { if (released.compareAndSet(false, true)) synchronized(gate) { businessReservations-- } }
+    }
+    suspend fun tryCloseIdle(): Boolean {
+        currentCoroutineContext().ensureActive()
+        val task = synchronized(gate) {
+            if (closing == null && !closed && (businessReservations != 0 || !channels.isIdle)) return false
+            beginClose()
+        }
+        task.start(); task.await(); return true
     }
     suspend fun close() { val task = beginClose(); task.start(); task.await() }
     private suspend fun closeCore() {

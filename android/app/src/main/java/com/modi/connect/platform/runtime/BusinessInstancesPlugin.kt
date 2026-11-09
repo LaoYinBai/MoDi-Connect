@@ -25,7 +25,7 @@ internal class BusinessInstancesPlugin(private val host: () -> PluginRuntimeHost
             while (currentCoroutineContext().isActive) {
                 delay(250)
                 val current = synchronized(gate) { entries.values.toList() }
-                for (entry in current) if (!host().isCurrentPlugin(entry.owner) || entry.controller.snapshot.state in listOf(BusinessInstanceState.Released, BusinessInstanceState.StartFailed)) {
+                for (entry in current) if (!host().isCurrentPlugin(entry.owner) || entry.controller.snapshot.state in listOf(BusinessInstanceState.Released, BusinessInstanceState.StartFailed) || entry.session != null && entry.session.getSnapshot().phase != ProtocolSessionPhase.Authenticated) {
                     try { stopEntry(entry).await() }
                     catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive() }
                     catch (_: Exception) { /* Failed cleanup stays in this exact retained entry. */ }

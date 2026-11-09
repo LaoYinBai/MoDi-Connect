@@ -30,7 +30,7 @@ internal sealed class BusinessInstancesPlugin(Func<PluginRuntimeHost> host, Sess
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
             while (await timer.WaitForNextTickAsync(owned).ConfigureAwait(false)) {
                 Entry[] entries; lock (_gate) entries = _entries.Values.ToArray();
-                foreach (var entry in entries) if (!host().IsCurrentPlugin(entry.Owner) || entry.Controller.Snapshot.State is BusinessInstanceState.Released or BusinessInstanceState.StartFailed)
+                foreach (var entry in entries) if (!host().IsCurrentPlugin(entry.Owner) || entry.Controller.Snapshot.State is BusinessInstanceState.Released or BusinessInstanceState.StartFailed || entry.Session != null && entry.Session.GetSnapshot().Phase != ProtocolSessionPhase.Authenticated)
                     try { await StopEntry(entry).ConfigureAwait(false); } catch (Exception) { /* Retained entry has authoritative cleanup failure; no replacement is started. */ }
             }
         }); return Task.CompletedTask;

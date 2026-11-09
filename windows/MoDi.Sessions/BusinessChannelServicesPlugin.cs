@@ -32,7 +32,7 @@ public sealed class BusinessChannelServicesPlugin(Func<PluginInstanceId, bool> i
             throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         lock (_gate) {
             if (!_active || _bindings.Count >= 128 || _bindings.ContainsKey(request.Id)) throw new ServiceAccessException(PluginFailureCode.Unavailable);
-            var binding = new Binding(owner, request, session); _bindings.Add(request.Id, binding);
+            var binding = new Binding(owner, request, session, session.ReserveBusinessBinding()); _bindings.Add(request.Id, binding);
             return new Reservation(this, binding);
         }
     }
@@ -55,10 +55,10 @@ public sealed class BusinessChannelServicesPlugin(Func<PluginInstanceId, bool> i
         if (context.Business == null) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         return Task.FromResult<IChannelFactory>(new Factory(this, context));
     });
-    public Task ReleaseAsync(CancellationToken token) { lock (_gate) { _active = false; _bindings.Clear(); } return Task.CompletedTask; }
-    private sealed record Binding(PluginInstanceId Owner, BusinessInstanceRequest Request, ProtocolSessionOwner Session);
+    public Task ReleaseAsync(CancellationToken token) { Binding[] bindings; lock (_gate) { _active = false; bindings = _bindings.Values.ToArray(); _bindings.Clear(); } foreach (var item in bindings) item.Reservation.Dispose(); return Task.CompletedTask; }
+    private sealed record Binding(PluginInstanceId Owner, BusinessInstanceRequest Request, ProtocolSessionOwner Session, IDisposable Reservation);
     private sealed class Reservation(BusinessChannelServicesPlugin host, Binding binding) : IDisposable {
-        public void Dispose() { lock (host._gate) if (host._bindings.TryGetValue(binding.Request.Id, out var current) && ReferenceEquals(current, binding)) host._bindings.Remove(binding.Request.Id); }
+        public void Dispose() { lock (host._gate) if (host._bindings.TryGetValue(binding.Request.Id, out var current) && ReferenceEquals(current, binding)) host._bindings.Remove(binding.Request.Id); binding.Reservation.Dispose(); }
     }
     private sealed class Factory(BusinessChannelServicesPlugin host, IServiceBindingContext context) : IChannelFactory
     {

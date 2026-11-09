@@ -26,12 +26,12 @@ class BusinessChannelServicesPlugin(private val isCurrent: (PluginInstanceId) ->
         if (!isCurrent(owner) || request.id.value == java.util.UUID(0, 0) || request.generation.value <= 0 ||
             (request.scope as? BusinessScope.PeerScope)?.peerId != snapshot.binding.expectedPeer || snapshot.phase != ProtocolSessionPhase.Authenticated)
             throw ServiceAccessException(PluginFailureCode.Unauthorized)
-        val binding = Binding(owner, request, session)
+        val binding: Binding
         synchronized(gate) {
             if (!active || bindings.size >= 128 || request.id in bindings) throw ServiceAccessException(PluginFailureCode.Unavailable)
-            bindings[request.id] = binding
+            binding = Binding(owner, request, session, session.reserveBusinessBinding()); bindings[request.id] = binding
         }
-        return AutoCloseable { synchronized(gate) { if (bindings[request.id] === binding) bindings.remove(request.id) }; Unit }
+        return AutoCloseable { synchronized(gate) { if (bindings[request.id] === binding) bindings.remove(request.id) }; binding.reservation.close(); Unit }
     }
     private fun require(context: IServiceBindingContext, purpose: CapabilityId): Binding {
         val binding = synchronized(gate) {
@@ -52,8 +52,8 @@ class BusinessChannelServicesPlugin(private val isCurrent: (PluginInstanceId) ->
             Factory(context)
         }
     }
-    override suspend fun release() { synchronized(gate) { active = false; bindings.clear() } }
-    private data class Binding(val owner: PluginInstanceId, val request: BusinessInstanceRequest, val session: ProtocolSessionOwner)
+    override suspend fun release() { val current = synchronized(gate) { active = false; bindings.values.toList().also { bindings.clear() } }; current.forEach { it.reservation.close() } }
+    private data class Binding(val owner: PluginInstanceId, val request: BusinessInstanceRequest, val session: ProtocolSessionOwner, val reservation: AutoCloseable)
     private inner class Factory(private val context: IServiceBindingContext) : IChannelFactory {
         override suspend fun open(channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection): IChannelLease {
             val binding = require(context, purpose)

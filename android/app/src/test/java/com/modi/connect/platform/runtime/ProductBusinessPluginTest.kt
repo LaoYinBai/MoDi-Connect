@@ -64,13 +64,24 @@ class ProductBusinessPluginTest {
         val f = Fixture(); f.host.initialize(); val session = f.open(); val id = session.getSnapshot().binding.sessionId
         assertTrue(runCatching { f.manager.prepare(f.declaration.id, SessionId.parse("not-admitted")) }.exceptionOrNull() is ServiceAccessException)
         val a = f.manager.prepare(f.declaration.id, id); val b = f.manager.prepare(f.declaration.id, id)
-        assertEquals(BusinessScope.forPeer(PeerId.parse("remote")), a.scope)
-        f.manager.start(a); f.manager.start(b); f.manager.stop(a)
+        assertEquals(BusinessScope.forPeer(PeerId.parse("remote")), a.scope); assertFalse(session.tryCloseIdle())
+        f.manager.start(a); f.manager.start(b); f.manager.stop(a); assertFalse(session.tryCloseIdle())
         assertTrue(f.manager.getSnapshots().any { it.id == b.id && it.state == BusinessInstanceState.Running })
         assertEquals(0, f.wire.closes); assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
-        f.manager.stop(b); assertEquals(0, f.wire.closes); session.close()
+        f.manager.stop(b); assertEquals(0, f.wire.closes); assertTrue(session.tryCloseIdle()); assertTrue(session.tryCloseIdle())
         assertTrue(runCatching { f.manager.prepare(f.declaration.id, id) }.exceptionOrNull() is ServiceAccessException)
         f.host.shutdown(); assertEquals(1, f.wire.closes)
+    } }
+    @Test fun `peer loss retires only its peer instance and keeps independent local work alive`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(); f.host.initialize(); val session = f.open()
+        val peer = f.manager.prepare(f.declaration.id, session.getSnapshot().binding.sessionId)
+        val local = f.manager.prepare(f.declaration.id, null); f.manager.start(peer); f.manager.start(local)
+        try {
+            session.close()
+            while (f.manager.getSnapshots().any { it.id == peer.id && it.state == BusinessInstanceState.Running }) delay(10)
+            assertTrue(f.manager.getSnapshots().any { it.id == peer.id && it.state == BusinessInstanceState.Released })
+            assertTrue(f.manager.getSnapshots().any { it.id == local.id && it.state == BusinessInstanceState.Running })
+        } finally { f.host.shutdown() }
     } }
     private class Fixture(beforeStart: (suspend (BusinessInstanceRequest, IResourceScope) -> Unit)? = null,
         intentPrepared: ((BusinessInstanceRequest, IResourceScope) -> Unit)? = null, extra: List<HostPluginDefinition> = emptyList()) {

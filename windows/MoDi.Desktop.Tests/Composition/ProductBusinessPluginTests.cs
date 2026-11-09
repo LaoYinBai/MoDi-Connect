@@ -68,14 +68,29 @@ public sealed class ProductBusinessPluginTests
         var a = await f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default);
         var b = await f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default);
         Assert.Equal(BusinessScope.ForPeer(PeerId.Parse("remote")), a.Scope);
+        Assert.False(await session.TryCloseIdleAsync(default));
         await f.Manager.StartAsync(a, default); await f.Manager.StartAsync(b, default);
-        await f.Manager.StopAsync(a, default);
+        await f.Manager.StopAsync(a, default); Assert.False(await session.TryCloseIdleAsync(default));
         Assert.Contains(f.Manager.GetSnapshots(), item => item.Id == b.Id && item.State == BusinessInstanceState.Running);
         Assert.Equal(0, f.Wire.Closes); Assert.Equal(ProtocolSessionPhase.Authenticated, session.GetSnapshot().Phase);
         await f.Manager.StopAsync(b, default); Assert.Equal(0, f.Wire.Closes);
-        await session.CloseAsync(default);
+        Assert.True(await session.TryCloseIdleAsync(default)); Assert.True(await session.TryCloseIdleAsync(default));
         await Assert.ThrowsAsync<ServiceAccessException>(() => f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default));
         await f.Host.ShutdownAsync(default); Assert.Equal(1, f.Wire.Closes);
+    }
+    [Fact]
+    public async Task Peer_session_loss_retires_its_business_but_does_not_stop_an_independent_local_instance()
+    {
+        var f = new Fixture(); await f.Host.InitializeAsync(); var session = await f.Open();
+        var peer = await f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default);
+        var local = await f.Manager.PrepareAsync(Fixture.Business.Id, null, default);
+        await f.Manager.StartAsync(peer, default); await f.Manager.StartAsync(local, default);
+        try {
+            await session.CloseAsync(default);
+            for (var i = 0; i < 100 && f.Manager.GetSnapshots().Any(item => item.Id == peer.Id && item.State == BusinessInstanceState.Running); i++) await Task.Delay(10);
+            Assert.Contains(f.Manager.GetSnapshots(), item => item.Id == peer.Id && item.State == BusinessInstanceState.Released);
+            Assert.Contains(f.Manager.GetSnapshots(), item => item.Id == local.Id && item.State == BusinessInstanceState.Running);
+        } finally { await f.Host.ShutdownAsync(default); }
     }
     private sealed class Fixture
     {
