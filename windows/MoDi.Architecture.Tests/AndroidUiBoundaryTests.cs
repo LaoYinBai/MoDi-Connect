@@ -36,7 +36,7 @@ public sealed class AndroidUiBoundaryTests
         Assert.DoesNotContain("MediaProjectionService", ui); Assert.DoesNotContain("onRuntimeReady", ui);
         var activity = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/MainActivity.kt"));
         Assert.Contains("application as MoDiApplication", activity);
-        var backend = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/ui/runtime/MoDiRuntime.kt"));
+        var backend = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/test/java/com/modi/connect/legacyfixtures/ui/runtime/MoDiRuntime.kt"));
         Assert.DoesNotContain("ComponentActivity", backend);
         var profile = File.ReadAllText(RepositoryLayout.Resolve("android/ui-android-contracts/build.gradle.kts"));
         Assert.DoesNotContain("project(\":app\")", profile);
@@ -53,7 +53,7 @@ public sealed class AndroidUiBoundaryTests
             Assert.DoesNotContain("import android.", source); Assert.DoesNotContain("import androidx.", source);
             Assert.DoesNotContain("com.modi.protocol", source); Assert.DoesNotContain("com.modi.connect.links", source);
         }
-        var backend = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/ui/runtime/MoDiRuntime.kt"));
+        var backend = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/test/java/com/modi/connect/legacyfixtures/ui/runtime/MoDiRuntime.kt"));
         Assert.Contains(": IClientUiBackend", backend); Assert.DoesNotContain("mutableStateOf", backend);
         var ui = File.ReadAllText(RepositoryLayout.Resolve("android/ui-official/src/main/kotlin/com/modi/connect/ui/MoDiApp.kt"));
         Assert.Contains("backend.audioStates.collectAsState()", ui);

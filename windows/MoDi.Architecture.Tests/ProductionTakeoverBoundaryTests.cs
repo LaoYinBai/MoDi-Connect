@@ -27,6 +27,15 @@ public sealed class ProductionTakeoverBoundaryTests
         Assert.Empty(NextCoreDependencyPolicy.Violations("ProductionRoot", File.ReadAllText(RepositoryLayout.Resolve(path))));
 
     [Fact]
+    public void Android_shipped_source_and_manifest_do_not_retain_Core1_runtime_or_services()
+    {
+        Assert.False(File.Exists(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/ui/runtime/MoDiRuntime.kt")));
+        Assert.False(File.Exists(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/platform/ui/UiHostComposition.kt")));
+        var manifest = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/AndroidManifest.xml"));
+        Assert.DoesNotContain(".StreamingService", manifest); Assert.DoesNotContain(".MediaProjectionService", manifest);
+        Assert.Contains(".platform.runtime.NextCoreCaptureService", manifest);
+    }
+    [Fact]
     public void Android_audio_stop_does_not_close_the_core_session_shared_by_other_businesses()
     {
         var source = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/platform/runtime/NextCoreAndroidClient.kt"));

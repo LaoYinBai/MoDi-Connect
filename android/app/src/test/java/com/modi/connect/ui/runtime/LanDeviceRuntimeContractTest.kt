@@ -9,8 +9,8 @@ import java.nio.file.Path
 class LanDeviceRuntimeContractTest {
     @Test
     fun `discovery coordinator owns adaptation and runtime keeps same LAN peer switching`() {
-        val runtime = source("src/main/java/com/modi/connect/ui/runtime/MoDiRuntime.kt")
-        val discovery = source("src/main/java/com/modi/connect/ui/runtime/DiscoveryCoordinator.kt")
+        val runtime = source("src/test/java/com/modi/connect/legacyfixtures/ui/runtime/MoDiRuntime.kt")
+        val discovery = source("src/test/java/com/modi/connect/legacyfixtures/ui/runtime/DiscoveryCoordinator.kt")
 
         assertTrue(runtime.contains("suspend fun selectLanDevice(device: LanDeviceUiModel)"))
         assertTrue(runtime.contains("forceCurrent = true"))

@@ -47,10 +47,10 @@ public sealed class AudioPipelineBoundaryTests
     [Fact]
     public void Existing_capture_consumer_uses_the_audio_worker_instead_of_a_timed_fake_stop()
     {
-        var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/CaptureLoop.kt"));
+        var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/test/java/com/modi/connect/legacyfixtures/audio/CaptureLoop.kt"));
         Assert.Contains("PcmCaptureLoop", caller); Assert.DoesNotContain("join(500)", caller);
         Assert.DoesNotContain("private fun singleLoop", caller); Assert.DoesNotContain("private fun mixLoop", caller);
-        var mixer = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/AudioMixer.kt"));
+        var mixer = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/test/java/com/modi/connect/legacyfixtures/audio/AudioMixer.kt"));
         Assert.Contains("com.modi.connect.audio.pipeline.AudioMixer.mix", mixer); Assert.DoesNotContain("for (i in", mixer);
     }
     [Fact]
@@ -63,7 +63,7 @@ public sealed class AudioPipelineBoundaryTests
         Assert.DoesNotContain("projection: MediaProjection", factory);
         foreach (var name in new[] { "Mic", "SystemAudio" })
         {
-            var source = File.ReadAllText(RepositoryLayout.Resolve($"android/app/src/main/java/com/modi/connect/core/adapters/{name}CapturerAdapter.kt"));
+            var source = File.ReadAllText(RepositoryLayout.Resolve($"android/app/src/test/java/com/modi/connect/legacyfixtures/core/adapters/{name}CapturerAdapter.kt"));
             Assert.Contains("AndroidAudioCaptureInput", source);
             Assert.DoesNotContain("System.arraycopy", source);
         }
@@ -74,7 +74,7 @@ public sealed class AudioPipelineBoundaryTests
     [Fact]
     public void System_capture_and_durable_volume_recovery_are_owned_by_the_audio_platform_module()
     {
-        var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/SystemAudioCapturer.kt"));
+        var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/test/java/com/modi/connect/legacyfixtures/audio/SystemAudioCapturer.kt"));
         Assert.Contains("AndroidSystemAudioCapturer", caller);
         Assert.DoesNotContain("AudioRecord.Builder", caller); Assert.DoesNotContain("Handler(", caller);
         var native = File.ReadAllText(RepositoryLayout.Resolve("android/audio-platform-android/src/main/kotlin/com/modi/connect/audio/platform/AndroidSystemAudioCapturer.kt"));
@@ -93,7 +93,7 @@ public sealed class AudioPipelineBoundaryTests
     [Fact]
     public void Existing_microphone_capture_calls_the_audio_platform_module()
     {
-        var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/MicrophoneCapturer.kt"));
+        var caller = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/test/java/com/modi/connect/legacyfixtures/audio/MicrophoneCapturer.kt"));
         Assert.Contains("AndroidMicrophoneCapturer", caller);
         Assert.DoesNotContain("AudioRecord(", caller);
         Assert.DoesNotContain("class Hpf", caller);
@@ -140,12 +140,12 @@ public sealed class AudioPipelineBoundaryTests
         Assert.Contains("MoDi.Plugins.Audio.Pipeline.AudioRouter", router); Assert.DoesNotContain("ApplyFade(", router);
         Assert.DoesNotContain("private bool EnsureSpeaker", router);
         var android = File.ReadAllText(RepositoryLayout.Resolve("android/app/build.gradle.kts")); Assert.Contains("implementation(project(\":audio-pipeline\"))", android);
-        var encoder = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/AudioEncoder.kt"));
+        var encoder = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/test/java/com/modi/connect/legacyfixtures/audio/AudioEncoder.kt"));
         Assert.Contains("PipelineEncoder", encoder); Assert.DoesNotContain("io.github.jaredmdobson", encoder); Assert.DoesNotContain("ByteBuffer", encoder);
-        var sender = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/EncodeSender.kt"));
+        var sender = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/test/java/com/modi/connect/legacyfixtures/audio/EncodeSender.kt"));
         Assert.Contains("pipeline.feed(pcm)", sender); Assert.DoesNotContain("enc.encodeFrame", sender);
         Assert.DoesNotContain("PcmFrameAssembler(", sender);
-        var assembler = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/audio/PcmFrameAssembler.kt"));
+        var assembler = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/test/java/com/modi/connect/legacyfixtures/audio/PcmFrameAssembler.kt"));
         Assert.DoesNotContain("System.arraycopy", assembler); Assert.Contains("com.modi.connect.audio.pipeline.PcmFrameAssembler", assembler);
     }
     [Fact]

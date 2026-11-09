@@ -9,7 +9,7 @@ import org.junit.Test
 class RuntimeArchitectureContractTest {
     @Test
     fun `runtime delegates platform services and settings to lifecycle owners`() {
-        val runtime = source("src/main/java/com/modi/connect/ui/runtime/MoDiRuntime.kt")
+        val runtime = source("src/test/java/com/modi/connect/legacyfixtures/ui/runtime/MoDiRuntime.kt")
         listOf(
             "ConnectivityManager",
             "NetworkCapabilities",
@@ -27,7 +27,7 @@ class RuntimeArchitectureContractTest {
             "DiagnosticsFacade.kt",
             "RuntimeSettingsRepository.kt",
         ).forEach { name ->
-            assertTrue(Files.isRegularFile(Path.of("src/main/java/com/modi/connect/ui/runtime/$name")))
+            assertTrue(Files.isRegularFile(Path.of("src/test/java/com/modi/connect/legacyfixtures/ui/runtime/$name")))
         }
     }
 

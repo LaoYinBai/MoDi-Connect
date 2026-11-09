@@ -13,7 +13,8 @@ public sealed class ProtocolBinaryBoundaryTests
 
         Assert.DoesNotContain("MoDi-Connect-Protocol", appBuild, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("kotlin.srcDir", appBuild, StringComparison.Ordinal);
-        Assert.Contains("implementation(\"com.silvite.modi:modi-protocol-jvm:0.1.1\")", appBuild, StringComparison.Ordinal);
+        Assert.DoesNotContain("    implementation(\"com.silvite.modi:modi-protocol-jvm:0.1.1\")", appBuild, StringComparison.Ordinal);
+        Assert.Contains("implementation(\"com.silvite.modi:modi-protocol-jvm:0.1.1\")", File.ReadAllText(RepositoryLayout.Resolve("android/protocol-adapter/build.gradle.kts")), StringComparison.Ordinal);
         Assert.Contains("../third_party/modi-protocol/maven", settings, StringComparison.Ordinal);
         Assert.Contains("includeGroup(\"com.silvite.modi\")", settings, StringComparison.Ordinal);
         Assert.DoesNotContain("modi-protocol-jvm:+", appBuild, StringComparison.OrdinalIgnoreCase);

@@ -57,15 +57,7 @@
             android:exported="false"
             android:foregroundServiceType="microphone|mediaProjection" />
 
-        <service
-            android:name=".MediaProjectionService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
 
-        <service
-            android:name=".StreamingService"
-            android:exported="false"
-            android:foregroundServiceType="microphone|mediaProjection" />
 
     </application>
 

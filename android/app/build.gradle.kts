@@ -240,7 +240,7 @@ dependencies {
     implementation(project(":audio-pipeline"))
     implementation(project(":audio-platform-android"))
     // Package B: verified binary from the repository-local exclusive Maven source.
-    implementation("com.silvite.modi:modi-protocol-jvm:0.1.1")
+    testImplementation("com.silvite.modi:modi-protocol-jvm:0.1.1")
 
     // Compose BOM
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
