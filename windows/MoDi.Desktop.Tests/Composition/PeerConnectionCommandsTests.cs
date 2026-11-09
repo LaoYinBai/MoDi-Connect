@@ -18,5 +18,8 @@ public sealed class PeerConnectionCommandsTests
         Assert.Empty(core.PeerConnections.GetPeers().Targets); Assert.Empty(core.PeerConnections.GetSessions());
         await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => core.PeerConnections.CreateInvitationAsync([TransportProviderId.Parse("community.fifth")], default));
         Assert.Empty(core.Sessions.GetSnapshot().Sessions);
+        Assert.True(await core.PeerConnections.CloseIdleSessionAsync(SessionId.Parse("already-absent"), default));
+        await core.ShutdownAsync(default);
+        await Assert.ThrowsAsync<ServiceAccessException>(() => core.PeerConnections.CloseIdleSessionAsync(SessionId.Parse("already-absent"), default));
     }
 }

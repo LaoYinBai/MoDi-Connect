@@ -32,6 +32,8 @@ public sealed partial class SessionDirectoryPlugin(SessionRegistry sessions, Con
     /// <summary>Native admitted-business broker only; callers cannot mint Session authority from IDs.</summary>
     public ProtocolSessionOwner FindAuthenticatedSession(SessionId id) =>
         (_lifecycle ?? throw new ServiceAccessException(PluginFailureCode.Unavailable)).FindAuthenticated(id);
+    public Task<bool> CloseIdleSessionAsync(SessionId id, CancellationToken token) =>
+        (_lifecycle ?? throw new ServiceAccessException(PluginFailureCode.Unavailable)).CloseIdleAsync(id, token);
     public IReadOnlyList<ProtocolSessionSnapshot> GetProtocolSessions() => _lifecycle?.GetSnapshots() ?? [];
     public Task ReapClosedSessionsAsync(CancellationToken token) => _lifecycle?.ReapAsync(token) ?? Task.CompletedTask;
     public void RegisterServices(IServicePublisher publisher)

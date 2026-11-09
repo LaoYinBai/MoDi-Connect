@@ -33,6 +33,7 @@ internal class PeerConnectionsPlugin(private val product: () -> NextCoreProductC
             catch (cancelled: CancellationException) { work.requestCancel(); throw cancelled }
         } finally { withContext(NonCancellable) { child.release() }; synchronized(gate) { calls.remove(child) } }
     }
+    override suspend fun closeIdleSession(session: com.modi.connect.core.connectivity.SessionId): Boolean = owned { product().sessionControl.closeIdleSession(session) }
     override suspend fun readInvitation(presentation: String) = owned { product().connectionControl.readInvitation(it, presentation) }
     override suspend fun connectObservation(observation: UUID) = owned { owner ->
         val core = product(); val confirmation = core.peers.confirmTarget(owner, observation)

@@ -69,6 +69,15 @@ internal sealed class CoreSessionLifecycle
             return entry.Session;
         }
     }
+    internal Task<bool> CloseIdleAsync(SessionId id, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested(); ProtocolSessionOwner? owner;
+        lock (_gate) {
+            if (_closing) throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            owner = _entries.Values.SingleOrDefault(item => item.Session?.GetSnapshot().Binding.SessionId == id)?.Session;
+        }
+        return owner?.TryCloseIdleAsync(token) ?? Task.FromResult(true);
+    }
     internal IReadOnlyList<ProtocolSessionSnapshot> GetSnapshots()
     {
         Entry[] entries; lock (_gate) entries = _entries.Values.Where(item => item.Session != null).ToArray();

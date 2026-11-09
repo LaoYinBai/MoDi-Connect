@@ -44,6 +44,7 @@ internal sealed class PeerConnectionsPlugin(Func<NextCoreProductComposition> pro
             return result;
         } finally { await child.DisposeAsync().ConfigureAwait(false); lock (_gate) _calls.Remove(child); }
     }
+    public Task<bool> CloseIdleSessionAsync(SessionId session, CancellationToken token) => Owned(owned => product().SessionControl.CloseIdleSessionAsync(session, owned), token);
     public Task<ProtocolInvitationTarget> ReadInvitationAsync(string presentation, CancellationToken token) => Owned(owned => product().ConnectionControl.ReadInvitationAsync(_caller, presentation, owned), token);
     public Task<ProtocolSessionSnapshot> ConnectObservationAsync(Guid observation, CancellationToken token) => Owned(async owned => {
         var core = product(); var confirmation = core.Peers.ConfirmTarget(_caller, observation);

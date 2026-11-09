@@ -104,6 +104,7 @@ MoDi.App.Contracts.Peers.IPeerConnectionCommands
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolInvitationTarget] ReadInvitationAsync(System.String, System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot] ConnectInvitationAsync(System.String, MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint, System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot] ConnectObservationAsync(System.Guid, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[System.Boolean] CloseIdleSessionAsync(MoDi.App.Contracts.Connectivity.SessionId, System.Threading.CancellationToken)
 MoDi.App.Contracts.Peers.IPeerDirectory
   Method MoDi.App.Contracts.Peers.PeerDirectorySnapshot GetSnapshot()
 MoDi.App.Contracts.Peers.IPeerInvitationLease

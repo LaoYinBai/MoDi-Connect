@@ -77,6 +77,7 @@ com.modi.connect.core.peers.ConfirmedPeerTarget
   public java.lang.String com.modi.connect.core.peers.ConfirmedPeerTarget.toString()
 com.modi.connect.core.peers.IPeerConnectionCommands
   public abstract com.modi.connect.core.peers.PeerDirectorySnapshot com.modi.connect.core.peers.IPeerConnectionCommands.getPeers()
+  public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.closeIdleSession-19rg0A4(java.lang.String,kotlin.coroutines.Continuation<? super java.lang.Boolean>)
   public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.connectInvitation(java.lang.String,com.modi.connect.core.protocols.ProtocolInvitationEndpoint,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.ProtocolSessionSnapshot>)
   public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.connectObservation(java.util.UUID,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.ProtocolSessionSnapshot>)
   public abstract java.lang.Object com.modi.connect.core.peers.IPeerConnectionCommands.createInvitation(java.util.List<com.modi.connect.core.plugins.TransportProviderId>,kotlin.coroutines.Continuation<? super com.modi.connect.core.peers.IPeerInvitationLease>)

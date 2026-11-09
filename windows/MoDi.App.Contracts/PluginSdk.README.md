@@ -364,3 +364,13 @@ operations check approved protocol capability before Group/radio/preparation. Mi
 capability is a real error, not an old QR/HELLO fallback. `ForgetPeerAsync` revokes remembered
 reconnect policy; it does not forcibly terminate unrelated running business. Ordinary plugins do
 not obtain this `IHostControl` merely by claiming a role. No wire format is defined here.
+
+## Explicit idle Session close (candidate 0.1.26)
+
+The selected UI's `Connections.CloseIdleSessionAsync` / `connections.closeIdleSession` returns true
+for closed/already-absent Sessions, false while any prepared/running business binding or Channel is
+owned. Stop only your own business first and await cleanup. Busy never means permission to force
+close another business. Ordinary Audio Stop keeps its Session; explicit target replacement/clear
+releases an idle Session and leaves a busy one core-owned. Session loss retires only associated
+peer instances; unrelated local instances survive. Cancellation ends the caller wait, never proves
+cleanup complete; the core retains the close operation and exposes failures.

@@ -11,6 +11,8 @@ public interface IPeerConnectionCommands : IHostControl
     PeerDirectorySnapshot GetPeers();
     IReadOnlyList<TransportProviderDescriptor> GetProviders();
     IReadOnlyList<ProtocolSessionSnapshot> GetSessions();
+    /// <summary>True when closed/already absent; false while any business reservation/Channel is still owned. No forced disconnect.</summary>
+    Task<bool> CloseIdleSessionAsync(SessionId session, CancellationToken cancellationToken);
     Task<ProtocolInvitationTarget> ReadInvitationAsync(string presentation, CancellationToken cancellationToken);
     Task<ProtocolSessionSnapshot> ConnectObservationAsync(Guid observation, CancellationToken cancellationToken);
     Task<ProtocolSessionSnapshot> ConnectInvitationAsync(string presentation, ProtocolInvitationEndpoint selected, CancellationToken cancellationToken);

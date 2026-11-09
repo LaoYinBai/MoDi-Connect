@@ -33,6 +33,8 @@ class SessionDirectoryPlugin(private val sessions: SessionRegistry, private val 
     /** Native admitted-business broker only. IDs by themselves never grant authentication. */
     fun findAuthenticatedSession(id: com.modi.connect.core.connectivity.SessionId): ProtocolSessionOwner =
         (lifecycle ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).findAuthenticated(id)
+    suspend fun closeIdleSession(id: com.modi.connect.core.connectivity.SessionId): Boolean =
+        (lifecycle ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).closeIdle(id)
     fun getProtocolSessions(): List<ProtocolSessionSnapshot> = lifecycle?.getSnapshots().orEmpty()
     suspend fun reapClosedSessions() { lifecycle?.reap() }
     override fun registerServices(publisher: IServicePublisher) {

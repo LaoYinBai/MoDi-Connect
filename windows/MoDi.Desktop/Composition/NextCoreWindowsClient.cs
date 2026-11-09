@@ -71,12 +71,17 @@ internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposit
         await _commands.WaitAsync(token).ConfigureAwait(false);
         try {
             lock (_gate) { if (_closing || _session?.GetSnapshot().Phase == ProtocolSessionPhase.Authenticated && product().AudioClient.Prepared != null) return OperationResult.Failure("CLIENT_BUSY", "请先停止当前连接"); _connecting = true; _error = null; }
-            await StopRecoveryOwnerAsync().ConfigureAwait(false); _session = null;
             Publish();
             if (!Guid.TryParse(deviceId, out var observation)) return OperationResult.Failure("TARGET_INVALID", "目标设备已不可用");
             var core = product(); var confirmation = core.Peers.ConfirmTarget(_owner, observation);
             ProtocolSessionOwner session;
-            try { session = await core.ConnectionControl.ConnectAsync(_owner, confirmation, token).ConfigureAwait(false); }
+            try {
+                await StopRecoveryOwnerAsync().ConfigureAwait(false);
+                await core.AudioClient.StopAsync(default).ConfigureAwait(false);
+                if (_session is { } previous) await previous.TryCloseIdleAsync(default).ConfigureAwait(false);
+                _session = null;
+                session = await core.ConnectionControl.ConnectAsync(_owner, confirmation, token).ConfigureAwait(false);
+            }
             finally { core.Peers.ClearTarget(_owner, confirmation); }
             BusinessInstanceRequest? accepted = null;
             try { accepted = await AcceptSession(session, token).ConfigureAwait(false); ArmRecovery(confirmation, session, accepted); }

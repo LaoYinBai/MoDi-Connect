@@ -68,13 +68,13 @@ public sealed class ProductBusinessPluginTests
         var a = await f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default);
         var b = await f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default);
         Assert.Equal(BusinessScope.ForPeer(PeerId.Parse("remote")), a.Scope);
-        Assert.False(await session.TryCloseIdleAsync(default));
+        Assert.False(await f.CloseIdle(session.GetSnapshot().Binding.SessionId));
         await f.Manager.StartAsync(a, default); await f.Manager.StartAsync(b, default);
-        await f.Manager.StopAsync(a, default); Assert.False(await session.TryCloseIdleAsync(default));
+        await f.Manager.StopAsync(a, default); Assert.False(await f.CloseIdle(session.GetSnapshot().Binding.SessionId));
         Assert.Contains(f.Manager.GetSnapshots(), item => item.Id == b.Id && item.State == BusinessInstanceState.Running);
         Assert.Equal(0, f.Wire.Closes); Assert.Equal(ProtocolSessionPhase.Authenticated, session.GetSnapshot().Phase);
         await f.Manager.StopAsync(b, default); Assert.Equal(0, f.Wire.Closes);
-        Assert.True(await session.TryCloseIdleAsync(default)); Assert.True(await session.TryCloseIdleAsync(default));
+        Assert.True(await f.CloseIdle(session.GetSnapshot().Binding.SessionId)); Assert.True(await f.CloseIdle(session.GetSnapshot().Binding.SessionId));
         await Assert.ThrowsAsync<ServiceAccessException>(() => f.Manager.PrepareAsync(Fixture.Business.Id, session.GetSnapshot().Binding.SessionId, default));
         await f.Host.ShutdownAsync(default); Assert.Equal(1, f.Wire.Closes);
     }
@@ -108,6 +108,7 @@ public sealed class ProductBusinessPluginTests
             Host = host = new([new(SessionDirectoryPlugin.Declaration, () => _sessions), new(BusinessChannelServicesPlugin.Declaration, () => channels),
                 new(Business, () => Probe), new(BusinessInstancesPlugin.Declaration, () => Manager), new(ProductBusinessPlugin.Declaration(Business.Id), () => Client)]);
         }
+        internal Task<bool> CloseIdle(SessionId id) => _sessions.CloseIdleSessionAsync(id, default);
         internal Task<ProtocolSessionOwner> Open() => _sessions.OpenRegisteredConnectionAsync(_pool.Register(PeerId.Parse("remote"), Wire), PeerId.Parse("remote"), default);
     }
     private sealed class Probe : IPlugin, IBusinessPlugin {

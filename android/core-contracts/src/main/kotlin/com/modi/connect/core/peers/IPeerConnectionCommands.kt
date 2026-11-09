@@ -10,6 +10,8 @@ interface IPeerConnectionCommands : IHostControl {
     fun getPeers(): PeerDirectorySnapshot
     fun getProviders(): List<TransportProviderDescriptor>
     fun getSessions(): List<ProtocolSessionSnapshot>
+    /** True for closed/already absent, false while another business reservation/Channel is owned. */
+    suspend fun closeIdleSession(session: com.modi.connect.core.connectivity.SessionId): Boolean
     suspend fun readInvitation(presentation: String): ProtocolInvitationTarget
     suspend fun connectObservation(observation: java.util.UUID): ProtocolSessionSnapshot
     suspend fun connectInvitation(presentation: String, selected: ProtocolInvitationEndpoint): ProtocolSessionSnapshot

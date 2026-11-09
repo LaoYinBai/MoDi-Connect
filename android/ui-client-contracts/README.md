@@ -95,3 +95,13 @@ lease and cancel/join your listener when that intent ends; transferred Sessions 
 Provider IDs are extensible and are not restricted to `LinkChoice`. Missing approved capability
 rejects before native preparation. No peer is trusted by name/address, and no discovery action
 connects. Remembered-peer revocation blocks future reconnect, not another business's live Session.
+
+## Explicit idle Session close (candidate 0.1.26)
+
+The selected UI's `Connections.CloseIdleSessionAsync` / `connections.closeIdleSession` returns true
+for closed/already-absent Sessions, false while any prepared/running business binding or Channel is
+owned. Stop only your own business first and await cleanup. Busy never means permission to force
+close another business. Ordinary Audio Stop keeps its Session; explicit target replacement/clear
+releases an idle Session and leaves a busy one core-owned. Session loss retires only associated
+peer instances; unrelated local instances survive. Cancellation ends the caller wait, never proves
+cleanup complete; the core retains the close operation and exposes failures.

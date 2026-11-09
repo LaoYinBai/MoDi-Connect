@@ -64,11 +64,11 @@ class ProductBusinessPluginTest {
         val f = Fixture(); f.host.initialize(); val session = f.open(); val id = session.getSnapshot().binding.sessionId
         assertTrue(runCatching { f.manager.prepare(f.declaration.id, SessionId.parse("not-admitted")) }.exceptionOrNull() is ServiceAccessException)
         val a = f.manager.prepare(f.declaration.id, id); val b = f.manager.prepare(f.declaration.id, id)
-        assertEquals(BusinessScope.forPeer(PeerId.parse("remote")), a.scope); assertFalse(session.tryCloseIdle())
-        f.manager.start(a); f.manager.start(b); f.manager.stop(a); assertFalse(session.tryCloseIdle())
+        assertEquals(BusinessScope.forPeer(PeerId.parse("remote")), a.scope); assertFalse(f.closeIdle(id))
+        f.manager.start(a); f.manager.start(b); f.manager.stop(a); assertFalse(f.closeIdle(id))
         assertTrue(f.manager.getSnapshots().any { it.id == b.id && it.state == BusinessInstanceState.Running })
         assertEquals(0, f.wire.closes); assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
-        f.manager.stop(b); assertEquals(0, f.wire.closes); assertTrue(session.tryCloseIdle()); assertTrue(session.tryCloseIdle())
+        f.manager.stop(b); assertEquals(0, f.wire.closes); assertTrue(f.closeIdle(id)); assertTrue(f.closeIdle(id))
         assertTrue(runCatching { f.manager.prepare(f.declaration.id, id) }.exceptionOrNull() is ServiceAccessException)
         f.host.shutdown(); assertEquals(1, f.wire.closes)
     } }
@@ -97,6 +97,7 @@ class ProductBusinessPluginTest {
             HostPluginDefinition(BusinessChannelServicesPlugin.declaration, { channels }), HostPluginDefinition(declaration, { probe }),
             HostPluginDefinition(BusinessInstancesPlugin.declaration, { manager }),
             HostPluginDefinition(ProductBusinessPlugin.declaration(declaration.id, extra.map { it.manifest.id }), { client })) + extra) }
+        suspend fun closeIdle(id: SessionId) = sessions.closeIdleSession(id)
         suspend fun open() = sessions.openRegisteredConnection(pool.register(PeerId.parse("remote"), wire), PeerId.parse("remote"))
     }
     private class Probe : IPlugin, IBusinessPlugin {
