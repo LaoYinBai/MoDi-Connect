@@ -116,6 +116,24 @@ public sealed class ProductPluginManagementTests
         Assert.NotNull(inventory.ReadSelectedPackage(id)); // Recovery evidence/data was not erased.
         Assert.Null(restarted.PluginCatalog.Snapshot.Entries.Single(item => item.Id == id.Value).Safety);
     }
+    [Theory]
+    [InlineData(MoDi.Plugin.Hosting.PluginInstallStage.Committed)]
+    [InlineData(MoDi.Plugin.Hosting.PluginInstallStage.PendingRestart)]
+    public async Task Startup_requires_journal_hash_to_match_selected_inventory(MoDi.Plugin.Hosting.PluginInstallStage stage)
+    {
+        using var temp = TempDirectory.Create(); var id = PluginId.Parse("sample.product-local");
+        await using (var first = NextCoreProductComposition.Open(temp.Path)) {
+            await first.InitializeAsync(default);
+            await Confirm(first, await first.PluginImports.ReviewLocalPackageAsync(Package(), default));
+        }
+        var inventory = new MoDi.Plugin.Hosting.PluginInventoryStore(Path.Combine(temp.Path, "nextcore2/plugins"), "windows-managed");
+        inventory.WriteOperation(new(1, id.Value, null, new string('a', 64), stage));
+        await using var restarted = NextCoreProductComposition.Open(temp.Path); await restarted.InitializeAsync(default);
+        Assert.True(restarted.Host.CoreBootstrapSucceeded);
+        Assert.DoesNotContain(restarted.Host.Snapshots, item => item.Id == id);
+        Assert.NotNull(inventory.ReadSelectedPackage(id));
+        Assert.False(restarted.PluginCatalog.Snapshot.Entries.Single(item => item.Id == id.Value).IsEnabled);
+    }
     [Fact]
     public async Task Catalog_observes_background_release_and_closed_commands_cannot_restart_plugin()
     {

@@ -36,6 +36,12 @@ class PluginInventoryStoreTest {
         assertThrows(IllegalArgumentException::class.java) { store.prepare(packageBytes("0.2.0", "other.publisher"), source) }
         assertEquals("retained", File(data, "private.json").readText())
     }
+    @Test fun committedJournalMustMatchTheVerifiedSelection() = fixture { store, _ ->
+        val prepared = store.prepare(packageBytes(), source); store.commitSelection(prepared, null)
+        store.writeOperation(PluginInstallOperation(1, id.value, null, "a".repeat(64), PluginInstallStage.Committed))
+        assertThrows(IllegalStateException::class.java) { store.readOperation(id) }
+        assertNotNull(store.readSelectedPackage(id)) // Keep bytes and recovery evidence, never silently repair.
+    }
     private val source = PluginSource.parse("https://github.com/community/plugin")
     private val id = PluginId.parse("community.test")
     private fun fixture(body: (PluginInventoryStore, File) -> Unit) {

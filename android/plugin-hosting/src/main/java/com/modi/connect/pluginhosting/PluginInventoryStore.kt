@@ -196,6 +196,7 @@ class PluginInventoryStore(root: File, private val platform: String) {
             validateOperation(operation); require(operation.id == id.value)
             val selected = readSelectionCore(id)
             when {
+                operation.stage == PluginInstallStage.Committed && selected?.packageSha256 != operation.candidateHash -> error("Committed operation differs from selected inventory; recovery required")
                 operation.stage == PluginInstallStage.ReadyToCommit && selected?.packageSha256 == operation.candidateHash -> operation.copy(stage = PluginInstallStage.Committed)
                 operation.stage == PluginInstallStage.ReadyToRemove && selected == null -> operation.copy(stage = PluginInstallStage.Uninstalled)
                 operation.stage == PluginInstallStage.PendingRestart && selected?.packageSha256 != operation.candidateHash -> operation.copy(stage = PluginInstallStage.Prepared)

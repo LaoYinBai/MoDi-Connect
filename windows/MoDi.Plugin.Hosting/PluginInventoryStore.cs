@@ -142,6 +142,8 @@ public sealed partial class PluginInventoryStore
                 if (operation.Id != id.Value) throw new InvalidDataException("Operation owner mismatch");
                 // Selection is the last authoritative write. Resolve a completed pointer switch without another journal write.
                 var selected = ReadSelection(id);
+                if (operation.Stage == PluginInstallStage.Committed && selected?.PackageSha256 != operation.CandidateHash)
+                    throw new InvalidDataException("Committed operation differs from selected inventory; recovery required");
                 if (operation.Stage == PluginInstallStage.ReadyToCommit && selected?.PackageSha256 == operation.CandidateHash)
                     return operation with { Stage = PluginInstallStage.Committed };
                 if (operation.Stage == PluginInstallStage.ReadyToRemove && selected == null)
