@@ -12,6 +12,23 @@ import org.junit.Test
 import java.util.UUID
 
 class ConfirmedConnectionTest {
+    @Test fun `retained reconnect pins verified peer and endpoint and revocation blocks new calls`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(false); f.host.initialize()
+        val confirmation = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+        val first = f.control.connect(f.caller, confirmation)
+        assertTrue(runCatching { f.control.retainAuthenticatedTarget(f.caller, confirmation, first) }.exceptionOrNull() is ServiceAccessException)
+        f.directory.rememberPeer(first.getSnapshot().binding.expectedPeer, null)
+        val retained = f.control.retainAuthenticatedTarget(f.caller, confirmation, first)
+        f.source.close(); first.close(); f.probe.wire = ProtocolSessionOwnerTest.Wire()
+        f.control.connectRetained(f.caller, retained)
+        assertEquals(ConnectionIntent.TrustedReconnect, f.probe.lastRequest!!.intent)
+        assertEquals("remote", f.probe.lastRequest!!.expectedPeer!!.value)
+        assertEquals("opaque:target", f.probe.lastRequest!!.endpoint.value)
+        f.directory.revokePeer(PeerId.parse("remote"))
+        assertTrue(runCatching { f.control.connectRetained(f.caller, retained) }.exceptionOrNull() is ServiceAccessException)
+        assertEquals(2, f.probe.connects); f.host.shutdown()
+    } }
+
     @Test fun `explicit unknown peer authenticates before allocating real two-party Session`() = runBlocking { withTimeout(5000) {
         val f = Fixture(false); f.host.initialize()
         val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
@@ -143,12 +160,12 @@ class ConfirmedConnectionTest {
         }
     }
     private class Probe : IPlugin, ITransport, ITransportConnector, ITransportPreparation, ITransportListener {
-        val wire = ProtocolSessionOwnerTest.Wire(); var connects = 0; var listens = 0; var preparations = 0; var beforeReturn: (suspend () -> Unit)? = null
+        var wire = ProtocolSessionOwnerTest.Wire(); var lastRequest: TransportConnectRequest? = null; var connects = 0; var listens = 0; var preparations = 0; var beforeReturn: (suspend () -> Unit)? = null
         override fun accept(): kotlinx.coroutines.flow.Flow<ITransportConnection> = kotlinx.coroutines.flow.flow { listens++; emit(wire); awaitCancellation() }
         override val descriptor get() = wire.descriptor
         override suspend fun prepareLocalEndpoints(): List<TransportEndpoint> { preparations++; return listOf(TransportEndpoint.parse("opaque:target")) }
         override suspend fun initialize(context: IPluginContext) { }
         override suspend fun release() { }
-        override suspend fun connect(request: TransportConnectRequest): ITransportConnection { connects++; beforeReturn?.invoke(); return wire }
+        override suspend fun connect(request: TransportConnectRequest): ITransportConnection { lastRequest = request; connects++; beforeReturn?.invoke(); return wire }
     }
 }

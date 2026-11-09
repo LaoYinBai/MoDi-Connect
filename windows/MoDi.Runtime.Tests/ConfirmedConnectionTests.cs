@@ -11,6 +11,25 @@ namespace MoDi.Runtime.Tests;
 public sealed class ConfirmedConnectionTests
 {
     [Fact]
+    public async Task Retained_reconnect_uses_only_the_verified_endpoint_and_revocation_blocks_all_new_calls()
+    {
+        var f = new Fixture(false); await f.Host.InitializeAsync();
+        var confirmation = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
+        var first = await f.Control.ConnectAsync(f.Caller, confirmation, default);
+        Assert.Throws<ServiceAccessException>(() => f.Control.RetainAuthenticatedTarget(f.Caller, confirmation, first));
+        f.Directory.RememberPeer(first.GetSnapshot().Binding.ExpectedPeer, null);
+        var retained = f.Control.RetainAuthenticatedTarget(f.Caller, confirmation, first);
+        f.Source.Dispose(); await first.CloseAsync(default); f.Probe.Wire = new();
+        var next = await f.Control.ConnectRetainedAsync(f.Caller, retained, default);
+        Assert.Equal(ConnectionIntent.TrustedReconnect, f.Probe.LastRequest!.Intent);
+        Assert.Equal("remote", f.Probe.LastRequest.ExpectedPeer!.Value.Value);
+        Assert.Equal("opaque:target", f.Probe.LastRequest.Endpoint.Value);
+        f.Directory.RevokePeer(PeerId.Parse("remote"));
+        await Assert.ThrowsAsync<ServiceAccessException>(() => f.Control.ConnectRetainedAsync(f.Caller, retained, default));
+        Assert.Equal(2, f.Probe.Connects); await f.Host.ShutdownAsync(default);
+    }
+
+    [Fact]
     public async Task Explicit_unknown_peer_uses_protocol_identity_before_creating_two_party_session()
     {
         var f = new Fixture(false); await f.Host.InitializeAsync();
@@ -185,12 +204,12 @@ public sealed class ConfirmedConnectionTests
     }
     private sealed class Probe : IPlugin, ITransport, ITransportConnector, ITransportPreparation, ITransportListener
     {
-        public TransportProviderDescriptor Descriptor => Wire.Descriptor; internal ProtocolSessionOwnerTests.Wire Wire = new(); internal int Connects, Listens; internal int Preparations; internal Func<CancellationToken, Task>? BeforeReturn;
+        public TransportProviderDescriptor Descriptor => Wire.Descriptor; internal ProtocolSessionOwnerTests.Wire Wire = new(); internal TransportConnectRequest? LastRequest; internal int Connects, Listens; internal int Preparations; internal Func<CancellationToken, Task>? BeforeReturn;
         public async IAsyncEnumerable<ITransportConnection> AcceptAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) { Listens++; yield return Wire; await Task.Delay(Timeout.Infinite, token); }
         public Task<IReadOnlyList<TransportEndpoint>> PrepareLocalEndpointsAsync(CancellationToken token) { Preparations++; return Task.FromResult<IReadOnlyList<TransportEndpoint>>([TransportEndpoint.Parse("opaque:target")]); }
         public Task InitializeAsync(IPluginContext context, CancellationToken token) => Task.CompletedTask;
         public Task ReleaseAsync(CancellationToken token) => Task.CompletedTask;
-        public async Task<ITransportConnection> ConnectAsync(TransportConnectRequest request, CancellationToken token) { Connects++; if (BeforeReturn != null) await BeforeReturn(token); return Wire; }
+        public async Task<ITransportConnection> ConnectAsync(TransportConnectRequest request, CancellationToken token) { LastRequest = request; Connects++; if (BeforeReturn != null) await BeforeReturn(token); return Wire; }
     }
 }
 

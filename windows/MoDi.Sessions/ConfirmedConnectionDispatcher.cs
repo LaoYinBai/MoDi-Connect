@@ -26,9 +26,11 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
         if (target == null) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         return target;
     }
-    public async Task<ProtocolSessionOwner> ConnectAsync(PluginInstanceId caller, Guid confirmation, CancellationToken token)
+    public Task<ProtocolSessionOwner> ConnectAsync(PluginInstanceId caller, Guid confirmation, CancellationToken token) =>
+        ConnectCoreAsync(caller, () => Require(caller, confirmation), ConnectionIntent.ExplicitTarget, token);
+    private async Task<ProtocolSessionOwner> ConnectCoreAsync(PluginInstanceId caller, Func<ConfirmedPeerTarget> authorize, ConnectionIntent intent, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested(); var target = Require(caller, confirmation);
+        token.ThrowIfCancellationRequested(); var target = authorize(); var confirmation = target.ConfirmationId;
         var status = protocol.GetSnapshot();
         if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions" && item.ContractVersion == "0.1.0"))
             throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION");
@@ -47,11 +49,11 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
                 ITransportConnection? wire = null; ConnectionLeasePool.ConnectionOwner? registered = null; ProtocolSessionOwner? opened = null;
                 try
                 {
-                    if (Require(caller, confirmation) != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
                     wire = await transports.ConnectAsync(target.Provider, new(target.ExpectedPeer, target.Endpoint,
-                        ConnectionIntent.ExplicitTarget, ExecutionGeneration.From(Interlocked.Increment(ref _generation))), linked.Token).ConfigureAwait(false);
+                        intent, ExecutionGeneration.From(Interlocked.Increment(ref _generation))), linked.Token).ConfigureAwait(false);
                     linked.Token.ThrowIfCancellationRequested();
-                    if (Require(caller, confirmation) != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
                     if (target.ExpectedPeer is { } peer) {
                         registered = pool.Register(peer, wire);
                         opened = await sessions.OpenRegisteredConnectionAsync(registered, peer, linked.Token).ConfigureAwait(false);
@@ -59,7 +61,7 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
                         opened = await sessions.AdmitConnectionAsync(wire, null, ExecutionGeneration.From(Interlocked.Increment(ref _generation)), false, linked.Token).ConfigureAwait(false);
                     }
                     linked.Token.ThrowIfCancellationRequested();
-                    if (Require(caller, confirmation) != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
                     result = opened;
                 }
                 catch (Exception error)
@@ -78,10 +80,12 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
             await call.DisposeAsync().ConfigureAwait(false);
             lock (_gate) _pending.Remove(confirmation);
             if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-            return result ?? throw new InvalidOperationException("Missing authenticated result");
+            var transferred = result ?? throw new InvalidOperationException("Missing authenticated result");
+            authorize(); RememberConnected(caller, target, transferred); return transferred;
         }
         catch
         {
+            if (result != null) await result.CloseAsync(default).ConfigureAwait(false);
             await call.DisposeAsync().ConfigureAwait(false); // Failure retains parent ownership and blocks reuse.
             lock (_gate) _pending.Remove(confirmation);
             throw;
@@ -89,7 +93,7 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
     }
     public async Task ReleaseAsync(CancellationToken token)
     {
-        IChildResourceScope[] calls; lock (_gate) { _closing = true; calls = _pending.Values.ToArray(); }
+        IChildResourceScope[] calls; lock (_gate) { _closing = true; _retained.Clear(); _connected.Clear(); calls = _pending.Values.ToArray(); }
         var cleanup = Task.WhenAll(calls.Select(call => call.DisposeAsync().AsTask()));
         if (token.CanBeCanceled) await cleanup.WaitAsync(token).ConfigureAwait(false); else await cleanup.ConfigureAwait(false);
     }

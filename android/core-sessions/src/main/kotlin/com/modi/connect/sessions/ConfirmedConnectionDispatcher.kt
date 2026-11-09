@@ -28,8 +28,9 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         if (target == null) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         return target
     }
-    suspend fun connect(caller: PluginInstanceId, confirmation: UUID): ProtocolSessionOwner {
-        currentCoroutineContext().ensureActive(); val target = require(caller, confirmation); val expectedPeer = target.expectedPeer; val status = protocol.getSnapshot()
+    suspend fun connect(caller: PluginInstanceId, confirmation: UUID): ProtocolSessionOwner = connectCore(caller, { require(caller, confirmation) }, ConnectionIntent.ExplicitTarget)
+    private suspend fun connectCore(caller: PluginInstanceId, authorize: () -> ConfirmedPeerTarget, intent: ConnectionIntent): ProtocolSessionOwner {
+        currentCoroutineContext().ensureActive(); val target = authorize(); val confirmation = target.confirmationId; val expectedPeer = target.expectedPeer; val status = protocol.getSnapshot()
         if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
             throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
         if (expectedPeer == null) sessions.requireAdmission()
@@ -42,11 +43,11 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
             val work = call.resources.launch {
                 var wire: ITransportConnection? = null; var registered: ConnectionLeasePool.ConnectionOwner? = null; var opened: ProtocolSessionOwner? = null
                 try {
-                    if (require(caller, confirmation) != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                    if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
                     wire = transports.connect(target.provider, TransportConnectRequest(expectedPeer, target.endpoint,
-                        ConnectionIntent.ExplicitTarget, ExecutionGeneration.from(generation.incrementAndGet())))
+                        intent, ExecutionGeneration.from(generation.incrementAndGet())))
                     currentCoroutineContext().ensureActive()
-                    if (require(caller, confirmation) != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                    if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
                     if (expectedPeer != null) {
                         registered = pool.register(expectedPeer, wire)
                         opened = sessions.openRegisteredConnection(registered, expectedPeer)
@@ -54,7 +55,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
                         opened = sessions.admitConnection(wire, null, ExecutionGeneration.from(generation.incrementAndGet()), false)
                     }
                     currentCoroutineContext().ensureActive()
-                    if (require(caller, confirmation) != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                    if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
                     result = opened
                 } catch (error: Throwable) {
                     failure = error
@@ -71,12 +72,41 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
             finally { withContext(NonCancellable) { call.release() } }
             synchronized(gate) { pending.remove(confirmation) }
             failure?.let { throw it }
-            return checkNotNull(result)
+            val transferred = checkNotNull(result); authorize(); rememberConnected(caller, target, transferred); return transferred
         } catch (error: Throwable) {
-            withContext(NonCancellable) { call.release() }
+            withContext(NonCancellable) { result?.close(); call.release() }
             synchronized(gate) { pending.remove(confirmation) }
             throw error
         }
+    }
+    private data class CompletedTarget(val caller: PluginInstanceId, val target: ConfirmedPeerTarget, val session: ProtocolSessionOwner)
+    private val connected = mutableMapOf<ConnectionId, CompletedTarget>()
+    private val retainedTargets = mutableSetOf<RetainedTarget>()
+    class RetainedTarget internal constructor(internal val caller: PluginInstanceId, internal val target: ConfirmedPeerTarget) : IHostControl
+    private fun rememberConnected(caller: PluginInstanceId, target: ConfirmedPeerTarget, session: ProtocolSessionOwner) = synchronized(gate) {
+        connected.entries.removeAll { it.value.session.getSnapshot().phase == ProtocolSessionPhase.Closed }
+        if (closing || connected.size >= 128) throw ServiceAccessException(PluginFailureCode.Unavailable)
+        connected[session.getSnapshot().binding.connectionId] = CompletedTarget(caller, target, session)
+    }
+    fun retainAuthenticatedTarget(caller: PluginInstanceId, confirmation: UUID, session: ProtocolSessionOwner): RetainedTarget {
+        val target = require(caller, confirmation); val state = session.getSnapshot()
+        return synchronized(gate) {
+            val completed = connected[state.binding.connectionId]
+            if (closing || retainedTargets.size >= 128 || state.phase != ProtocolSessionPhase.Authenticated || !protocol.isCurrentAuthenticated(state.binding) ||
+                completed == null || completed.caller != caller || completed.target != target || completed.session !== session ||
+                peers.getSnapshot().peers.none { it.id == state.binding.expectedPeer && it.trust == PeerTrustState.Remembered }) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+            RetainedTarget(caller, target.copy(confirmationId = UUID.randomUUID(), expectedPeer = state.binding.expectedPeer)).also { retainedTargets.add(it) }
+        }
+    }
+    private fun requireRetained(caller: PluginInstanceId, target: RetainedTarget): ConfirmedPeerTarget = synchronized(gate) {
+        if (closing || target !in retainedTargets || target.caller != caller || !isCurrentCaller(caller) ||
+            peers.getSnapshot().peers.none { it.id == target.target.expectedPeer && it.trust == PeerTrustState.Remembered }) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        target.target
+    }
+    suspend fun connectRetained(caller: PluginInstanceId, target: RetainedTarget): ProtocolSessionOwner = connectCore(caller, { requireRetained(caller, target) }, ConnectionIntent.TrustedReconnect)
+    fun releaseRetainedTarget(caller: PluginInstanceId, target: RetainedTarget) = synchronized(gate) {
+        if (target.caller != caller) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        retainedTargets.remove(target); Unit
     }
     suspend fun readInvitation(caller: PluginInstanceId, presentation: String): ProtocolInvitationTarget =
         (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).read(caller, presentation)
@@ -138,7 +168,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         }
     }
     override suspend fun release() {
-        val calls = synchronized(gate) { closing = true; pending.values.toList() }
+        val calls = synchronized(gate) { closing = true; retainedTargets.clear(); connected.clear(); pending.values.toList() }
         val errors = mutableListOf<Throwable>()
         for (call in calls) try { call.release() } catch (error: Throwable) { errors.add(error) }
         if (errors.isNotEmpty()) throw CoreSessionCleanupException(errors)
