@@ -100,8 +100,8 @@ native UI loader is introduced. The independent `AlternateUi` fixture is the min
 
 Controlled edition compositions may provide `IOfficialAvaloniaUiBackend : IAvaloniaUiBackend` with
 borrowed `IUpdateService Updates`, and `IOfficialAvaloniaUiAttachment : IAvaloniaUiAttachment` with
-`Task CheckForStartupUpdateAsync(CancellationToken)`. These optional interfaces are supplied with that
-edition's candidate SDK; a bare community backend need not implement them. A replacement UI must
+`Task CheckForStartupUpdateAsync(CancellationToken)`. These optional interface declarations ship with the shared candidate SDK;
+a community backend need not implement them. A replacement UI must
 handle their absence without creating private updater implementations or inferring capabilities
 from a version string.
 
@@ -118,3 +118,13 @@ Review a local package or GitHub/npm source, show the actual review and obtain u
 to its request/hash, then call confirm. No npm scripts run and review never proves a security sandbox.
 `Plugins` provides the actual host-enforced enable/uninstall/lifecycle/risk catalog. An ordinary plugin
 does not acquire these controls by claiming a UI role. No control grants application shutdown ownership.
+
+## Optional edition types are shared metadata (candidate 0.1.25)
+
+`IOfficialAvaloniaUiBackend` and `IOfficialAvaloniaUiAttachment`, and their update DTO/interface,
+are declared in the common SDK in both editions. A replacement UI can safely check the optional
+interface at runtime without TypeLoadException. Community does not implement the update backend;
+handle absence and do not infer it from version or brand. Public declarations grant no updater,
+credential, executable download or shutdown authority to ordinary plugins. IUpdateService is a
+native IHostControl, not an ordinary published service. Only official native composition supplies it.
+Display ProductVersion only; internal Build fields are for updater/developer diagnostics.

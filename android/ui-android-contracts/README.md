@@ -60,7 +60,7 @@ surface.unmount() // wait; do not dispose processBackend
 
 Actual roots: [official UI](../ui-official/README.md) and the independent
 [alternate UI example](../plugin-fixtures/alternate-ui/README.md). The latter only references this
-public profile. The application's `UiHostComposition` registers the root with generic `PluginRuntimeHost`;
+public profile. The application's `AndroidApplicationComposition` registers the root in its sole product `PluginRuntimeHost`;
 the kernel itself has no Compose/official-UI import or UI-specific branch.
 
 Supported here: bundled/static Android UI implementations and source-level profile consumption.
@@ -90,10 +90,18 @@ claiming the application is already latest.
 
 The edition profile's `editionUpdatesOrUnavailable()` helper handles absence without native calls.
 Rendering lives in the UI plugin, not the capability interface. Downloaded native UI loading and
-direct backend shutdown are not granted. Source/API details accompany that edition SDK profile;
+direct backend shutdown are not granted. The declarations and absence fallback are part of this shared profile;
 do not infer availability from App Version. This is still a local SDK candidate, not a published API.
 
 The native application selects `AndroidUiPluginRegistration` in `AndroidApplicationComposition`.
 Its UI definition joins the same protected product Host as the backend, not a parallel UI-only Host.
 A replacement implements this profile and is selected by native product composition; unmounting it
 does not stop the product or another business. Current appearance is not part of the backend SDK.
+
+## Optional edition metadata (candidate 0.1.25)
+
+Both editions ship the declaration of `IEditionAndroidUiPlatform` and the data-only update contract.
+Use `platform as? IEditionAndroidUiPlatform` and handle null. Only official composition supplies the
+service. `IEditionUpdateCapability` is IHostControl and cannot be published/acquired as an ordinary
+plugin service. No updater, credential, executable delivery or installation algorithm is included
+in this shared SDK. Internal versionCode/Build fields are never a user-facing version label.
