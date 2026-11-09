@@ -18,8 +18,9 @@ class ConfirmedConnectionTest {
         val first = f.control.connect(f.caller, confirmation)
         assertTrue(runCatching { f.control.retainAuthenticatedTarget(f.caller, confirmation, first) }.exceptionOrNull() is ServiceAccessException)
         f.directory.rememberPeer(first.getSnapshot().binding.expectedPeer, null)
+        f.source.close() // Authenticated Session, not current discovery, is the proof after consent delays.
         val retained = f.control.retainAuthenticatedTarget(f.caller, confirmation, first)
-        f.source.close(); first.close(); f.probe.wire = ProtocolSessionOwnerTest.Wire()
+        first.close(); f.probe.wire = ProtocolSessionOwnerTest.Wire()
         f.control.connectRetained(f.caller, retained)
         assertEquals(ConnectionIntent.TrustedReconnect, f.probe.lastRequest!!.intent)
         assertEquals("remote", f.probe.lastRequest!!.expectedPeer!!.value)

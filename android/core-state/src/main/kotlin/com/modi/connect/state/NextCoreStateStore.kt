@@ -72,7 +72,7 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
         val record = StoredRecovery(scope, peer.value, provider.value, UUID.randomUUID(), 0, RecoveryPhase.Allowed, false)
         commit(state.copy(recoveries = state.recoveries.filter { it.scope != scope } + record)); record.cycle
     }
-    fun tryReserveAttempt(scope: String): RecoveryAttempt? = synchronized(gate) {
+    fun tryReserveAttempt(scope: String, expectedCycle: UUID? = null): RecoveryAttempt? = synchronized(gate) {
         ensureActive(); val current = find(scope)
         if (current.phase != RecoveryPhase.Allowed || current.attempts >= 5 || state.peers.none { it.id == current.peer && it.policy == RememberedPeerPolicy.Remembered }) return@synchronized null
         val next = current.copy(attempts = current.attempts + 1, phase = RecoveryPhase.Attempting)
@@ -83,13 +83,28 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
         check(attempt.owner === this && current.cycle == attempt.record.cycle && current.attempts == attempt.record.attempts && current.phase == RecoveryPhase.Attempting) { "Late or foreign recovery result" }
         replace(current.copy(phase = if (succeeded) RecoveryPhase.Succeeded else if (current.attempts >= 5) RecoveryPhase.Exhausted else RecoveryPhase.Allowed))
     }
+    /** An observer/restarted process has no live successful-result token and cannot refresh this budget. */
+    fun renewAuthenticatedCycle(proof: RecoveryAttempt): Unit = synchronized(gate) {
+        ensureActive(); val current = find(proof.record.scope)
+        check(proof.owner === this && current.cycle == proof.record.cycle && current.attempts == proof.record.attempts && current.phase == RecoveryPhase.Succeeded &&
+            state.peers.any { it.id == current.peer && it.policy == RememberedPeerPolicy.Remembered }) { "Current authenticated recovery proof required" }
+        replace(current.copy(cycle = UUID.randomUUID(), attempts = 0, phase = RecoveryPhase.Allowed, notificationClaimed = false))
+    }
+    fun stopRecovery(scope: String, expectedCycle: UUID): Boolean = synchronized(gate) {
+        ensureActive(); val current = find(scope); if (current.cycle != expectedCycle) return@synchronized false
+        replace(current.copy(phase = if (current.phase == RecoveryPhase.CleanupBlocked) RecoveryPhase.CleanupBlocked else RecoveryPhase.Stopped)); true
+    }
+    fun blockRecoveryForCleanup(scope: String, expectedCycle: UUID): Boolean = synchronized(gate) {
+        ensureActive(); val current = find(scope); if (current.cycle != expectedCycle) return@synchronized false
+        replace(current.copy(phase = RecoveryPhase.CleanupBlocked)); true
+    }
     fun stopRecovery(scope: String): Unit = synchronized(gate) {
         ensureActive(); val current = find(scope); replace(current.copy(phase = if (current.phase == RecoveryPhase.CleanupBlocked) RecoveryPhase.CleanupBlocked else RecoveryPhase.Stopped))
     }
     fun blockRecoveryForCleanup(scope: String): Unit = synchronized(gate) { ensureActive(); replace(find(scope).copy(phase = RecoveryPhase.CleanupBlocked)) }
-    fun tryClaimExhaustedNotification(scope: String): Boolean = synchronized(gate) {
+    fun tryClaimExhaustedNotification(scope: String, expectedCycle: UUID? = null): Boolean = synchronized(gate) {
         ensureActive(); val current = find(scope)
-        if (current.phase != RecoveryPhase.Exhausted || current.notificationClaimed) return@synchronized false
+        if (expectedCycle != null && current.cycle != expectedCycle || current.phase != RecoveryPhase.Exhausted || current.notificationClaimed) return@synchronized false
         replace(current.copy(notificationClaimed = true)); true
     }
     private fun find(scope: String) = state.recoveries.singleOrNull { it.scope == scope } ?: error("Unknown recovery scope")

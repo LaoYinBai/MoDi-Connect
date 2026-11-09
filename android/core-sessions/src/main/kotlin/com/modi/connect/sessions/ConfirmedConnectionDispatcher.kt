@@ -82,20 +82,23 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     private data class CompletedTarget(val caller: PluginInstanceId, val target: ConfirmedPeerTarget, val session: ProtocolSessionOwner)
     private val connected = mutableMapOf<ConnectionId, CompletedTarget>()
     private val retainedTargets = mutableSetOf<RetainedTarget>()
-    class RetainedTarget internal constructor(internal val caller: PluginInstanceId, internal val target: ConfirmedPeerTarget) : IHostControl
+    class RetainedTarget internal constructor(internal val caller: PluginInstanceId, internal val target: ConfirmedPeerTarget) : IHostControl {
+        val provider get() = target.provider
+        val verifiedPeer get() = checkNotNull(target.expectedPeer)
+    }
     private fun rememberConnected(caller: PluginInstanceId, target: ConfirmedPeerTarget, session: ProtocolSessionOwner) = synchronized(gate) {
         connected.entries.removeAll { it.value.session.getSnapshot().phase == ProtocolSessionPhase.Closed }
         if (closing || connected.size >= 128) throw ServiceAccessException(PluginFailureCode.Unavailable)
         connected[session.getSnapshot().binding.connectionId] = CompletedTarget(caller, target, session)
     }
     fun retainAuthenticatedTarget(caller: PluginInstanceId, confirmation: UUID, session: ProtocolSessionOwner): RetainedTarget {
-        val target = require(caller, confirmation); val state = session.getSnapshot()
+        val state = session.getSnapshot()
         return synchronized(gate) {
             val completed = connected[state.binding.connectionId]
             if (closing || retainedTargets.size >= 128 || state.phase != ProtocolSessionPhase.Authenticated || !protocol.isCurrentAuthenticated(state.binding) ||
-                completed == null || completed.caller != caller || completed.target != target || completed.session !== session ||
+                !isCurrentCaller(caller) || completed == null || completed.caller != caller || completed.target.confirmationId != confirmation || completed.session !== session ||
                 peers.getSnapshot().peers.none { it.id == state.binding.expectedPeer && it.trust == PeerTrustState.Remembered }) throw ServiceAccessException(PluginFailureCode.Unauthorized)
-            RetainedTarget(caller, target.copy(confirmationId = UUID.randomUUID(), expectedPeer = state.binding.expectedPeer)).also { retainedTargets.add(it) }
+            RetainedTarget(caller, completed.target.copy(confirmationId = UUID.randomUUID(), expectedPeer = state.binding.expectedPeer)).also { retainedTargets.add(it) }
         }
     }
     private fun requireRetained(caller: PluginInstanceId, target: RetainedTarget): ConfirmedPeerTarget = synchronized(gate) {

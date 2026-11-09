@@ -103,12 +103,12 @@ public sealed class NextCoreStateStore : IDisposable
             Commit(_state with { Recoveries = _state.Recoveries.Where(item => item.Scope != scope).Append(record).ToArray() }); return record.Cycle;
         }
     }
-    public RecoveryAttempt? TryReserveAttempt(string scope)
+    public RecoveryAttempt? TryReserveAttempt(string scope, Guid? expectedCycle = null)
     {
         lock (_gate)
         {
             EnsureActive(); var current = Find(scope);
-            if (current.Phase != RecoveryPhase.Allowed || current.Attempts >= 5) return null;
+            if (expectedCycle.HasValue && current.Cycle != expectedCycle.Value || current.Phase != RecoveryPhase.Allowed || current.Attempts >= 5) return null;
             if (!_state.Peers.Any(item => item.Id == current.Peer && item.Policy == RememberedPeerPolicy.Remembered)) return null;
             var next = current with { Attempts = current.Attempts + 1, Phase = RecoveryPhase.Attempting };
             Replace(next); return new(this, next);
@@ -124,17 +124,32 @@ public sealed class NextCoreStateStore : IDisposable
             Replace(current with { Phase = succeeded ? RecoveryPhase.Succeeded : current.Attempts >= 5 ? RecoveryPhase.Exhausted : RecoveryPhase.Allowed });
         }
     }
+    /// <summary>Only the live owner of the just-completed authenticated result may open the next outage cycle.
+    /// A restarted process, observer or old result cannot refresh the budget.</summary>
+    public void RenewAuthenticatedCycle(RecoveryAttempt proof)
+    {
+        lock (_gate) {
+            EnsureActive(); var current = Find(proof.Record.Scope);
+            if (proof.Owner != this || current.Cycle != proof.Record.Cycle || current.Attempts != proof.Record.Attempts || current.Phase != RecoveryPhase.Succeeded ||
+                !_state.Peers.Any(item => item.Id == current.Peer && item.Policy == RememberedPeerPolicy.Remembered)) throw new InvalidOperationException("Current authenticated recovery proof required");
+            Replace(current with { Cycle = Guid.NewGuid(), Attempts = 0, Phase = RecoveryPhase.Allowed, NotificationClaimed = false });
+        }
+    }
+    public bool StopRecovery(string scope, Guid expectedCycle)
+    { lock (_gate) { EnsureActive(); var current = Find(scope); if (current.Cycle != expectedCycle) return false; Replace(current with { Phase = current.Phase == RecoveryPhase.CleanupBlocked ? RecoveryPhase.CleanupBlocked : RecoveryPhase.Stopped }); return true; } }
+    public bool BlockRecoveryForCleanup(string scope, Guid expectedCycle)
+    { lock (_gate) { EnsureActive(); var current = Find(scope); if (current.Cycle != expectedCycle) return false; Replace(current with { Phase = RecoveryPhase.CleanupBlocked }); return true; } }
     public void StopRecovery(string scope)
     {
         lock (_gate) { EnsureActive(); var current = Find(scope); Replace(current with { Phase = current.Phase == RecoveryPhase.CleanupBlocked ? RecoveryPhase.CleanupBlocked : RecoveryPhase.Stopped }); }
     }
     public void BlockRecoveryForCleanup(string scope) { lock (_gate) { EnsureActive(); Replace(Find(scope) with { Phase = RecoveryPhase.CleanupBlocked }); } }
-    public bool TryClaimExhaustedNotification(string scope)
+    public bool TryClaimExhaustedNotification(string scope, Guid? expectedCycle = null)
     {
         lock (_gate)
         {
             EnsureActive(); var current = Find(scope);
-            if (current.Phase != RecoveryPhase.Exhausted || current.NotificationClaimed) return false;
+            if (expectedCycle.HasValue && current.Cycle != expectedCycle.Value || current.Phase != RecoveryPhase.Exhausted || current.NotificationClaimed) return false;
             Replace(current with { NotificationClaimed = true }); return true;
         }
     }

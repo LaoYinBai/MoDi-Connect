@@ -14,6 +14,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProductBusinessPluginTest {
+    @Test fun `awaited Stop of an old request preserves the replacement and shared Session`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(); f.host.initialize(); val session = f.open()
+        val old = f.client.prepare(session); f.client.startPrepared(old); f.client.stopPrepared(old)
+        val next = f.client.prepare(session); f.client.startPrepared(next); f.client.stopPrepared(old)
+        assertEquals(next, f.client.prepared); assertEquals(BusinessInstanceState.Running, f.client.snapshot!!.state); assertEquals(0, f.wire.closes)
+        f.host.shutdown()
+    } }
+
     @Test fun `capture consent and route are bound to exact prepared request and old results cannot revive it`() = runBlocking { withTimeout(5000) {
         lateinit var f: Fixture
         val capture = AndroidCaptureOwnerPlugin(null, client = { f.client })

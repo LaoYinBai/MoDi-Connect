@@ -17,6 +17,8 @@ public sealed partial class ConfirmedConnectionDispatcher
         internal RetainedTarget(PluginInstanceId caller, ConfirmedPeerTarget target) { Caller = caller; Target = target; }
         internal PluginInstanceId Caller { get; }
         internal ConfirmedPeerTarget Target { get; }
+        public TransportProviderId Provider => Target.Provider;
+        public PeerId VerifiedPeer => Target.ExpectedPeer!.Value;
     }
     private void RememberConnected(PluginInstanceId caller, ConfirmedPeerTarget target, ProtocolSessionOwner session)
     {
@@ -28,13 +30,13 @@ public sealed partial class ConfirmedConnectionDispatcher
     }
     public RetainedTarget RetainAuthenticatedTarget(PluginInstanceId caller, Guid confirmation, ProtocolSessionOwner session)
     {
-        var target = Require(caller, confirmation); var state = session.GetSnapshot();
+        var state = session.GetSnapshot();
         lock (_gate) {
             if (_closing || _retained.Count >= 128 || state.Phase != ProtocolSessionPhase.Authenticated || !protocol.IsCurrentAuthenticated(state.Binding) ||
-                !_connected.TryGetValue(state.Binding.ConnectionId, out var completed) || completed.Caller != caller || completed.Target != target || !ReferenceEquals(completed.Session, session) ||
+                !isCurrentCaller(caller) || !_connected.TryGetValue(state.Binding.ConnectionId, out var completed) || completed.Caller != caller || completed.Target.ConfirmationId != confirmation || !ReferenceEquals(completed.Session, session) ||
                 !peers.GetSnapshot().Peers.Any(item => item.Id == state.Binding.ExpectedPeer && item.Trust == PeerTrustState.Remembered))
                 throw new ServiceAccessException(PluginFailureCode.Unauthorized);
-            var retained = new RetainedTarget(caller, target with { ConfirmationId = Guid.NewGuid(), ExpectedPeer = state.Binding.ExpectedPeer });
+            var retained = new RetainedTarget(caller, completed.Target with { ConfirmationId = Guid.NewGuid(), ExpectedPeer = state.Binding.ExpectedPeer });
             _retained.Add(retained); return retained;
         }
     }

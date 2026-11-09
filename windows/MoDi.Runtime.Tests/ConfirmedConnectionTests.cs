@@ -18,8 +18,9 @@ public sealed class ConfirmedConnectionTests
         var first = await f.Control.ConnectAsync(f.Caller, confirmation, default);
         Assert.Throws<ServiceAccessException>(() => f.Control.RetainAuthenticatedTarget(f.Caller, confirmation, first));
         f.Directory.RememberPeer(first.GetSnapshot().Binding.ExpectedPeer, null);
+        f.Source.Dispose(); // Discovery may expire while the user is still granting capture consent.
         var retained = f.Control.RetainAuthenticatedTarget(f.Caller, confirmation, first);
-        f.Source.Dispose(); await first.CloseAsync(default); f.Probe.Wire = new();
+        await first.CloseAsync(default); f.Probe.Wire = new();
         var next = await f.Control.ConnectRetainedAsync(f.Caller, retained, default);
         Assert.Equal(ConnectionIntent.TrustedReconnect, f.Probe.LastRequest!.Intent);
         Assert.Equal("remote", f.Probe.LastRequest.ExpectedPeer!.Value.Value);

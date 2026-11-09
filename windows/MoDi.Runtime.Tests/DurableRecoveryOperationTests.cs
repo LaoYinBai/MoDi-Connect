@@ -40,6 +40,27 @@ public sealed class DurableRecoveryOperationTests
         Assert.Throws<InvalidOperationException>(() => fixture.State.BeginManualRecovery("client.audio", PeerId.Parse("remote"), TransportProviderId.Parse("test.wan")));
         await Assert.ThrowsAnyAsync<Exception>(() => operation.StopAsync());
     }
+    [Fact]
+    public async Task Only_successful_live_result_can_renew_an_outage_and_old_episode_stop_cannot_stop_its_successor()
+    {
+        using var fixture = new Fixture(); var attempts = 0;
+        var first = new DurableRecoveryOperation(fixture.State, "client.audio", () => true, _ => Task.CompletedTask, _ => { attempts++; return Task.FromResult(true); }, () => { }, TimeSpan.Zero);
+        Assert.True(await first.RunAsync()); var next = first.ContinueAfterSuccess();
+        Assert.Throws<InvalidOperationException>(() => first.ContinueAfterSuccess());
+        await first.StopAsync(); Assert.Equal(RecoveryPhase.Allowed, fixture.State.GetSnapshot().Recoveries.Single().Phase);
+        Assert.True(await next.RunAsync()); Assert.Equal(2, attempts); await next.StopAsync();
+    }
+    [Fact]
+    public async Task Late_stop_of_an_old_episode_cannot_overwrite_a_new_manual_cycle()
+    {
+        using var fixture = new Fixture();
+        var old = new DurableRecoveryOperation(fixture.State, "client.audio", () => true, _ => Task.CompletedTask, _ => Task.FromResult(true), () => { }, TimeSpan.Zero);
+        Assert.True(await old.RunAsync());
+        var next = fixture.State.BeginManualRecovery("client.audio", PeerId.Parse("remote"), TransportProviderId.Parse("test.wan"));
+        await old.StopAsync();
+        var state = fixture.State.GetSnapshot().Recoveries.Single();
+        Assert.Equal(next, state.Cycle); Assert.Equal(RecoveryPhase.Allowed, state.Phase);
+    }
     private sealed class Fixture : IDisposable {
         private readonly string path = Path.Combine(Path.GetTempPath(), "nextcore-recovery-" + Guid.NewGuid().ToString("N"));
         internal readonly NextCoreStateStore State;

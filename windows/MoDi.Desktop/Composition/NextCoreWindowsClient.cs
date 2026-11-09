@@ -15,7 +15,7 @@ namespace MoDi.Desktop.Composition;
 
 /// <summary>Official single-active receiving policy and borrowed presentation projections.
 /// Its process-owned plugin scope survives UI unmount. No old receiver/link/runtime is consulted.</summary>
-internal sealed class NextCoreWindowsClient(Func<NextCoreProductComposition> product, SynchronizationContext? presentationContext)
+internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposition> product, SynchronizationContext? presentationContext)
     : IPlugin, IReceiverStatusSource, IPairingService, IAudioSettingsCommands
 {
     internal static PluginManifest Declaration => new() {
@@ -47,10 +47,11 @@ internal sealed class NextCoreWindowsClient(Func<NextCoreProductComposition> pro
     public Task InitializeAsync(IPluginContext context, CancellationToken token) {
         token.ThrowIfCancellationRequested(); _owner = context.InstanceId; _resources = context.Resources;
         context.Resources.Defer(() => new ValueTask(ReleaseAsync(default)));
+        StartRecoveryOwner(context.Resources);
         Publish();
         _watcher = context.Resources.Run(async owned => {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
-            while (await timer.WaitForNextTickAsync(owned).ConfigureAwait(false)) Publish();
+            while (await timer.WaitForNextTickAsync(owned).ConfigureAwait(false)) { Publish(); RequestRecoveryIfNeeded(); }
         });
         return Task.CompletedTask;
     }
@@ -70,26 +71,29 @@ internal sealed class NextCoreWindowsClient(Func<NextCoreProductComposition> pro
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _commandsLifetime.Token); token = lifetime.Token;
         await _commands.WaitAsync(token).ConfigureAwait(false);
         try {
-            lock (_gate) { if (_closing || _session != null) return OperationResult.Failure("CLIENT_BUSY", "请先停止当前连接"); _connecting = true; _error = null; }
+            lock (_gate) { if (_closing || _session?.GetSnapshot().Phase == ProtocolSessionPhase.Authenticated && product().AudioClient.Prepared != null) return OperationResult.Failure("CLIENT_BUSY", "请先停止当前连接"); _connecting = true; _error = null; }
+            await StopRecoveryOwnerAsync().ConfigureAwait(false); _session = null;
             Publish();
             if (!Guid.TryParse(deviceId, out var observation)) return OperationResult.Failure("TARGET_INVALID", "目标设备已不可用");
             var core = product(); var confirmation = core.Peers.ConfirmTarget(_owner, observation);
             var session = await core.ConnectionControl.ConnectAsync(_owner, confirmation, token).ConfigureAwait(false);
-            try { await AcceptSession(session, token).ConfigureAwait(false); }
-            catch { await session.CloseAsync(default).ConfigureAwait(false); throw; }
+            BusinessInstanceRequest? accepted = null;
+            try { accepted = await AcceptSession(session, token).ConfigureAwait(false); ArmRecovery(confirmation, session, accepted); }
+            catch { if (accepted != null) await core.AudioClient.StopPreparedAsync(accepted, default).ConfigureAwait(false); throw; }
             return OperationResult.Success();
         } catch (OperationCanceledException) { throw; }
         catch (Exception error) { _error = FailureCode(error); return OperationResult.Failure(_error, "连接尚未就绪，请检查设备和协议能力"); }
         finally { _connecting = false; Publish(); _commands.Release(); }
     }
-    private async Task AcceptSession(ProtocolSessionOwner session, CancellationToken token) {
+    private async Task<BusinessInstanceRequest> AcceptSession(ProtocolSessionOwner session, CancellationToken token, Action<BusinessInstanceRequest>? admitted = null) {
         var core = product();
-        var request = await core.AudioClient.PrepareAsync(session).ConfigureAwait(false);
+        var request = await core.AudioClient.PrepareAsync(session).ConfigureAwait(false); admitted?.Invoke(request);
         try {
             await core.AudioClient.StartPreparedAsync(request, token).ConfigureAwait(false);
             lock (_gate) { if (_closing) throw new OperationCanceledException(); _session = session; }
             core.Peers.RememberPeer(session.GetSnapshot().Binding.ExpectedPeer, null);
-        } catch { await core.AudioClient.StopAsync(default).ConfigureAwait(false); throw; }
+            return request;
+        } catch { await core.AudioClient.StopPreparedAsync(request, default).ConfigureAwait(false); throw; }
     }
     public async Task<OperationResult> RefreshQrAsync(CancellationToken token) {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _commandsLifetime.Token); token = lifetime.Token;
@@ -106,7 +110,7 @@ internal sealed class NextCoreWindowsClient(Func<NextCoreProductComposition> pro
                     _listenerCancellation = new();
                     _listener = _resources!.Run(async owned => {
                         using var linked = CancellationTokenSource.CreateLinkedTokenSource(owned, _listenerCancellation.Token);
-                        await core.ConnectionControl.ListenAsync(_owner, TransportProviderId.Parse("transport.lan"), AcceptSession, linked.Token).ConfigureAwait(false);
+                        await core.ConnectionControl.ListenAsync(_owner, TransportProviderId.Parse("transport.lan"), (session, callbackToken) => AcceptSession(session, callbackToken), linked.Token).ConfigureAwait(false);
                     });
                 }
                 _pairing.Set(_pairing.Snapshot with { QrPng = QrCodeHelper.GeneratePng(next.Document.Presentation), ExpiresAt = next.Document.ExpiresAt, ErrorCode = null, ErrorMessage = null }, presentationContext);
@@ -121,7 +125,7 @@ internal sealed class NextCoreWindowsClient(Func<NextCoreProductComposition> pro
         var core = product(); var missing = !core.Protocol.GetSnapshot().SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions");
         var metrics = core.AudioClient.Prepared is { } request ? core.AudioRoot.GetMetrics(request) : null;
         var session = _session?.GetSnapshot(); var authenticated = session?.Phase == ProtocolSessionPhase.Authenticated;
-        var state = _connecting ? ReceiverState.Connecting : authenticated ? metrics?.DecodedFrames > 0 ? ReceiverState.Streaming : ReceiverState.Connected : ReceiverState.Idle;
+        var state = _recovery?.IsRunning == true ? ReceiverState.Reconnecting : _connecting ? ReceiverState.Connecting : authenticated ? metrics?.DecodedFrames > 0 ? ReceiverState.Streaming : ReceiverState.Connected : ReceiverState.Idle;
         var provider = core.Sessions.GetSnapshot().Sessions.FirstOrDefault(item => item.Id == session?.Binding.SessionId)?.Connections.FirstOrDefault(item => item.Id == session?.Binding.ConnectionId)?.Provider;
         var code = _error ?? (missing ? "PROTOCOL_CAPABILITY_UNAVAILABLE" : core.AudioClient.Failure?.Code.ToString());
         var links = core.Transports.GetProviders().Select(provider => new LinkStatusSnapshot(MapLink(provider.Id), LinkAvailability.Inactive, provider.Id.Value,
@@ -136,13 +140,15 @@ internal sealed class NextCoreWindowsClient(Func<NextCoreProductComposition> pro
     private static LinkKind MapLink(TransportProviderId id) => id.Value switch { "transport.lan" => LinkKind.Lan, "transport.p2p" => LinkKind.WifiDirect, "transport.bluetooth" => LinkKind.Bluetooth, "transport.usb" => LinkKind.Usb, _ => LinkKind.None };
     public async Task ReleaseAsync(CancellationToken token) {
         lock (_gate) _closing = true;
-        _commandsLifetime.Cancel(); _watcher?.RequestCancel(); _listenerCancellation?.Cancel();
+        _commandsLifetime.Cancel(); _watcher?.RequestCancel(); _listenerCancellation?.Cancel(); _recoveryWorker?.RequestCancel();
+        await StopRecoveryOwnerAsync().ConfigureAwait(false);
         await _commands.WaitAsync().ConfigureAwait(false);
         try {
             if (_listener != null) try { await _listener.Completion.ConfigureAwait(false); } catch (OperationCanceledException) { }
             if (_invitation != null) await _invitation.DisposeAsync().ConfigureAwait(false);
             await product().AudioClient.StopAsync(default).ConfigureAwait(false);
-            if (_session != null) await _session.CloseAsync(default).ConfigureAwait(false);
+            // Core Session owner closes shared connections at product shutdown, not this audio client.
+            if (_recoveryWorker != null) try { await _recoveryWorker.Completion.ConfigureAwait(false); } catch (OperationCanceledException) { }
             if (_watcher != null) try { await _watcher.Completion.ConfigureAwait(false); } catch (OperationCanceledException) { }
         } finally { _commands.Release(); }
     }

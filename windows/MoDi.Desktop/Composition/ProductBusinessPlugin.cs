@@ -88,6 +88,11 @@ internal sealed class ProductBusinessPlugin(Func<PluginRuntimeHost> getHost, Bus
         }
         return token.CanBeCanceled ? operation.WaitAsync(token) : operation;
     }
+    internal Task StopPreparedAsync(BusinessInstanceRequest request, CancellationToken token) {
+        Entry? entry; lock (_gate) entry = _current is { } current && current.Request == request ? current : null;
+        var operation = entry == null ? Task.CompletedTask : StopEntry(entry);
+        return token.CanBeCanceled ? operation.WaitAsync(token) : operation;
+    }
     internal Task StopAsync(CancellationToken token) {
         Entry? entry; lock (_gate) entry = _current;
         var operation = entry == null ? Task.CompletedTask : StopEntry(entry);

@@ -50,6 +50,16 @@ public sealed class ProductBusinessPluginTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening); Assert.Equal(0, f.Probe.Starts);
         Assert.Null(f.Client.Failure); await f.Host.ShutdownAsync(default);
     }
+    [Fact]
+    public async Task Awaited_stop_of_a_retired_request_cannot_stop_its_replacement()
+    {
+        var f = new Fixture(); await f.Host.InitializeAsync(); var session = await f.Open();
+        var old = await f.Client.PrepareAsync(session); await f.Client.StartPreparedAsync(old, default); await f.Client.StopPreparedAsync(old, default);
+        var next = await f.Client.PrepareAsync(session); await f.Client.StartPreparedAsync(next, default);
+        await f.Client.StopPreparedAsync(old, default);
+        Assert.Equal(next, f.Client.Prepared); Assert.Equal(BusinessInstanceState.Running, f.Client.Snapshot!.State); Assert.Equal(0, f.Wire.Closes);
+        await f.Host.ShutdownAsync(default);
+    }
     private sealed class Fixture
     {
         private static PluginManifest Business => new() { Id = PluginId.Parse("test.product-business"), Publisher = "test", Version = "0.1.0", ApiRange = "*", Roles = [PluginRole.Business] };

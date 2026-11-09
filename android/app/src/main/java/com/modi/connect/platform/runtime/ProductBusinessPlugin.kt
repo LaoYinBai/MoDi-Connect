@@ -91,6 +91,10 @@ internal class ProductBusinessPlugin(private val getHost: () -> PluginRuntimeHos
         }
         work.awaitCompletion() // Cancellation ends this wait; the host intent remains owned until explicit Stop.
     }
+    suspend fun stopPrepared(request: BusinessInstanceRequest) {
+        val entry = synchronized(gate) { current?.takeIf { it.request == request } }
+        if (entry != null) stopEntry(entry).await()
+    }
     suspend fun stop() { val entry = synchronized(gate) { current }; if (entry != null) stopEntry(entry).await() }
     private fun operation(body: suspend () -> Unit): Deferred<Unit> {
         val root = SupervisorJob()
