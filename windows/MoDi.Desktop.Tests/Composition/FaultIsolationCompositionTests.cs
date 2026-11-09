@@ -130,8 +130,10 @@ public sealed class FaultIsolationCompositionTests
             var temp = TempDirectory.Create();
             var runtime = new TestReceiverRuntime();
             var dependencies = new TestProductionDependencies(
-                runtime,
-                new FixedLocalAddressResolver("192.168.1.20"),
+                new MoDi.Desktop.Adapters.ReceiverStatusAdapter(runtime),
+                new MoDi.Desktop.Adapters.PairingAdapter(runtime, TimeProvider.System, _ => new byte[] { 1 }),
+                new MoDi.Desktop.Adapters.AudioSettingsAdapter(runtime),
+                new MoDi.Desktop.Adapters.NetworkStatusAdapter(runtime, new FixedLocalAddressResolver("192.168.1.20")),
                 new MemoryRegistryStore(),
                 temp.Path,
                 new RecordingImageSelectionService(),

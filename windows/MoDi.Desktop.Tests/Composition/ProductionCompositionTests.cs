@@ -11,6 +11,13 @@ namespace MoDi.Desktop.Tests.Composition;
 public sealed class ProductionCompositionTests
 {
     [Fact]
+    public void Shipped_desktop_assembly_has_no_Core1_orchestration_or_protocol_codec_dependency()
+    {
+        var assembly = typeof(ProductionComposition).Assembly;
+        Assert.DoesNotContain(assembly.GetTypes(), type => type.FullName is "MoDi.Desktop.AudioEngine" or "MoDi.Desktop.Services.ReceiverController" or "MoDi.Desktop.Connectivity.Receiver.ReceiverLinkRuntime" || type.FullName!.StartsWith("MoDi.Desktop.Links."));
+        Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => reference.Name == "MoDi.Protocol");
+    }
+    [Fact]
     public async Task Real_production_factory_owns_one_protected_NextCore_host_and_missing_protocol_does_not_prevent_local_ui()
     {
         using var temp = TempDirectory.Create();
@@ -44,7 +51,7 @@ public sealed class ProductionCompositionTests
         using var composition = Create(temp.Path, out var runtime,
             new MoDi.Ui.Avalonia.AvaloniaUiPluginRegistration(SelectedUi.Manifest, () => root));
         await composition.InitializeBackendAsync(CancellationToken.None);
-        Assert.Equal(0, root.InitializeCalls);
+        Assert.Equal(1, root.InitializeCalls);
         await Assert.ThrowsAsync<UiMountObservedException>(() => composition.MountUiAsync(new Avalonia.Application(), CancellationToken.None));
         Assert.Equal(1, root.InitializeCalls);
         Assert.Same(composition.UiServices, root.Backend);
@@ -139,8 +146,10 @@ public sealed class ProductionCompositionTests
     {
         runtime = new TestReceiverRuntime();
         return ProductionComposition.CreateForTest(new TestProductionDependencies(
-            runtime,
-            new FixedLocalAddressResolver("192.168.1.20"),
+            new MoDi.Desktop.Adapters.ReceiverStatusAdapter(runtime),
+            new MoDi.Desktop.Adapters.PairingAdapter(runtime, TimeProvider.System, _ => new byte[] { 1 }),
+            new MoDi.Desktop.Adapters.AudioSettingsAdapter(runtime),
+            new MoDi.Desktop.Adapters.NetworkStatusAdapter(runtime, new FixedLocalAddressResolver("192.168.1.20")),
             new MemoryRegistryStore(),
             root,
             new RecordingImageSelectionService(),

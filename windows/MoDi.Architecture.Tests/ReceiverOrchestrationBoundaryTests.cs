@@ -6,7 +6,7 @@ public sealed class ReceiverOrchestrationBoundaryTests
     public void Receiver_controller_does_not_own_physical_links_or_subscribe_to_link_events()
     {
         var controller = File.ReadAllText(RepositoryLayout.Resolve(
-            "windows/MoDi.Desktop/Services/ReceiverController.cs"));
+            "windows/MoDi.Desktop.Tests/LegacyCore1Fixtures/Services/ReceiverController.cs"));
 
         Assert.DoesNotContain("LinkManager", controller, StringComparison.Ordinal);
         Assert.DoesNotContain("StartLanAsync", controller, StringComparison.Ordinal);

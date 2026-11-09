@@ -9,7 +9,6 @@ using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
 using MoDi.Runtime;
 using MoDi.Sessions;
-using MoDi.Desktop.Services;
 
 namespace MoDi.Desktop.Composition;
 

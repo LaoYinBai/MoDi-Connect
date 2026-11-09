@@ -28,7 +28,8 @@ public sealed class ProtocolBinaryBoundaryTests
     [Fact]
     public void Windows_consumes_the_pinned_local_NuGet_binary_instead_of_a_protocol_project()
     {
-        var project = ProjectFile.Load("windows/MoDi.Desktop/MoDi.Desktop.csproj");
+        var project = ProjectFile.Load("windows/MoDi.Protocol.Adapter/MoDi.Protocol.Adapter.csproj");
+        Assert.DoesNotContain(ProjectFile.Load("windows/MoDi.Desktop/MoDi.Desktop.csproj").PackageReferences, item => item.Id == "MoDi.Protocol");
         Assert.DoesNotContain(project.ProjectReferences, reference =>
             reference.Include.Contains("MoDi-Connect-Protocol", StringComparison.OrdinalIgnoreCase) ||
             reference.Include.Contains("MoDi.Protocol.csproj", StringComparison.OrdinalIgnoreCase));
@@ -39,9 +40,9 @@ public sealed class ProtocolBinaryBoundaryTests
         Assert.Contains("packageSourceMapping", nugetConfig, StringComparison.Ordinal);
         Assert.Contains("package pattern=\"MoDi.Protocol\"", nugetConfig, StringComparison.Ordinal);
 
-        var projectText = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/MoDi.Desktop.csproj"));
-        Assert.Contains("Name=\"VerifyProtocolArtifacts\"", projectText, StringComparison.Ordinal);
-        Assert.Contains("scripts\\protocol\\Verify-ProtocolArtifacts.ps1", projectText, StringComparison.Ordinal);
+        var projectText = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Protocol.Adapter/MoDi.Protocol.Adapter.csproj"));
+        Assert.Contains("Name=\"VerifyApprovedProtocolArtifact\"", projectText, StringComparison.Ordinal);
+        Assert.Contains("scripts/protocol/Verify-ProtocolArtifacts.ps1", projectText, StringComparison.Ordinal);
         Assert.Contains("-RepositoryRoot", projectText, StringComparison.Ordinal);
         Assert.Contains("BeforeTargets=\"CoreCompile\"", projectText, StringComparison.Ordinal);
         Assert.Contains("-ResolvedNuGetPackageRoot", projectText, StringComparison.Ordinal);

@@ -1,13 +1,14 @@
 using System;
 using MoDi.App.Contracts;
-using MoDi.Desktop.Adapters;
 using MoDi.Desktop.Platform.Startup;
 
 namespace MoDi.Desktop.Composition;
 
 internal sealed record TestProductionDependencies(
-    IReceiverRuntime ReceiverRuntime,
-    ILocalAddressResolver LocalAddressResolver,
+    IReceiverStatusSource Receiver,
+    IPairingService Pairing,
+    IAudioSettingsCommands Audio,
+    IStateSource<NetworkStatusSnapshot> Network,
     IRegistryStore RegistryStore,
     string ApplicationDataRoot,
     IImageSelectionService ImageSelection,

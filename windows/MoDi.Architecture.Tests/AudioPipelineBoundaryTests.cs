@@ -19,7 +19,7 @@ public sealed class AudioPipelineBoundaryTests
     [Fact]
     public void Legacy_audio_entry_only_adapts_packets_to_the_transport_independent_business_pipeline()
     {
-        var entry = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/AudioEngine.cs"));
+        var entry = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop.Tests/LegacyCore1Fixtures/AudioEngine.cs"));
         Assert.Contains("AudioPlaybackPipeline", entry);
         Assert.DoesNotContain("_decoder.TrackSequence", entry); Assert.DoesNotContain("new JitterBuffer", entry);
         Assert.DoesNotContain("new PlaybackScheduler", entry); Assert.DoesNotContain("new AudioWatchdog", entry);
@@ -40,7 +40,7 @@ public sealed class AudioPipelineBoundaryTests
         }
         foreach (var name in new[] { "Speaker", "Cable" })
         {
-            var caller = File.ReadAllText(RepositoryLayout.Resolve($"windows/MoDi.Desktop/Core/Adapters/{name}Renderer.cs"));
+            var caller = File.ReadAllText(RepositoryLayout.Resolve($"windows/MoDi.Desktop.Tests/LegacyCore1Fixtures/Core/Adapters/{name}Renderer.cs"));
             Assert.Contains("NativeAudioOutputFactory", caller); Assert.DoesNotContain("new WaveOutEvent", caller); Assert.DoesNotContain("new WasapiOut", caller);
         }
     }
@@ -127,16 +127,16 @@ public sealed class AudioPipelineBoundaryTests
     {
         var desktop = ProjectFile.Load("windows/MoDi.Desktop/MoDi.Desktop.csproj");
         Assert.Contains(desktop.ProjectReferences, reference => reference.Include.Replace('\\', '/').EndsWith("MoDi.Plugins.Audio/MoDi.Plugins.Audio.csproj", StringComparison.Ordinal));
-        var decoder = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/OpusDecodePipeline.cs"));
+        var decoder = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop.Tests/LegacyCore1Fixtures/OpusDecodePipeline.cs"));
         Assert.Contains("MoDi.Plugins.Audio.Pipeline.OpusDecodePipeline", decoder); Assert.DoesNotContain("new OpusDecoder", decoder); Assert.DoesNotContain("SequenceHelper", decoder);
-        var jitter = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/JitterBuffer.cs"));
+        var jitter = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop.Tests/LegacyCore1Fixtures/JitterBuffer.cs"));
         Assert.Contains("MoDi.Plugins.Audio.Pipeline.JitterBuffer", jitter); Assert.DoesNotContain("SortedDictionary", jitter);
-        var playback = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/PlaybackScheduler.cs"));
+        var playback = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop.Tests/LegacyCore1Fixtures/PlaybackScheduler.cs"));
         Assert.Contains("MoDi.Plugins.Audio.Pipeline.PlaybackScheduler", playback);
         Assert.DoesNotContain("new Timer", playback); Assert.DoesNotContain("private void Tick", playback);
-        var watchdog = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/AudioWatchdog.cs"));
+        var watchdog = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop.Tests/LegacyCore1Fixtures/AudioWatchdog.cs"));
         Assert.Contains("MoDi.Plugins.Audio.Pipeline.AudioWatchdog", watchdog); Assert.DoesNotContain("new Timer", watchdog);
-        var router = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/AudioRouter.cs"));
+        var router = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop.Tests/LegacyCore1Fixtures/AudioRouter.cs"));
         Assert.Contains("MoDi.Plugins.Audio.Pipeline.AudioRouter", router); Assert.DoesNotContain("ApplyFade(", router);
         Assert.DoesNotContain("private bool EnsureSpeaker", router);
         var android = File.ReadAllText(RepositoryLayout.Resolve("android/app/build.gradle.kts")); Assert.Contains("implementation(project(\":audio-pipeline\"))", android);

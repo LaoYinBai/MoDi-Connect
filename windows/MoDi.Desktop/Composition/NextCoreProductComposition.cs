@@ -107,10 +107,10 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     }
     private string OwnedDataPath(PluginId id, string profile) => Host.Snapshots.Any(entry => entry.Id == id && entry.Protected)
         ? Path.Combine(profile, "nextcore2", "builtin-data", id.Value) : _plugins.Inventory.DataPath(id);
-    internal static NextCoreProductComposition Open(string ownedProfileRoot)
+    internal static NextCoreProductComposition Open(string ownedProfileRoot, System.Collections.Generic.IEnumerable<HostPluginDefinition>? productDefinitions = null)
     {
         var state = NextCoreStateStore.Open(ownedProfileRoot);
-        try { return new(state, ownedProfileRoot); } catch { state.Dispose(); throw; }
+        try { return new(state, ownedProfileRoot, productDefinitions: productDefinitions); } catch { state.Dispose(); throw; }
     }
     internal Task InitializeAsync(CancellationToken token)
     {

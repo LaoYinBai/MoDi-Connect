@@ -45,8 +45,7 @@ internal static class Program
             return;
         }
 
-        try { BuildAvaloniaApp().StartWithClassicDesktopLifetime(args); }
-        finally { Links.UsbDeviceHelper.Shutdown(); }
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
     public static AppBuilder BuildAvaloniaApp()

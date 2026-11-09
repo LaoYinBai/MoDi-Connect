@@ -101,7 +101,7 @@ public partial class App : Application
     private async Task ExitApplicationAsync()
     {
         if (Interlocked.CompareExchange(ref _exitStarted, 1, 0) != 0) return;
-        Links.UsbDeviceHelper.BeginShutdown(); _shutdown.Cancel();
+        _shutdown.Cancel();
         if (_mainWindow != null) _mainWindow.Loaded -= OnMainWindowLoaded;
         if (_ui != null) _ui.ExitRequested -= OnUiExitRequested;
         try { if (_composition != null) await _composition.ShutdownAsync(CancellationToken.None); }
@@ -112,7 +112,7 @@ public partial class App : Application
         args.Handled = GlobalExceptionBoundary.HandleDispatcherException(args.Exception);
     private void OnDesktopExit(object? sender, ControlledApplicationLifetimeExitEventArgs args)
     {
-        Links.UsbDeviceHelper.BeginShutdown(); _shutdown.Cancel();
+        _shutdown.Cancel();
         Dispatcher.UIThread.UnhandledException -= OnDispatcherUnhandledException;
         if (_desktop != null) { _desktop.Exit -= OnDesktopExit; _desktop.ShutdownRequested -= OnShutdownRequested; }
         try { _composition?.Dispose(); }

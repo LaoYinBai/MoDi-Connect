@@ -29,15 +29,7 @@
       Command="pwsh -NoProfile -File &quot;$(ApplicationRepositoryRoot)\scripts\repository\Test-RepositoryBinaryHygiene.ps1&quot; -RepositoryRoot &quot;$(ApplicationRepositoryRoot)&quot;" />
   </Target>
 
-  <Target Name="VerifyProtocolArtifacts" BeforeTargets="CoreCompile">
-    <Exec
-      WorkingDirectory="$(ApplicationRepositoryRoot)"
-      Command="pwsh -NoProfile -File &quot;$(ApplicationRepositoryRoot)\scripts\protocol\Verify-ProtocolArtifacts.ps1&quot; -RepositoryRoot &quot;$(ApplicationRepositoryRoot)&quot; -ResolvedNuGetPackageRoot &quot;$(NuGetPackageRoot)modi.protocol\0.1.1&quot;" />
-  </Target>
-
   <ItemGroup>
-    <!-- MoDi Protocol -->
-    <PackageReference Include="MoDi.Protocol" Version="0.1.1" />
     <ProjectReference Include="../MoDi.Transports.P2p.Windows/MoDi.Transports.P2p.Windows.csproj" />
     <ProjectReference Include="../MoDi.Transports.Bluetooth.Windows/MoDi.Transports.Bluetooth.Windows.csproj" />
     <ProjectReference Include="../MoDi.Transports.Usb.Windows/MoDi.Transports.Usb.Windows.csproj" />
@@ -51,12 +43,11 @@
     <ProjectReference Include="..\MoDi.State\MoDi.State.csproj" />
     <ProjectReference Include="..\MoDi.Plugins.Audio\MoDi.Plugins.Audio.csproj" />
     <ProjectReference Include="..\MoDi.Plugins.Audio.Windows\MoDi.Plugins.Audio.Windows.csproj" />
+    <PackageReference Include="InTheHand.Net.Bluetooth" Version="4.2.4" />
     <!-- UI 框架 -->
     <PackageReference Include="Avalonia" Version="12.1.0" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.0" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.0" />
-    <PackageReference Include="InTheHand.Net.Bluetooth" Version="4.2.4" />
-    <PackageReference Include="Makaretu.Dns.Multicast" Version="0.27.0" />
     <!-- 音频 -->
     <PackageReference Include="NAudio" Version="2.3.0" />
     <PackageReference Include="Concentus" Version="2.2.2" />
