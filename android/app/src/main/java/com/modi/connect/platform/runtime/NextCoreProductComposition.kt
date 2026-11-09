@@ -2,6 +2,7 @@ package com.modi.connect.platform.runtime
 
 import android.content.Context
 import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.plugins.IBusinessInstanceCommands
 import com.modi.connect.peers.*
 import com.modi.connect.sessions.*
 import com.modi.connect.state.*
@@ -39,6 +40,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val audioPlatform = com.modi.connect.audio.platform.AndroidAudioServicesPlugin(audioCapture::createSource)
     val audioClient: ProductBusinessPlugin = ProductBusinessPlugin({ host }, businessChannels, com.modi.connect.plugins.audio.AudioPlugin.declaration.id,
         prepareNative = audioCapture::prepare, prepareIntent = audioCapture::register)
+    val businessInstances: IBusinessInstanceCommands = BusinessInstancesPlugin({ host }, sessionControl, businessChannels) { it == com.modi.connect.plugins.audio.AudioPlugin.declaration.id }
     val discovery = PeerDiscoveryPlugin(peers, transports::getDiscoveryProviders, transports::discover)
     val nativeLan = context?.let { com.modi.connect.transports.lan.android.AndroidLanTransportPlugin(it, "0.0.0.0", 0, "MoDi-" + localPeer.value.take(8)) }
     val nativeUsb = context?.let { com.modi.connect.transports.usb.UsbTransportPlugin(0) }
@@ -47,6 +49,7 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
     val nativeP2p = context?.let { com.modi.connect.transports.p2p.android.AndroidP2pTransportPlugin(it) }
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(BusinessChannelServicesPlugin.declaration, { businessChannels }),
+        HostPluginDefinition(BusinessInstancesPlugin.declaration, { businessInstances as BusinessInstancesPlugin }),
         HostPluginDefinition(com.modi.connect.audio.platform.AndroidAudioServicesPlugin.declaration, { audioPlatform }),
         HostPluginDefinition(AndroidCaptureOwnerPlugin.declaration, { audioCapture }),
         HostPluginDefinition(ProductBusinessPlugin.declaration(com.modi.connect.plugins.audio.AudioPlugin.declaration.id, listOf(AndroidCaptureOwnerPlugin.declaration.id)), { audioClient }),

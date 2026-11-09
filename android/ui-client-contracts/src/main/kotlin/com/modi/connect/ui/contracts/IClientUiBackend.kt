@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 /** Current single-active client presentation profile. Borrowed commands/state only: no host lifecycle,
  * native capture authorization, concrete link manager or protocol implementation is granted to a UI. */
 interface IClientUiBackend {
+    val businessInstances: com.modi.connect.core.plugins.IBusinessInstanceCommands? get() = null
     val pluginImports: com.modi.connect.core.plugins.IPluginImportCommands? get() = null
     val pluginCommands: com.modi.connect.core.plugins.IPluginManagementCommands? get() = null
     /** Prepare an exact authenticated target before requesting native capture consent. */

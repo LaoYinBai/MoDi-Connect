@@ -90,7 +90,7 @@ public sealed class ProductionComposition : IDisposable
 
         UiServices = new AvaloniaUiBackend(Receiver, Pairing, Audio, Network, Appearance, ImageSelection, Startup,
             PersonalizationReset, Logs, Markdown, ExternalNavigation, Clipboard, Plugins, [AudioFeature],
-            ApplicationVersion(), timeProvider, onboardingService, product?.PluginImports, product?.PluginCompanions);
+            ApplicationVersion(), timeProvider, onboardingService, product?.PluginImports, product?.PluginCompanions, product?.BusinessInstances);
         _uiRegistration = uiRegistration ?? new(OfficialUiPlugin.Declaration, () => new OfficialUiPlugin());
         if (product == null) _kernel.RegisterExternal(new(_uiRegistration.Manifest, () =>
             _uiPlugin = _uiRegistration.Create() ?? throw new InvalidOperationException("UI factory returned null")));

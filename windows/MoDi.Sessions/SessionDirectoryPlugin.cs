@@ -29,6 +29,9 @@ public sealed partial class SessionDirectoryPlugin(SessionRegistry sessions, Con
     /// <summary>Native confirmed-target/listener dispatcher only; never offered by the read-only directory service.</summary>
     public Task<ProtocolSessionOwner> OpenRegisteredConnectionAsync(ConnectionLeasePool.ConnectionOwner connection, PeerId peer, CancellationToken token) =>
         (_lifecycle ?? throw new ServiceAccessException(PluginFailureCode.Unavailable)).OpenAsync(connection, peer, token);
+    /// <summary>Native admitted-business broker only; callers cannot mint Session authority from IDs.</summary>
+    public ProtocolSessionOwner FindAuthenticatedSession(SessionId id) =>
+        (_lifecycle ?? throw new ServiceAccessException(PluginFailureCode.Unavailable)).FindAuthenticated(id);
     public IReadOnlyList<ProtocolSessionSnapshot> GetProtocolSessions() => _lifecycle?.GetSnapshots() ?? [];
     public Task ReapClosedSessionsAsync(CancellationToken token) => _lifecycle?.ReapAsync(token) ?? Task.CompletedTask;
     public void RegisterServices(IServicePublisher publisher)

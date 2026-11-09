@@ -353,6 +353,11 @@ MoDi.App.Contracts.Plugins.IBusinessInstance
   Method System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken)
   Property MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot Snapshot
+MoDi.App.Contracts.Plugins.IBusinessInstanceCommands
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot] GetSnapshots()
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.BusinessInstanceRequest] PrepareAsync(MoDi.App.Contracts.Plugins.PluginId, System.Nullable`1[MoDi.App.Contracts.Connectivity.SessionId], System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot] StartAsync(MoDi.App.Contracts.Plugins.BusinessInstanceRequest, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Plugins.BusinessInstanceSnapshot] StopAsync(MoDi.App.Contracts.Plugins.BusinessInstanceRequest, System.Threading.CancellationToken)
 MoDi.App.Contracts.Plugins.IBusinessPlugin
   Method MoDi.App.Contracts.Plugins.IBusinessInstance CreateInstance(MoDi.App.Contracts.Plugins.IBusinessContext)
 MoDi.App.Contracts.Plugins.IChildResourceScope

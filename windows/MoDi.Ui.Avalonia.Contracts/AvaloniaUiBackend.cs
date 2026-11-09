@@ -13,9 +13,10 @@ public sealed class AvaloniaUiBackend : IAvaloniaUiBackend
         IPluginCatalogService plugins, IReadOnlyList<IBuiltInFeature> features, string productVersion,
         TimeProvider clock, IOnboardingService? onboarding = null,
         MoDi.App.Contracts.Plugins.IPluginImportCommands? pluginImports = null,
-        MoDi.App.Contracts.Plugins.IPluginCompanionCommands? pluginCompanions = null)
+        MoDi.App.Contracts.Plugins.IPluginCompanionCommands? pluginCompanions = null,
+        MoDi.App.Contracts.Plugins.IBusinessInstanceCommands? businessInstances = null)
     {
-        PluginImports = pluginImports; PluginCompanions = pluginCompanions;
+        PluginImports = pluginImports; PluginCompanions = pluginCompanions; BusinessInstances = businessInstances;
         Receiver = new BorrowedState<ReceiverSnapshot>(receiver); Pairing = new BorrowedPairing(pairing); Audio = new BorrowedAudio(audio);
         Network = new BorrowedState<NetworkStatusSnapshot>(network);
         Appearance = appearance; Images = images; Startup = startup; Personalization = personalization;
@@ -35,6 +36,7 @@ public sealed class AvaloniaUiBackend : IAvaloniaUiBackend
     public IExternalNavigationService Navigation { get; }
     public IClipboardService Clipboard { get; }
     public IPluginCatalogService Plugins { get; }
+    public MoDi.App.Contracts.Plugins.IBusinessInstanceCommands? BusinessInstances { get; }
     public MoDi.App.Contracts.Plugins.IPluginImportCommands? PluginImports { get; }
     public MoDi.App.Contracts.Plugins.IPluginCompanionCommands? PluginCompanions { get; }
     public IReadOnlyList<IBuiltInFeature> Features { get; }

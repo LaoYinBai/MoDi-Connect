@@ -15,6 +15,7 @@ class NextCoreAndroidClientTest {
         product = NextCoreProductComposition.open(directory, listOf(HostPluginDefinition(NextCoreAndroidClient.declaration, { client })))
         try {
             product.initialize()
+            assertNotNull(client.businessInstances)
             assertTrue(product.host.snapshots.any { it.id == NextCoreAndroidClient.declaration.id && it.protectedCore })
             assertTrue(client.audioStates.value.statusMessage.contains("协议"))
             assertFalse(client.prepareStart(client.currentStartRequest()))

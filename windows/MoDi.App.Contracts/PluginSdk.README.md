@@ -321,3 +321,28 @@ An optional `ITransportPreparation : IHostControl` lets a transport prepare loca
 P2P keeps the accepted 1.0.8 physical topology: Windows uses passive device metadata then an explicitly selected `WiFiDirectDevice.FromIdAsync` connection to Android GO; Android uses public `createGroup`/connection/group info and the existing Group-formed wait. UDP implementation, queues and state remain separate from LAN. A late native Windows device is awaited and owned, never abandoned on cancellation. Android borrows an existing Group without removing it; successful own creation records a private fingerprint and cleanup refuses a different/unknown Group. Android's global Group API provides no atomic cross-application ownership lease; this is a conservative cooperative guard, not a security guarantee or proof of vendor cleanup stability. Unknown creation outcomes remain cleanup-incomplete rather than deleting an unproven Group. No old HELLO, paired-device store, automatic scan/connect or app-private protocol packet is imported.
 
 The Windows selector currently exposes bounded provider-local opaque candidate keys and an explicit native P2P UDP port. Android explicit preparation supplies the GO/listener endpoint. Final GUI rendezvous mounting and the protocol's first-identity admission consumer are separate takeover consumers; actual P2P stability, reconnection metrics and device cleanup remain deferred per the owner. Controlled fake native ports and real loopback datagrams are not real Group validation.
+
+## Trusted UI business instance control (candidate 0.1.23)
+
+The selected UI receives `IBusinessInstanceCommands` from its platform backend (`BusinessInstances`).
+This is `IHostControl`, not an ordinary service obtainable by declaring a plugin role or capability.
+Install/review/enable the package first, then use the actual host-controlled entry:
+
+```csharp
+var request = await backend.BusinessInstances!.PrepareAsync(PluginId.Parse("community.example"), null, ct);
+await backend.BusinessInstances.StartAsync(request, ct);
+// UI detach only unsubscribes. Explicit user Stop retires this exact request:
+await backend.BusinessInstances.StopAsync(request, ct);
+```
+
+A null Session creates `BusinessScope.Local`. A peer instance requires an existing, fully admitted
+authenticated Session ID; fabricated/closed IDs are rejected. The broker creates IDs/generations,
+validates remote contracts and binds `IChannelFactory` to that exact Session. Start/Stop never borrow
+a global socket or close another business's Session. Stop joins cleanup and finally retires the handle;
+old Start is rejected, and repeated old Stop cannot stop a replacement. Cancellation ends a caller's
+wait, not the retained operation. Failed cleanup remains visible and is not reported as Released.
+
+Native built-in Audio uses its dedicated product/platform consent profile, not this generic entry,
+so a UI cannot bypass Android capture consent. Local/peer scope and single/coordinated deployment
+remain separate dimensions. `GetSnapshots` contains current instances plus a bounded recent terminal
+window, not a persistent activity-history feature. No new protocol/wire support is implied.

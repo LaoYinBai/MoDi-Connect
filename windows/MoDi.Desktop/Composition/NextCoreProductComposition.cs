@@ -37,6 +37,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     internal MoDi.Sessions.BusinessChannelServicesPlugin BusinessChannels { get; }
     internal MoDi.Plugins.Audio.Windows.WindowsAudioServicesPlugin AudioPlatform { get; }
     internal ProductBusinessPlugin AudioClient { get; }
+    internal IBusinessInstanceCommands BusinessInstances { get; }
     internal MoDi.Plugins.Audio.Business.AudioReceiverPlugin AudioRoot { get; }
     private readonly ManagedPluginBackend _plugins;
     internal IPluginImportCommands PluginImports => _plugins.Imports;
@@ -59,7 +60,10 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
         AudioRoot = new();
         AudioPlatform = new();
         AudioClient = new(CurrentHost, BusinessChannels, MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id);
+        var businessInstances = new BusinessInstancesPlugin(CurrentHost, SessionControl, BusinessChannels, id => id == MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id);
+        BusinessInstances = businessInstances;
         var definitions = new System.Collections.Generic.List<HostPluginDefinition> {
+            new(BusinessInstancesPlugin.Declaration, () => businessInstances),
             new(MoDi.Sessions.BusinessChannelServicesPlugin.Declaration, () => BusinessChannels),
             new(ProductBusinessPlugin.Declaration(MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id), () => AudioClient),
             new(MoDi.Plugins.Audio.Windows.WindowsAudioServicesPlugin.Declaration, () => AudioPlatform),

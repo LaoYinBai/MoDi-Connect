@@ -30,6 +30,9 @@ class SessionDirectoryPlugin(private val sessions: SessionRegistry, private val 
     fun requireAdmission(): IProtocolAdmissionControl = requireAdmission(protocol)
     suspend fun admitConnection(wire: com.modi.connect.core.transports.ITransportConnection, expectedPeer: PeerId?, generation: ExecutionGeneration, incoming: Boolean): ProtocolSessionOwner =
         admitConnection(localPeer, protocol, connections, lifecycle ?: throw ServiceAccessException(PluginFailureCode.Unavailable), wire, expectedPeer, generation, incoming)
+    /** Native admitted-business broker only. IDs by themselves never grant authentication. */
+    fun findAuthenticatedSession(id: com.modi.connect.core.connectivity.SessionId): ProtocolSessionOwner =
+        (lifecycle ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).findAuthenticated(id)
     fun getProtocolSessions(): List<ProtocolSessionSnapshot> = lifecycle?.getSnapshots().orEmpty()
     suspend fun reapClosedSessions() { lifecycle?.reap() }
     override fun registerServices(publisher: IServicePublisher) {

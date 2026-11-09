@@ -276,6 +276,11 @@ com.modi.connect.core.plugins.IBusinessInstance
   public abstract com.modi.connect.core.plugins.BusinessInstanceSnapshot com.modi.connect.core.plugins.IBusinessInstance.getSnapshot()
   public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstance.start(kotlin.coroutines.Continuation<? super kotlin.Unit>)
   public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstance.stop(kotlin.coroutines.Continuation<? super kotlin.Unit>)
+com.modi.connect.core.plugins.IBusinessInstanceCommands
+  public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstanceCommands.prepare-Ehjdcak(java.lang.String,java.lang.String,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.BusinessInstanceRequest>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstanceCommands.start(com.modi.connect.core.plugins.BusinessInstanceRequest,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.BusinessInstanceSnapshot>)
+  public abstract java.lang.Object com.modi.connect.core.plugins.IBusinessInstanceCommands.stop(com.modi.connect.core.plugins.BusinessInstanceRequest,kotlin.coroutines.Continuation<? super com.modi.connect.core.plugins.BusinessInstanceSnapshot>)
+  public abstract java.util.List<com.modi.connect.core.plugins.BusinessInstanceSnapshot> com.modi.connect.core.plugins.IBusinessInstanceCommands.getSnapshots()
 com.modi.connect.core.plugins.IBusinessPlugin
   public abstract com.modi.connect.core.plugins.IBusinessInstance com.modi.connect.core.plugins.IBusinessPlugin.createInstance(com.modi.connect.core.plugins.IBusinessContext)
 com.modi.connect.core.plugins.IChildResourceScope

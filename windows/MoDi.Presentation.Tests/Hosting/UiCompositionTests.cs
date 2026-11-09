@@ -14,7 +14,13 @@ public sealed class UiCompositionTests
         foreach (var property in typeof(IAvaloniaUiBackend).GetProperties())
         {
             Assert.False(typeof(IDisposable).IsAssignableFrom(property.PropertyType));
-            Assert.DoesNotContain(property.PropertyType.GetMethods(), method => method.Name is "InitializeAsync" or "Dispose" or "StopAsync");
+            Assert.DoesNotContain(property.PropertyType.GetMethods(), method => method.Name is "InitializeAsync" or "Dispose" or "ShutdownAsync" ||
+                method.Name == "StopAsync" && !method.GetParameters().Any(parameter => parameter.ParameterType == typeof(MoDi.App.Contracts.Plugins.BusinessInstanceRequest)));
+            if (property.PropertyType == typeof(MoDi.App.Contracts.Plugins.IBusinessInstanceCommands)) {
+                var stop = property.PropertyType.GetMethod("StopAsync")!;
+                Assert.Equal(typeof(MoDi.App.Contracts.Plugins.BusinessInstanceRequest), stop.GetParameters()[0].ParameterType);
+                Assert.Equal(typeof(CancellationToken), stop.GetParameters()[1].ParameterType);
+            }
         }
     }
     [Fact]

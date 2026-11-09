@@ -43,6 +43,7 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     override val audioStates = states.asStateFlow()
     private val catalog = MutableStateFlow(PluginCatalogUiState())
     override val pluginCatalog = object : IPluginCatalogView { override val snapshots = catalog.asStateFlow() }
+    override val businessInstances get() = core().businessInstances
     override val pluginImports get() = context?.let { core().pluginImports }
     override val pluginCommands get() = context?.let { core().pluginManagement }
     override val hasMediaProjection get() = synchronized(gate) { permissionAccepted && prepared?.let { core().audioClient.isCurrentPrepared(it) } == true }

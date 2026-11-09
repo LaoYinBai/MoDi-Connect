@@ -61,6 +61,14 @@ internal sealed class CoreSessionLifecycle
             throw;
         }
     }
+    internal ProtocolSessionOwner FindAuthenticated(SessionId id)
+    {
+        lock (_gate) {
+            var entry = _entries.Values.SingleOrDefault(item => item.Session?.GetSnapshot().Binding.SessionId == id && item.Failure == null && item.Opened.Task.IsCompletedSuccessfully);
+            if (_closing || entry?.Session?.GetSnapshot().Phase != ProtocolSessionPhase.Authenticated) throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            return entry.Session;
+        }
+    }
     internal IReadOnlyList<ProtocolSessionSnapshot> GetSnapshots()
     {
         Entry[] entries; lock (_gate) entries = _entries.Values.Where(item => item.Session != null).ToArray();

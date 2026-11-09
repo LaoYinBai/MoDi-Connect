@@ -74,3 +74,14 @@ it does not close another plugin's shared Session/connection.
 
 The approved 0.1.1 protocol deliberately rejects NextCore invitations/authentication/Channels. Local
 management can start, but there is no old QR/HELLO fallback and no real cross-device readiness claim.
+
+## Generic business controls (candidate 0.1.23)
+
+`businessInstances` is the selected trusted UI's optional `IBusinessInstanceCommands`, not an ordinary
+plugin service. After reviewing/installing/enabling a package, call `prepare(pluginId, null)` for a
+local instance, or pass a fully authenticated Session ID for a peer instance. Call `start(request)` and
+explicit `stop(request)`; Stop awaits resource release and retires only that generated handle.
+Cancelling the caller's wait does not abandon the host's operation. UI unmount does not implicitly
+stop business. Query snapshots for actual status; failed cleanup is not success. The native built-in
+Audio still uses `prepareStart` and the Android platform permission profile. Generic commands cannot
+bypass it. The caller never supplies owner IDs or borrows a shared physical connection's close API.
