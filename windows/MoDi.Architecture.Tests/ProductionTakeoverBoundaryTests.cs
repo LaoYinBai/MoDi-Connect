@@ -36,6 +36,13 @@ public sealed class ProductionTakeoverBoundaryTests
         Assert.Contains(".platform.runtime.NextCoreCaptureService", manifest);
     }
     [Fact]
+    public void Onboarding_is_a_passive_diagnostic_not_a_second_ADB_or_legacy_listener_owner()
+    {
+        var source = File.ReadAllText(RepositoryLayout.Resolve("windows/MoDi.Desktop/Platform/Onboarding/WindowsOnboardingService.cs"));
+        Assert.DoesNotContain("ProcessStartInfo", source); Assert.DoesNotContain("Process.Start", source);
+        Assert.DoesNotContain("TransportIdentity.AudioPort", source); Assert.DoesNotContain("TransportIdentity.HandshakePort", source);
+    }
+    [Fact]
     public void Android_audio_stop_does_not_close_the_core_session_shared_by_other_businesses()
     {
         var source = File.ReadAllText(RepositoryLayout.Resolve("android/app/src/main/java/com/modi/connect/platform/runtime/NextCoreAndroidClient.kt"));

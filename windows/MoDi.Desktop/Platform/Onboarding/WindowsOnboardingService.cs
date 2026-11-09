@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.IO;
 using System.Net.NetworkInformation;
@@ -118,8 +117,6 @@ public sealed class WindowsOnboardingService : IOnboardingService
     private static IReadOnlyList<IOnboardingProbe> CreateDefaultProbes() =>
     [
         BooleanProbe("VB_CABLE", "检查活动音频设备中的 VB-CABLE", HasVbCable),
-        BooleanProbe("FIREWALL_AUDIO", "检查 UDP 12345 是否已监听", () => IsUdpPortListening(TransportIdentity.AudioPort)),
-        BooleanProbe("FIREWALL_HANDSHAKE", "检查 UDP 12347 是否已监听", () => IsUdpPortListening(TransportIdentity.HandshakePort)),
         BooleanProbe("NETWORK_ADDRESS", "已检测到活动网络接口", () =>
             NetworkInterface.GetAllNetworkInterfaces().Any(item =>
                 item.OperationalStatus == OperationalStatus.Up &&
@@ -139,10 +136,6 @@ public sealed class WindowsOnboardingService : IOnboardingService
             .Any(device => device.FriendlyName.Contains("CABLE", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool IsUdpPortListening(int port) =>
-        IPGlobalProperties.GetIPGlobalProperties().GetActiveUdpListeners()
-            .Any(endpoint => endpoint.Port == port);
-
     private static DiagnosticResult ProbeBluetooth()
     {
         var radio = BluetoothRadio.Default;
@@ -158,34 +151,15 @@ public sealed class WindowsOnboardingService : IOnboardingService
                 ? new("BLUETOOTH", true, "蓝牙硬件已检测到且已启用")
                 : new("BLUETOOTH", false, "蓝牙硬件已检测到，但当前未启用");
 
-    private static async Task<DiagnosticResult> ProbeUsbAsync(CancellationToken cancellationToken)
+    private static Task<DiagnosticResult> ProbeUsbAsync(CancellationToken cancellationToken)
     {
-        var adb = Path.Combine(AppContext.BaseDirectory, "tools", "adb", "adb.exe");
-        if (!File.Exists(adb))
-            return BuildUsbDiagnostic(false, string.Empty);
-
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(4));
-        try
-        {
-            var start = new ProcessStartInfo(adb)
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-            };
-            start.ArgumentList.Add("devices");
-            using var process = Process.Start(start)
-                ?? throw new InvalidOperationException("无法启动应用内置 ADB");
-            var outputTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            return BuildUsbDiagnostic(true, await outputTask.ConfigureAwait(false));
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return new DiagnosticResult("USB", false, "USB 检测超时，可继续使用 LAN 或万能链路");
-        }
+        cancellationToken.ThrowIfCancellationRequested();
+        // Readiness/authorization is determined by the owned USB transport during explicit Connect.
+        // Diagnostics must not start another ADB process or take over another application's server.
+        var present = File.Exists(Path.Combine(AppContext.BaseDirectory, "tools", "adb", "adb.exe"));
+        return Task.FromResult(new DiagnosticResult("USB", present, present
+            ? "已检测到内置 ADB；连接时将验证设备授权"
+            : "应用内置 ADB 不可用"));
     }
 
     internal static DiagnosticResult BuildUsbDiagnostic(bool packagedAdbPresent, string adbOutput)
