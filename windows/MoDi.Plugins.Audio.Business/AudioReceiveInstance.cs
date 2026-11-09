@@ -22,7 +22,7 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
     private BusinessInstanceSnapshot _snapshot;
     private float _volume = 1f; private int _route; private long _receivedPackets;
     private AudioRouter? _router;
-    internal AudioReceiveMetrics Metrics { get { lock (_gate) return new(_context.Request, _route, Interlocked.Read(ref _receivedPackets), _pipeline?.DecodedFrames ?? 0, _pipeline?.Rms ?? 0, _volume, _router?.IsCurrentOutputReady == true); } }
+    internal AudioReceiveMetrics Metrics { get { lock (_gate) return new(_context.Request, _route, Interlocked.Read(ref _receivedPackets), _pipeline?.DecodedFrames ?? 0, _pipeline?.Rms ?? 0, _volume, _router?.IsCurrentOutputReady == true, _pipeline?.HasRecentAudio == true); } }
     internal void SetVolume(float value) { lock (_gate) { _volume = value; if (_pipeline != null) _pipeline.Volume = value; } }
     public AudioReceiveInstance(IBusinessContext context, Action<AudioReceiveInstance> stopped)
     {

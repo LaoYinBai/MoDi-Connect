@@ -127,7 +127,7 @@ internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposit
         var core = product(); var missing = !core.Protocol.GetSnapshot().SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions");
         var metrics = core.AudioClient.Prepared is { } request ? core.AudioRoot.GetMetrics(request) : null;
         var session = _session?.GetSnapshot(); var authenticated = session?.Phase == ProtocolSessionPhase.Authenticated;
-        var state = _recovery?.IsRunning == true ? ReceiverState.Reconnecting : _connecting ? ReceiverState.Connecting : authenticated ? metrics?.DecodedFrames > 0 ? ReceiverState.Streaming : ReceiverState.Connected : ReceiverState.Idle;
+        var state = _recovery?.IsRunning == true ? ReceiverState.Reconnecting : _connecting ? ReceiverState.Connecting : authenticated ? metrics?.IsReceiving == true ? ReceiverState.Streaming : ReceiverState.Connected : ReceiverState.Idle;
         var provider = core.Sessions.GetSnapshot().Sessions.FirstOrDefault(item => item.Id == session?.Binding.SessionId)?.Connections.FirstOrDefault(item => item.Id == session?.Binding.ConnectionId)?.Provider;
         var code = _error ?? (missing ? "PROTOCOL_CAPABILITY_UNAVAILABLE" : core.AudioClient.Failure?.Code.ToString());
         var links = core.Transports.GetProviders().Select(provider => new LinkStatusSnapshot(MapLink(provider.Id), LinkAvailability.Inactive, provider.Id.Value,

@@ -18,10 +18,15 @@ import java.io.EOFException
 internal class AudioSendingInstance(
     private val context: IBusinessContext,
     config: OpusEncodingConfig,
+    private val clock: () -> Long,
     private val stopped: (AudioSendingInstance) -> Unit,
 ) : IBusinessInstance {
     private val captured = java.util.concurrent.atomic.AtomicLong(); private val encoded = java.util.concurrent.atomic.AtomicLong(); private val sent = java.util.concurrent.atomic.AtomicLong()
-    val metrics get() = AudioSendMetrics(context.request, captured.get(), encoded.get(), sent.get())
+    private val lastSent = java.util.concurrent.atomic.AtomicLong()
+    val metrics get(): AudioSendMetrics {
+        val timestamp = lastSent.get(); val count = sent.get(); val elapsed = clock() - timestamp
+        return AudioSendMetrics(context.request, captured.get(), encoded.get(), count, count > 0 && elapsed in 0..3_000_000_000L)
+    }
     private val lifecycle = Mutex()
     private val pipeline = AudioEncodingPipeline(config)
     private val queue = Channel<ByteArray>(64)
@@ -49,7 +54,7 @@ internal class AudioSendingInstance(
         val acknowledgement = lane.watchPeerProperties().first { properties -> properties.values.any { it.name == "audio.route-ack" || it.name == "audio.route-error" } }
         check(acknowledgement.values.singleOrNull { it.name == "audio.route-ack" }?.value == route.toString()) { "Peer audio output unavailable" }
         check(pipeline.prepare()) { "Audio encoder initialization failed" }
-        work += context.resources.launch { for (payload in queue) { lane.send(payload); sent.incrementAndGet() } }
+        work += context.resources.launch { for (payload in queue) { lane.send(payload); lastSent.set(clock()); sent.incrementAndGet() } }
         work += context.resources.launch {
             source!!.service.frames().collect { pcm ->
                 captured.incrementAndGet()

@@ -18,7 +18,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
     private long _generation, _frameCount, _audioPackets, _decoded, _decodeFailed;
     private float _volume = 1f;
     private double _rms;
-    private bool _running, _disposed;
+    private bool _running, _disposed, _recentAudio;
     private Task? _stopping, _completion;
     private Exception? _cleanupFailure;
     public event Action<long, uint, int>? FirstFrameDecoded;
@@ -36,6 +36,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
         _watchdog.OnTimeout += Timeout;
     }
     public float Volume { get => Volatile.Read(ref _volume); set => Volatile.Write(ref _volume, Math.Clamp(value, 0, 2)); }
+    public bool HasRecentAudio { get { lock (_state) return _running && _recentAudio; } }
     public double Rms => Volatile.Read(ref _rms);
     public long DecodedFrames => Interlocked.Read(ref _decoded);
     public Task Completion { get { lock (_state) return _completion ?? Task.CompletedTask; } }
@@ -53,7 +54,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
                 if (_cleanupFailure != null || _stopping is { IsCompleted: false }) throw new InvalidOperationException("Audio cleanup has not completed");
                 if (_running) return _generation;
                 _stopping = null; _completion = null; _generation = checked(_generation + 1); generation = _generation;
-                _frameCount = 0; Volatile.Write(ref _rms, 0); _decoder.ResetTracking(); _buffer.Reset(); _frames.Reset();
+                _frameCount = 0; _recentAudio = false; Volatile.Write(ref _rms, 0); _decoder.ResetTracking(); _buffer.Reset(); _frames.Reset();
             }
             try
             {
@@ -90,7 +91,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
             if (pcm == null) { Interlocked.Increment(ref _decodeFailed); return false; }
             double sum = 0; foreach (var sample in pcm) sum += (double)sample * sample;
             Volatile.Write(ref _rms, pcm.Length == 0 ? 0 : Math.Sqrt(sum / pcm.Length));
-            Interlocked.Increment(ref _decoded); _buffer.Push(sequence, pcm);
+            _recentAudio = true; Interlocked.Increment(ref _decoded); _buffer.Push(sequence, pcm);
             first = _frameCount == 0; _frameCount++; length = pcm.Length;
         }
         _watchdog.NotifyAudioReceivedIf(() => IsCurrent(generation));
@@ -101,7 +102,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
     {
         lock (_lifecycle)
         {
-            lock (_state) { _buffer.Reset(); _decoder.ResetTracking(); _frameCount = 0; }
+            lock (_state) { _buffer.Reset(); _decoder.ResetTracking(); _frameCount = 0; _recentAudio = false; Volatile.Write(ref _rms, 0); }
             _frames.Reset();
             _watchdog.Reset(); _router.RestartOutput();
         }
@@ -112,7 +113,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
         lock (_state)
         {
             if (!_running) return;
-            generation = _generation; _frameCount = 0; _buffer.Reset(); _decoder.ResetTracking();
+            generation = _generation; _frameCount = 0; _recentAudio = false; Volatile.Write(ref _rms, 0); _buffer.Reset(); _decoder.ResetTracking();
         }
         AudioTimedOut?.Invoke(generation);
     }
@@ -121,7 +122,7 @@ public sealed class AudioPlaybackPipeline : IDisposable
         Task stopping;
         lock (_state)
         {
-            _running = false;
+            _running = false; _recentAudio = false; Volatile.Write(ref _rms, 0);
             stopping = _stopping ??= Task.Run(() => { lock (_lifecycle) StopComponents(); });
         }
         return cancellationToken.CanBeCanceled ? stopping.WaitAsync(cancellationToken) : stopping;

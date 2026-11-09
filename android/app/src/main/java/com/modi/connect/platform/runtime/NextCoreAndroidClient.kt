@@ -208,7 +208,7 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
         if (prepared != null && !root.audioClient.isCurrentPrepared(prepared!!)) { prepared = null; permissionAccepted = false }
         val authenticated = session?.getSnapshot()?.phase == ProtocolSessionPhase.Authenticated
         val status = failure ?: if (missing) "当前协议尚不支持NextCore连接；本地功能可用" else if (authenticated) "已连接" else "请选择目标设备或扫描连接邀请"
-        val connection = if (recovery?.isRunning == true) ConnectionState.RECONNECTING else if (failure != null) ConnectionState.ERROR else if (authenticated) if ((metrics?.sentPackets ?: 0) > 0) ConnectionState.STREAMING else ConnectionState.CONNECTED else ConnectionState.IDLE
+        val connection = if (recovery?.isRunning == true) ConnectionState.RECONNECTING else if (failure != null) ConnectionState.ERROR else if (authenticated) if (metrics?.isSending == true) ConnectionState.STREAMING else ConnectionState.CONNECTED else ConnectionState.IDLE
         val devices = root.peers.getSnapshot().observations.filter { it.provider.value == "transport.lan" }.mapNotNull { observation ->
             runCatching { val uri = URI(observation.endpoint.value); if (uri.host == null || uri.port !in 1..65535) null else LanDeviceUiModel(observation.advertisedName ?: "附近电脑", uri.host, uri.port) }.getOrNull()
         }

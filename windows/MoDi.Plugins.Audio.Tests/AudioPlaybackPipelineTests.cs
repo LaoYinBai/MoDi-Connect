@@ -43,6 +43,21 @@ public sealed class AudioPlaybackPipelineTests
         }
         finally { complete.Set(); await pipeline.StopAsync(); }
     }
+    [Fact]
+    public async Task Audio_timeout_clears_level_even_though_lifetime_decode_count_is_nonzero()
+    {
+        using var pipeline = new AudioPlaybackPipeline(new(new Output(), new Output()), new(TimeoutMs: 20));
+        var timedOut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pipeline.AudioTimedOut += _ => timedOut.TrySetResult();
+#pragma warning disable CS0618
+        var encoder = new OpusEncoder(48000, 1, OpusApplication.OPUS_APPLICATION_AUDIO);
+        var pcm = Enumerable.Range(0, 960).Select(index => (short)(12000 * Math.Sin(2 * Math.PI * 440 * index / 48000))).ToArray();
+        var packet = new byte[4096]; var length = encoder.Encode(pcm, 0, pcm.Length, packet, 0, packet.Length);
+#pragma warning restore CS0618
+        var generation = pipeline.Start(); Assert.True(pipeline.Accept(generation, 0, packet.AsMemory(0, length))); Assert.True(pipeline.Rms > 0); Assert.True(pipeline.HasRecentAudio);
+        await timedOut.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(pipeline.DecodedFrames > 0); Assert.Equal(0, pipeline.Rms); Assert.False(pipeline.HasRecentAudio);
+    }
     private static byte[] Packet()
     {
 #pragma warning disable CS0618

@@ -7,7 +7,7 @@ import com.modi.connect.core.plugins.*
  * PCM sending is implemented here; receiving/native adapters and approved protocol admission
  * are separate migration slices. Loading this root never opens a device or starts a link.
  */
-class AudioPlugin : IPlugin, IBusinessPlugin, IServicePlugin, IBusinessCapability, IAudioSendHostStatus {
+class AudioPlugin(private val clock: () -> Long = System::nanoTime) : IPlugin, IBusinessPlugin, IServicePlugin, IBusinessCapability, IAudioSendHostStatus {
     private val config = OpusEncodingConfig()
     private val gate = Any()
     private val instances = mutableSetOf<AudioSendingInstance>()
@@ -38,7 +38,7 @@ class AudioPlugin : IPlugin, IBusinessPlugin, IServicePlugin, IBusinessCapabilit
     override fun createInstance(context: IBusinessContext): IBusinessInstance = synchronized(gate) {
         check(initialized && !releasing) { "Audio root is unavailable" }
         require(context.request.scope is BusinessScope.PeerScope) { "Audio sending requires an explicit peer scope" }
-        AudioSendingInstance(context, config) { instance -> synchronized(gate) { instances.remove(instance) } }.also {
+        AudioSendingInstance(context, config, clock) { instance -> synchronized(gate) { instances.remove(instance) } }.also {
             context.resources.defer { it.stop() }
             instances.add(it)
         }

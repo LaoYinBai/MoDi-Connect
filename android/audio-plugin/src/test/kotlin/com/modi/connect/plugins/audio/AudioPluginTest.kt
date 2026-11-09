@@ -23,6 +23,17 @@ class AudioPluginTest {
         owner.stop(); assertNull(fixture.plugin.getMetrics(request)); owner.start()
         assertNull(fixture.plugin.getMetrics(request)); owner.stop(); fixture.unload()
     } }
+    @Test fun `lifetime send count does not imply current streaming after the activity deadline`() = runBlocking { withTimeout(5000) {
+        var now = 0L; val fixture = Fixture(clock = { now }); fixture.load(); val owner = fixture.owner()
+        owner.start(); val request = owner.snapshot.let { BusinessInstanceRequest(it.id, it.scope, it.generation) }
+        assertFalse(fixture.plugin.getMetrics(request)!!.isSending)
+        fixture.sources.getValue(owner.snapshot.id).pcm.send(ByteArray(1920)); fixture.channels.getValue(owner.snapshot.id).sent.receive()
+        while (fixture.plugin.getMetrics(request)!!.sentPackets == 0L) yield()
+        assertTrue(fixture.plugin.getMetrics(request)!!.isSending)
+        now = 4_000_000_000L
+        assertTrue(fixture.plugin.getMetrics(request)!!.sentPackets > 0); assertFalse(fixture.plugin.getMetrics(request)!!.isSending)
+        owner.stop(); fixture.unload()
+    } }
     @Test fun `declaration describes only the implemented sending direction`() {
         val declaration = AudioPlugin.declaration
         assertEquals(listOf(CapabilityId.parse("business.audio.send")), declaration.providedCapabilities)
@@ -151,8 +162,8 @@ class AudioPluginTest {
         override fun receive(): Flow<ByteArray> = emptyFlow()
         override suspend fun release() { releases++; if (failRelease) error("injected cleanup failure") }
     }
-    private class Fixture(val foreignChannel: Boolean = false, val failRelease: Boolean = false, val missingChannel: Boolean = false) {
-        val plugin = AudioPlugin()
+    private class Fixture(val foreignChannel: Boolean = false, val failRelease: Boolean = false, val missingChannel: Boolean = false, clock: () -> Long = System::nanoTime) {
+        val plugin = AudioPlugin(clock)
         val root = OwnedResourceScope()
         val sources = java.util.concurrent.ConcurrentHashMap<BusinessInstanceId, Source>()
         val channels = java.util.concurrent.ConcurrentHashMap<BusinessInstanceId, Lane>()
