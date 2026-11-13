@@ -20,6 +20,14 @@ class CandidateRecordReaderTest {
         HexFormat.of().parseHex(checkNotNull(System.getProperty("modi.protocol.candidate.$name")))
 
     @Test fun twoNativeCandidatesUseHostSignaturesWithoutImplicitAdmission() = runBlocking {
+        handshake(accept = false)
+    }
+
+    @Test fun nativeReadyRequiresEvaluationAndTheExactCommitOnBothHosts() = runBlocking {
+        handshake(accept = true)
+    }
+
+    private suspend fun handshake(accept: Boolean) {
         class Peer(val id: Byte, val role: Byte) {
             val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
             val keyReference = byteArrayOf(id, 1)
@@ -34,6 +42,9 @@ class CandidateRecordReaderTest {
             var confirmations = 0
             var confirmationOperation = 0L
             var signed = 0
+            var evaluation = 0
+            var commits = 0
+            var admitAllowed = false
             val io = ProtocolHostIo(instance, 1, 2, send = { bytes ->
                 outgoing.add(bytes); TransportSendReceipt(bytes.size)
             }, release = {})
@@ -72,7 +83,29 @@ class CandidateRecordReaderTest {
                             confirmationOperation = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getLong(32)
                             continue
                         }
-                        3, 6 -> error("Unconfirmed pairing entered admission or delivered business")
+                        3 -> {
+                            check(admitAllowed) { "Unconfirmed pairing entered admission" }
+                            val event = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
+                            val operation = event.getLong(32)
+                            val kind = event.get(40).toInt()
+                            val keySize = event.getShort(91).toInt()
+                            assertEquals(32, keySize)
+                            val proofAt = 127 + keySize
+                            val grantAt = proofAt + 40
+                            if (kind == 1) evaluation++ else {
+                                assertEquals(2, kind)
+                                assertEquals(1, evaluation)
+                                assertArrayEquals(instance, output.copyOfRange(grantAt, grantAt + 16))
+                                assertEquals(2L, event.getLong(grantAt + 16))
+                                assertEquals(-1L, event.getLong(grantAt + 24))
+                                commits++
+                            }
+                            val grant = ByteBuffer.allocate(106).order(ByteOrder.LITTLE_ENDIAN)
+                                .putLong(operation).put(0).put(instance).putLong(2).put(1).putLong(-1)
+                                .put(ByteArray(32) { 77 }).put(output.copyOfRange(proofAt, proofAt + 32)).array()
+                            io.command(9, grant)
+                        }
+                        6 -> error("No Channel owns business data")
                         else -> continue
                     }
                     assertEquals(ProtocolSession.OK, native.drive(receipt, now, 1).status)
@@ -83,7 +116,7 @@ class CandidateRecordReaderTest {
         val a = Peer(41, 0)
         val b = Peer(42, 1)
         for (peer in listOf(a, b)) assertEquals(ProtocolSession.OK, peer.native.drive(peer.path(), 0, 1).status)
-        for (now in 1L..30L) {
+        suspend fun turn(now: Long) {
             for ((peer, other) in listOf(a to b, b to a)) {
                 assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), now, 1).status)
                 while (peer.incoming.isNotEmpty()) {
@@ -95,19 +128,36 @@ class CandidateRecordReaderTest {
                 peer.outputs(now)
                 while (peer.outgoing.isNotEmpty()) other.incoming.add(peer.outgoing.removeFirst())
             }
+        }
+        for (now in 1L..30L) {
+            turn(now)
             if (a.confirmations == 1 && b.confirmations == 1) break
         }
         for (peer in listOf(a, b)) {
             assertEquals(1, peer.signed)
             assertEquals(1, peer.confirmations)
             assertEquals(4, peer.native.getSnapshot().phase)
-            val denied = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
-                .putLong(peer.confirmationOperation).put(0).array()
-            assertEquals(ProtocolSession.OK, peer.native.drive(peer.io.command(10, denied), 31, 1).status)
-            peer.native.stop(31)
-            peer.outputs(31)
-            assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), 31, 1).status)
-            peer.outputs(31)
+            peer.admitAllowed = accept
+            val answer = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                .putLong(peer.confirmationOperation).put(if (accept) 1 else 0).array()
+            assertEquals(ProtocolSession.OK, peer.native.drive(peer.io.command(10, answer), 31, 1).status)
+        }
+        if (accept) {
+            for (now in 32L..70L) {
+                turn(now)
+                if (a.native.getSnapshot().phase == 6 && b.native.getSnapshot().phase == 6) break
+            }
+            for (peer in listOf(a, b)) {
+                assertEquals(1, peer.evaluation)
+                assertEquals(1, peer.commits)
+                assertEquals(6, peer.native.getSnapshot().phase)
+            }
+        }
+        for (peer in listOf(a, b)) {
+            peer.native.stop(71)
+            peer.outputs(71)
+            assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), 71, 1).status)
+            peer.outputs(71)
             assertEquals(10, peer.native.getSnapshot().phase)
             peer.native.close()
         }
