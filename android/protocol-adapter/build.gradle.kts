@@ -80,8 +80,10 @@ providers.gradleProperty("modiProtocolCandidateRoot").orNull?.let { path ->
         inputs.files(vector, jar, native, manifest)
         systemProperty("java.library.path", jvm.absolutePath)
         doFirst {
-            val hex = (groovy.json.JsonSlurper().parse(vector) as Map<*, *>)["framingRecordHex"] as String
-            systemProperty("modi.protocol.candidate.recordHex", hex)
+            val vectors = groovy.json.JsonSlurper().parse(vector) as Map<*, *>
+            listOf("framingRecordHex", "createHex", "stopHex").forEach {
+                systemProperty("modi.protocol.candidate.$it", vectors[it] as String)
+            }
         }
     }
     tasks.named("compileTestKotlin") { dependsOn(checkCandidate) }

@@ -9,6 +9,7 @@
     <ProjectReference Include="../MoDi.App.Contracts/MoDi.App.Contracts.csproj" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordReader.cs" Link="ProtocolRecordReader.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordRoutes.cs" Link="ProtocolRecordRoutes.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostIo.cs" Link="ProtocolHostIo.cs" />
     <Reference Include="MoDi.Protocol" HintPath="$(MoDiProtocolCandidateRoot)/nuget-extracted/lib/net10.0/MoDi.Protocol.dll" />
     <None Include="$(MoDiProtocolCandidateRoot)/nuget-extracted/runtimes/win-x64/native/modi_protocol.dll"
         Link="modi_protocol.dll" CopyToOutputDirectory="PreserveNewest" />
