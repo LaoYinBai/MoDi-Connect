@@ -158,7 +158,7 @@ class CandidateRecordReaderTest {
                             if (prepared != null) projection.acceptHostCommit(prepared.authorization, prepared.revision)
                             receipt
                         }
-                        7, 16 -> {
+                        7, 10, 16 -> {
                             projection.observe(output)
                             null
                         }

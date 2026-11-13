@@ -60,6 +60,15 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
                 nativePhase = value
                 if (value >= 8) paths.clear()
             }
+            10 -> {
+                if (output.size != 44) throw IOException("Invalid native failure")
+                if (output[32] == 0.toByte() && bytes.getLong(33) == 0L &&
+                    bytes.getShort(41).toInt() in setOf(9, 13, 16) && nativePhase != 10
+                ) {
+                    nativePhase = 11
+                    paths.clear()
+                }
+            }
             16 -> {
                 if (output.size != 77) throw IOException("Invalid native Path state")
                 val alias = bytes.getInt(32)

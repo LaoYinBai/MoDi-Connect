@@ -76,6 +76,15 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                     _nativePhase = value;
                     if (value >= 8) _paths.Clear();
                     break;
+                case 10 when output.Length == 44:
+                    if (output[32] == 0 && BinaryPrimitives.ReadUInt64LittleEndian(output[33..]) == 0 &&
+                        BinaryPrimitives.ReadUInt16LittleEndian(output[41..]) is 9 or 13 or 16 &&
+                        _nativePhase != 10)
+                    {
+                        _nativePhase = 11;
+                        _paths.Clear();
+                    }
+                    break;
                 case 16 when output.Length == 77:
                     uint alias = BinaryPrimitives.ReadUInt32LittleEndian(output[32..]);
                     ulong generation = BinaryPrimitives.ReadUInt64LittleEndian(output[68..]);
