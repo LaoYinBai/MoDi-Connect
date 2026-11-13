@@ -23,7 +23,9 @@ public sealed class CandidateRecordReaderTests
         byte[] instance = stop[12..28];
         var usage = new PartialUsage();
         var session = Candidate.ProtocolSession.Create(config);
-        var pump = new ProtocolHostIo(instance, 1, 2, usage.SendAsync, usage.ReleaseAsync);
+        var ownership = new ProtocolUsageHandoff((_, _) => throw new InvalidOperationException("Provisional writes have ended"));
+        await ownership.TransferAsync(usage.SendAsync, usage.ReleaseAsync, default);
+        var pump = new ProtocolHostIo(instance, 1, 2, ownership.SendAsync, _ => ownership.ReleaseAsync());
         var path = pump.AddPath(Enumerable.Repeat((byte)51, 16).ToArray(), Guid.NewGuid(),
             new(TransportProviderId.Parse("community.test"), TransportDeliveryMode.Message, 1200),
             [1], Enumerable.Repeat((byte)53, 16).ToArray(), 1);

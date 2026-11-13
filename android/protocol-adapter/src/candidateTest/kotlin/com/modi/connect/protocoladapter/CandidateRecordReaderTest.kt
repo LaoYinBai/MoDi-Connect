@@ -303,8 +303,10 @@ class CandidateRecordReaderTest {
         val config = vector("createHex").also { it[3] = 2 } // SAS, no invitation.
         var sends = 0
         var releases = 0
+        val ownership = ProtocolUsageHandoff { error("Provisional writes have ended") }
+        ownership.transfer({ sends++; TransportSendReceipt(it.size - 1) }, { releases++ })
         val pump = ProtocolHostIo(vector("stopHex").copyOfRange(12, 28), 1, 2,
-            send = { sends++; TransportSendReceipt(it.size - 1) }, release = { releases++ })
+            send = ownership::send, release = ownership::release)
         val provider = "community.test".encodeToByteArray()
         val descriptor = ByteBuffer.allocate(80 + provider.size).order(ByteOrder.LITTLE_ENDIAN).apply {
             put(ByteArray(16) { 51 }); putLong(2); put(ByteArray(16) { 52 })
