@@ -92,11 +92,13 @@ class CandidateRecordReaderTest {
             val business = ByteArray(16) { (id + 10).toByte() }
             val budget = ByteArray(16) { (id + 20).toByte() }
             val opening = ByteArray(16) { 80 }
-            val io = ProtocolHostIo(instance, 1, 2, send = { bytes ->
+            suspend fun write(bytes: ByteArray): TransportSendReceipt {
                 if (socket != null) socket.send(DatagramPacket(bytes, bytes.size))
                 outgoing.add(bytes)
-                TransportSendReceipt(bytes.size)
-            }, release = {})
+                return TransportSendReceipt(bytes.size)
+            }
+            val ownership = ProtocolUsageHandoff(::write)
+            val io = ProtocolHostIo(instance, 1, 2, send = ownership::send, release = ownership::release)
             val signer = ProtocolHostSignature(io, instance, keyReference) { bytes ->
                 signed++
                 Signature.getInstance("Ed25519").run { initSign(pair.private); update(bytes); sign() }
@@ -282,7 +284,7 @@ class CandidateRecordReaderTest {
                 override val descriptor = a.descriptor
                 override var state = TransportConnectionState.Connected
                     private set
-                override suspend fun send(payload: ByteArray) = error("No I/O during the binding test")
+                override suspend fun send(payload: ByteArray) = a.write(payload)
                 override fun receive() = emptyFlow<ByteArray>()
                 override suspend fun close() { wireCloses++; state = TransportConnectionState.Closed }
             }
@@ -302,13 +304,14 @@ class CandidateRecordReaderTest {
                             assertFalse(usage.isActive)
                             assertEquals(a.connectionId, finalUsage.binding.connectionId)
                             bound = finalUsage.binding
+                            a.ownership.transfer(finalUsage::send, finalUsage::release)
                             object : IProtocolSessionLease {
                                 override fun getSnapshot() = ProtocolSessionSnapshot(finalUsage.binding, a.projection.phase, emptyList())
                                 override fun watch() = kotlinx.coroutines.flow.flow<ProtocolSessionSnapshot> { kotlinx.coroutines.awaitCancellation() }
                                 override suspend fun openChannel(owner: PluginInstanceId, request: BusinessInstanceRequest,
                                     channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection,
                                     resources: IResourceScope): IChannelLease = error("Test uses the native Channel fixture")
-                                override suspend fun close() { finalCloses++ }
+                                override suspend fun close() { a.close(); finalCloses++ }
                             }
                         }, { provisionalCloses++ })
                 }
@@ -320,56 +323,55 @@ class CandidateRecordReaderTest {
                 val session = directory.admitConnection(wire, remote, ExecutionGeneration.from(2), false)
                 assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
                 assertEquals(0, provisionalCloses)
+                for (now in 71L..75L) turn(now)
+                val open = a.io.command(12, packet(128) {
+                    put(a.business); blob("community.example"); blob("1"); blob("fixture")
+                    put(3); put(1); putInt(512); putInt(0); putLong(2048); put(1); blob("community.test")
+                    put(a.budget); putLong(1); putShort(0)
+                })
+                assertEquals(0, a.native.drive(open, 76, 1).status)
+                for (now in 76L..85L) turn(now)
+                assertTrue(a.channel > 0)
+                assertEquals(a.channel, b.channel)
+                val data = "scoped payload".encodeToByteArray()
+                val send = a.io.command(4, packet(64) {
+                    putInt(a.channel); put(a.business); putInt(0); putInt(data.size); put(data)
+                })
+                assertEquals(0, a.native.drive(send, 86, 1).status)
+                for (now in 86L..95L) turn(now)
+                assertEquals(1, b.delivered)
+                assertEquals(0, a.delivered)
+                if (sockets != null) {
+                    assertTrue(a.receivedDatagrams > 0)
+                    assertTrue(b.receivedDatagrams > 0)
+                }
+                val close = a.io.command(6, packet(24) {
+                    putInt(a.channel); put(a.business); put(2); put(0); putShort(0)
+                })
+                assertEquals(0, a.native.drive(close, 96, 1).status)
+                for (now in 96L..100L) turn(now)
+                val staleWithdrawal = a.io.command(21, packet(26) {
+                    put(a.instance); putLong(1); putShort(0)
+                })
+                assertEquals(9, a.native.drive(staleWithdrawal, 101, 1).status)
+                assertFalse(a.projection.withdraw(a.instance, 1))
+                assertEquals(ProtocolSessionPhase.Authenticated, a.projection.phase)
+                val withdrawal = a.io.command(21, packet(26) {
+                    put(a.instance); putLong(2); putShort(0)
+                })
+                assertTrue(a.projection.withdraw(a.instance, 2))
+                assertEquals(ProtocolSessionPhase.Revoked, a.projection.phase)
+                assertEquals(0, a.native.drive(withdrawal, 101, 1).status)
+                assertFalse(a.projection.withdraw(a.instance, 2))
                 session.close()
                 assertEquals(1, finalCloses)
                 assertEquals(1, wireCloses)
             } finally {
                 host.shutdown()
             }
-            for (now in 71L..75L) turn(now)
-            val open = a.io.command(12, packet(128) {
-                put(a.business); blob("community.example"); blob("1"); blob("fixture")
-                put(3); put(1); putInt(512); putInt(0); putLong(2048); put(1); blob("community.test")
-                put(a.budget); putLong(1); putShort(0)
-            })
-            assertEquals(0, a.native.drive(open, 76, 1).status)
-            for (now in 76L..85L) turn(now)
-            assertTrue(a.channel > 0)
-            assertEquals(a.channel, b.channel)
-            val data = "scoped payload".encodeToByteArray()
-            val send = a.io.command(4, packet(64) {
-                putInt(a.channel); put(a.business); putInt(0); putInt(data.size); put(data)
-            })
-            assertEquals(0, a.native.drive(send, 86, 1).status)
-            for (now in 86L..95L) turn(now)
-            assertEquals(1, b.delivered)
-            assertEquals(0, a.delivered)
-            if (sockets != null) {
-                assertTrue(a.receivedDatagrams > 0)
-                assertTrue(b.receivedDatagrams > 0)
-            }
-            val close = a.io.command(6, packet(24) {
-                putInt(a.channel); put(a.business); put(2); put(0); putShort(0)
-            })
-            assertEquals(0, a.native.drive(close, 96, 1).status)
-            for (now in 96L..100L) turn(now)
-            val staleWithdrawal = a.io.command(21, packet(26) {
-                put(a.instance); putLong(1); putShort(0)
-            })
-            assertEquals(9, a.native.drive(staleWithdrawal, 101, 1).status)
-            assertFalse(a.projection.withdraw(a.instance, 1))
-            assertEquals(ProtocolSessionPhase.Authenticated, a.projection.phase)
-            val withdrawal = a.io.command(21, packet(26) {
-                put(a.instance); putLong(2); putShort(0)
-            })
-            assertTrue(a.projection.withdraw(a.instance, 2))
-            assertEquals(ProtocolSessionPhase.Revoked, a.projection.phase)
-            assertEquals(0, a.native.drive(withdrawal, 101, 1).status)
-            assertFalse(a.projection.withdraw(a.instance, 2))
         }
-        for (peer in listOf(a, b)) {
-            peer.close()
-        }
+        if (!accept) a.close()
+        b.close()
     }
 
     @Test fun nativeOwnerSettlesPartialWriteBeforeExactUsageRelease() = runBlocking {
