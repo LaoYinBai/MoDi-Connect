@@ -11,10 +11,107 @@ import org.junit.Test
 import java.util.HexFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.Signature
 
 class CandidateRecordReaderTest {
     private fun vector(name: String): ByteArray =
         HexFormat.of().parseHex(checkNotNull(System.getProperty("modi.protocol.candidate.$name")))
+
+    @Test fun twoNativeCandidatesUseHostSignaturesWithoutImplicitAdmission() = runBlocking {
+        class Peer(val id: Byte, val role: Byte) {
+            val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+            val keyReference = byteArrayOf(id, 1)
+            val public = pair.public.encoded.takeLast(32).toByteArray()
+            val domain = "MoDi/peer-id/1".encodeToByteArray()
+            val transcript = ByteBuffer.allocate(12 + domain.size + 2 + 32).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(domain.size).put(domain).putInt(2).putShort(1).putInt(32).put(public).array()
+            val identity = MessageDigest.getInstance("SHA-256").digest(transcript)
+            val instance = ByteArray(16) { id }
+            val incoming = ArrayDeque<ByteArray>()
+            val outgoing = ArrayDeque<ByteArray>()
+            var confirmations = 0
+            var confirmationOperation = 0L
+            var signed = 0
+            val io = ProtocolHostIo(instance, 1, 2, send = { bytes ->
+                outgoing.add(bytes); TransportSendReceipt(bytes.size)
+            }, release = {})
+            val signer = ProtocolHostSignature(io, instance, keyReference) { bytes ->
+                signed++
+                Signature.getInstance("Ed25519").run { initSign(pair.private); update(bytes); sign() }
+            }
+            val native = ProtocolSession.create(ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(1); put(role); put(2); put(1); put(identity); put(0)
+                put(ByteArray(16) { 9 }); put(instance)
+                putShort(keyReference.size.toShort()); put(keyReference)
+                putShort(32); put(public); putShort(0)
+                put(instance); putLong(1); put(instance); putShort(0)
+            }.let { it.array().copyOf(it.position()) })
+            fun path(): ByteArray {
+                val provider = "community.test".encodeToByteArray()
+                val descriptor = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN).apply {
+                    put(instance); putLong(2); put(instance); putShort(provider.size.toShort()); put(provider)
+                    put(0); putInt(1200); put(3); putShort(1); put(1); put(instance); putLong(1); putInt(0)
+                }
+                return io.command(2, descriptor.array().copyOf(descriptor.position()))
+            }
+            fun receive(bytes: ByteArray, now: Long): Int {
+                val body = ByteBuffer.allocate(16 + bytes.size).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(1).putLong(2).putInt(bytes.size).put(bytes).array()
+                return native.drive(io.command(1, body), now, 1).status
+            }
+            suspend fun outputs(now: Long) {
+                for (step in 1..32) {
+                    val output = native.tryPoll() ?: return
+                    val receipt = when (output[2].toInt()) {
+                        1, 9 -> io.complete(output)
+                        2 -> signer.complete(output) { now }
+                        4 -> {
+                            confirmations++
+                            confirmationOperation = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getLong(32)
+                            continue
+                        }
+                        3, 6 -> error("Unconfirmed pairing entered admission or delivered business")
+                        else -> continue
+                    }
+                    assertEquals(ProtocolSession.OK, native.drive(receipt, now, 1).status)
+                }
+                error("Unexpected unbounded outputs")
+            }
+        }
+        val a = Peer(41, 0)
+        val b = Peer(42, 1)
+        for (peer in listOf(a, b)) assertEquals(ProtocolSession.OK, peer.native.drive(peer.path(), 0, 1).status)
+        for (now in 1L..30L) {
+            for ((peer, other) in listOf(a to b, b to a)) {
+                assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), now, 1).status)
+                while (peer.incoming.isNotEmpty()) {
+                    val status = peer.receive(peer.incoming.first(), now)
+                    if (status == 5) break
+                    assertEquals(ProtocolSession.OK, status)
+                    peer.incoming.removeFirst()
+                }
+                peer.outputs(now)
+                while (peer.outgoing.isNotEmpty()) other.incoming.add(peer.outgoing.removeFirst())
+            }
+            if (a.confirmations == 1 && b.confirmations == 1) break
+        }
+        for (peer in listOf(a, b)) {
+            assertEquals(1, peer.signed)
+            assertEquals(1, peer.confirmations)
+            assertEquals(4, peer.native.getSnapshot().phase)
+            val denied = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                .putLong(peer.confirmationOperation).put(0).array()
+            assertEquals(ProtocolSession.OK, peer.native.drive(peer.io.command(10, denied), 31, 1).status)
+            peer.native.stop(31)
+            peer.outputs(31)
+            assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), 31, 1).status)
+            peer.outputs(31)
+            assertEquals(10, peer.native.getSnapshot().phase)
+            peer.native.close()
+        }
+    }
 
     @Test fun nativeOwnerSettlesPartialWriteBeforeExactUsageRelease() = runBlocking {
         val config = vector("createHex").also { it[3] = 2 } // SAS, no invitation.
