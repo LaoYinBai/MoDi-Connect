@@ -16,6 +16,14 @@ import java.security.MessageDigest
 import java.security.Signature
 
 class CandidateRecordReaderTest {
+    private fun packet(capacity: Int, write: ByteBuffer.() -> Unit): ByteArray =
+        ByteBuffer.allocate(capacity).order(ByteOrder.LITTLE_ENDIAN).apply(write).let { it.array().copyOf(it.position()) }
+
+    private fun ByteBuffer.blob(text: String) {
+        val bytes = text.encodeToByteArray()
+        putShort(bytes.size.toShort()).put(bytes)
+    }
+
     private fun vector(name: String): ByteArray =
         HexFormat.of().parseHex(checkNotNull(System.getProperty("modi.protocol.candidate.$name")))
 
@@ -45,6 +53,12 @@ class CandidateRecordReaderTest {
             var evaluation = 0
             var commits = 0
             var admitAllowed = false
+            var channelAllowed = false
+            var channel = 0
+            var delivered = 0
+            val business = ByteArray(16) { (id + 10).toByte() }
+            val budget = ByteArray(16) { (id + 20).toByte() }
+            val opening = ByteArray(16) { 80 }
             val io = ProtocolHostIo(instance, 1, 2, send = { bytes ->
                 outgoing.add(bytes); TransportSendReceipt(bytes.size)
             }, release = {})
@@ -102,7 +116,39 @@ class CandidateRecordReaderTest {
                             }
                             admission.approve(request, prepared ?: ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 }), now)
                         }
-                        6 -> error("No Channel owns business data")
+                        13 -> {
+                            check(channelAllowed)
+                            val request = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
+                            assertEquals(3, request.getShort(40).toInt())
+                            io.command(20, packet(28) {
+                                putLong(request.getLong(32)); putShort(3); putShort(16); put(opening)
+                            })
+                        }
+                        5 -> {
+                            check(channelAllowed)
+                            val request = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
+                            channel = request.getInt(40)
+                            io.command(5, packet(128) {
+                                putLong(request.getLong(32)); putInt(channel); put(opening); put(business); put(1)
+                                put(budget); putLong(1); put(3); put(1); blob("community.test")
+                                putLong(1024); putLong(2048); putShort(0)
+                            })
+                        }
+                        8 -> {
+                            if (output[36].toInt() == 3) {
+                                channel = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getInt(32)
+                            }
+                            null
+                        }
+                        6 -> {
+                            check(channelAllowed)
+                            val message = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
+                            assertEquals(channel, message.getInt(40))
+                            assertArrayEquals(business, output.copyOfRange(44, 60))
+                            assertArrayEquals("scoped payload".encodeToByteArray(), output.copyOfRange(73, output.size))
+                            delivered++
+                            io.command(7, packet(24) { putLong(message.getLong(32)); put(business) })
+                        }
                         else -> null
                     }
             }
@@ -149,13 +195,44 @@ class CandidateRecordReaderTest {
                 assertEquals(1, peer.evaluation)
                 assertEquals(1, peer.commits)
                 assertEquals(6, peer.native.getSnapshot().phase)
+                peer.channelAllowed = true
+                val catalog = packet(64) {
+                    putShort(1); blob("community.example"); blob("1"); put(3); put(7); putInt(512)
+                }
+                val catalogCommand = peer.io.command(18, packet(80) {
+                    putLong(1); putShort(catalog.size.toShort()); put(catalog)
+                })
+                assertEquals(0, peer.native.drive(catalogCommand, 71, 1).status)
             }
+            for (now in 71L..75L) turn(now)
+            val open = a.io.command(12, packet(128) {
+                put(a.business); blob("community.example"); blob("1"); blob("fixture")
+                put(3); put(1); putInt(512); putInt(0); putLong(2048); put(1); blob("community.test")
+                put(a.budget); putLong(1); putShort(0)
+            })
+            assertEquals(0, a.native.drive(open, 76, 1).status)
+            for (now in 76L..85L) turn(now)
+            assertTrue(a.channel > 0)
+            assertEquals(a.channel, b.channel)
+            val data = "scoped payload".encodeToByteArray()
+            val send = a.io.command(4, packet(64) {
+                putInt(a.channel); put(a.business); putInt(0); putInt(data.size); put(data)
+            })
+            assertEquals(0, a.native.drive(send, 86, 1).status)
+            for (now in 86L..95L) turn(now)
+            assertEquals(1, b.delivered)
+            assertEquals(0, a.delivered)
+            val close = a.io.command(6, packet(24) {
+                putInt(a.channel); put(a.business); put(2); put(0); putShort(0)
+            })
+            assertEquals(0, a.native.drive(close, 96, 1).status)
+            for (now in 96L..100L) turn(now)
         }
         for (peer in listOf(a, b)) {
-            peer.native.stop(71)
-            peer.outputs(71)
-            assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), 71, 1).status)
-            peer.outputs(71)
+            peer.native.stop(101)
+            peer.outputs(101)
+            assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), 101, 1).status)
+            peer.outputs(101)
             assertEquals(10, peer.native.getSnapshot().phase)
             peer.native.close()
         }
