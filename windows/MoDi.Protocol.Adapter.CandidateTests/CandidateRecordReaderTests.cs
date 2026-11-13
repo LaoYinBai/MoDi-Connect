@@ -42,22 +42,22 @@ public sealed class CandidateRecordReaderTests
         }
         Assert.Equal(Candidate.NativeStatus.Ok,
             (await session.DriveAsync(pump.Command(2, path.ToArray()), 0, 1)).Status);
-        while (session.TryPoll() is { } output)
+        int writeReceipts = 0;
+        var signer = new ProtocolHostSignature(pump, instance, "unused"u8, (_, _) => throw new InvalidOperationException());
+        var driver = new ProtocolHostDriver(pump, signer, session.TryPoll, (receipt, now) =>
         {
-            if (output[2] != 1) continue;
-            var actual = await pump.CompleteAsync(output, default);
-            Assert.Equal(0, usage.Releases);
-            Assert.Equal(1, actual[48]);
-            Assert.Equal(Candidate.NativeStatus.Ok, (await session.DriveAsync(actual, 1, 1)).Status);
-            break;
-        }
-        while (session.TryPoll() is { } output)
-        {
-            if (output[2] != 9) continue;
-            var actual = await pump.CompleteAsync(output, default);
-            Assert.Equal(1, usage.Releases);
-            Assert.Equal(Candidate.NativeStatus.Ok, (await session.DriveAsync(actual, 1, 1)).Status);
-        }
+            if (receipt[2] == 11)
+            {
+                Assert.Equal(0, usage.Releases);
+                Assert.Equal(1, receipt[48]);
+                if (++writeReceipts == 1) return 5;
+            }
+            return (int)session.DriveAsync(receipt, now, 1).GetAwaiter().GetResult().Status;
+        }, () => 1, (_, _, _, _) => Task.FromResult<byte[]?>(null));
+        Assert.True(await driver.DrainAsync(32, default));
+        Assert.Equal(0, usage.Releases);
+        Assert.False(await driver.DrainAsync(32, default));
+        Assert.Equal(2, writeReceipts);
         Assert.Equal(1, usage.Sends);
         Assert.Equal(1, usage.Releases);
         Assert.Equal(10u, session.GetSnapshot().Phase);

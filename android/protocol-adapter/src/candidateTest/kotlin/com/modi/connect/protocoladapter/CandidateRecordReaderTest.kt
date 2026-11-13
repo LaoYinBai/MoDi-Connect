@@ -73,16 +73,17 @@ class CandidateRecordReaderTest {
                     .putInt(1).putLong(2).putInt(bytes.size).put(bytes).array()
                 return native.drive(io.command(1, body), now, 1).status
             }
-            suspend fun outputs(now: Long) {
-                for (step in 1..32) {
-                    val output = native.tryPoll() ?: return
-                    val receipt = when (output[2].toInt()) {
-                        1, 9 -> io.complete(output)
-                        2 -> signer.complete(output) { now }
+            private var clock = 0L
+            val pump = ProtocolHostDriver(
+                io, signer, { native.tryPoll() },
+                { receipt, at -> native.drive(receipt, at, 1).status },
+                { clock },
+            ) { opcode, output, now ->
+                    when (opcode) {
                         4 -> {
                             confirmations++
                             confirmationOperation = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getLong(32)
-                            continue
+                            null
                         }
                         3 -> {
                             check(admitAllowed) { "Unconfirmed pairing entered admission" }
@@ -102,11 +103,12 @@ class CandidateRecordReaderTest {
                             admission.approve(request, prepared ?: ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 }), now)
                         }
                         6 -> error("No Channel owns business data")
-                        else -> continue
+                        else -> null
                     }
-                    assertEquals(ProtocolSession.OK, native.drive(receipt, now, 1).status)
-                }
-                error("Unexpected unbounded outputs")
+            }
+            suspend fun outputs(now: Long) {
+                clock = now
+                check(!pump.drain(32)) { "Fixture has excess native output" }
             }
         }
         val a = Peer(41, 0)
