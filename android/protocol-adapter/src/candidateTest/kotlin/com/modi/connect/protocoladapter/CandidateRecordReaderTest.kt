@@ -59,8 +59,12 @@ class CandidateRecordReaderTest {
         assertEquals(ProtocolSession.OK, hint.status)
         assertEquals(4, hint.kind)
         val owner = Any()
+        val other = Any()
+        val otherRecord = record.copyOf().also { it[8] = (it[8].toInt() xor 1).toByte() }
+        val unrelated = record.copyOf().also { it[8] = (it[8].toInt() xor 2).toByte() }
         val routes = ProtocolRecordRoutes<Any>(2)
         routes.register(hint.contextAlias(), owner)
+        routes.register(ProtocolSession.inspectRecord(otherRecord, false).contextAlias(), other)
         val reader = ProtocolRecordReader(TransportDeliveryMode.ByteStream, record.size) { bytes, count, stream ->
             val inspected = ProtocolSession.inspectRecord(if (count == bytes.size) bytes else bytes.copyOf(count), stream)
             ProtocolRecordHint(when (inspected.status) {
@@ -69,11 +73,14 @@ class CandidateRecordReaderTest {
                 else -> ProtocolRecordStatus.Invalid
             }, Math.toIntExact(inspected.bytes))
         }
-        val records = reader.read(flowOf(record.copyOfRange(0, 11), record.copyOfRange(11, record.size) + record)).toList()
+        val records = reader.route(flowOf(record.copyOfRange(0, 11),
+            record.copyOfRange(11, record.size) + unrelated + otherRecord), routes) {
+            ProtocolSession.inspectRecord(it, false).contextAlias()
+        }.toList()
         assertEquals(2, records.size)
-        records.forEach {
-            assertArrayEquals(record, it)
-            assertSame(owner, routes.find(ProtocolSession.inspectRecord(it, false).contextAlias()))
-        }
+        assertArrayEquals(record, records[0].second)
+        assertSame(owner, records[0].first)
+        assertArrayEquals(otherRecord, records[1].second)
+        assertSame(other, records[1].first)
     }
 }

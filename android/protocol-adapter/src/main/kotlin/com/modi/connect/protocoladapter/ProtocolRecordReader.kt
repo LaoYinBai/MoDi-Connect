@@ -58,4 +58,12 @@ internal class ProtocolRecordReader(
         }
         if (used != 0) throw EOFException("Incomplete protocol record at end of stream")
     }
+
+    /** Established routes only. A provisional attempt needs an explicit local grant. */
+    fun <T : Any> route(source: Flow<ByteArray>, routes: ProtocolRecordRoutes<T>,
+        context: (ByteArray) -> ByteArray): Flow<Pair<T, ByteArray>> = flow {
+        read(source).collect { record ->
+            routes.find(context(record))?.let { owner -> emit(owner to record) }
+        }
+    }
 }

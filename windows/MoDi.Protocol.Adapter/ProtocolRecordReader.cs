@@ -74,4 +74,18 @@ internal sealed class ProtocolRecordReader
         }
         if (used != 0) throw new EndOfStreamException("Incomplete protocol record at end of stream");
     }
+
+    /// <summary>Established routes only. A provisional attempt needs an explicit local grant.</summary>
+    internal async IAsyncEnumerable<(T Target, byte[] Record)> RouteAsync<T>(
+        IAsyncEnumerable<ReadOnlyMemory<byte>> source,
+        ProtocolRecordRoutes<T> routes,
+        Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>> context,
+        [EnumeratorCancellation] CancellationToken token) where T : class
+    {
+        await foreach (var record in ReadAsync(source, token).ConfigureAwait(false))
+        {
+            if (routes.Find(context(record).Span) is { } owner)
+                yield return (owner, record);
+        }
+    }
 }

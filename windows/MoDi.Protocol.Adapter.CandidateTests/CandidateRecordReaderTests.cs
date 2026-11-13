@@ -90,7 +90,13 @@ public sealed class CandidateRecordReaderTests
         Assert.Equal(4u, nativeHint.Kind);
         var routes = new ProtocolRecordRoutes<object>(2);
         var owner = new object();
+        var other = new object();
+        var otherRecord = record.ToArray();
+        otherRecord[8] ^= 1;
+        var unrelated = record.ToArray();
+        unrelated[8] ^= 2;
         routes.Register(nativeHint.ContextAlias.Span, owner);
+        routes.Register(Candidate.ProtocolSession.InspectRecord(otherRecord, false).ContextAlias.Span, other);
         static ProtocolRecordHint Inspect(ReadOnlyMemory<byte> bytes, bool stream)
         {
             var hint = Candidate.ProtocolSession.InspectRecord(bytes.Span, stream);
@@ -106,13 +112,14 @@ public sealed class CandidateRecordReaderTests
         {
             await Task.Yield();
             yield return record.AsMemory(0, 11);
-            yield return record[11..].Concat(record).ToArray();
+            yield return record[11..].Concat(unrelated).Concat(otherRecord).ToArray();
         }
         var count = 0;
-        await foreach (var item in reader.ReadAsync(Source(), default))
+        await foreach (var (target, item) in reader.RouteAsync(Source(), routes,
+            bytes => Candidate.ProtocolSession.InspectRecord(bytes.Span, false).ContextAlias, default))
         {
-            Assert.Equal(record, item);
-            Assert.Same(owner, routes.Find(Candidate.ProtocolSession.InspectRecord(item, false).ContextAlias.Span));
+            Assert.Equal(count == 0 ? record : otherRecord, item);
+            Assert.Same(count == 0 ? owner : other, target);
             count++;
         }
         Assert.Equal(2, count);
