@@ -1,6 +1,8 @@
 package com.modi.connect.protocoladapter
 
 import com.modi.connect.core.transports.TransportSendReceipt
+import com.modi.connect.core.transports.TransportDeliveryMode
+import com.modi.connect.core.transports.TransportProviderDescriptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -10,6 +12,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 
 /** Exact usage I/O receipts, never proof of peer delivery. */
 internal class ProtocolHostIo(
@@ -35,6 +38,29 @@ internal class ProtocolHostIo(
             putInt(body.size)
             put(body)
         }.array()
+
+    fun addPath(usage: ByteArray, connection: UUID, descriptor: TransportProviderDescriptor,
+        endpoint: ByteArray, grant: ByteArray, grantVersion: Long): ByteArray {
+        val provider = descriptor.id.value.encodeToByteArray()
+        val recordBytes = minOf(descriptor.maximumSendBytes, 65_575)
+        require(usage.size == 16 && usage.any { it != 0.toByte() } && connection != UUID(0, 0) &&
+            provider.size in 1..128 && recordBytes >= 296 && endpoint.size in 1..4096 &&
+            grant.size == 16 && grant.any { it != 0.toByte() } && grantVersion != 0L)
+        val connectionBytes = ByteBuffer.allocate(16).putLong(connection.mostSignificantBits)
+            .putLong(connection.leastSignificantBits).array()
+        val body = buffer(78 + provider.size + endpoint.size)
+        body.put(usage).putLong(generation).put(connectionBytes).putShort(provider.size.toShort()).put(provider)
+            .put(if (descriptor.deliveryMode == TransportDeliveryMode.Message) 0 else 1)
+            .putInt(recordBytes).put(3).putShort(endpoint.size.toShort()).put(endpoint)
+            .put(grant).putLong(grantVersion).putInt(0)
+        return command(2, body.array().copyOf(body.position()))
+    }
+
+    fun receive(record: ByteArray): ByteArray {
+        require(record.size in 40..65_575)
+        return command(1, buffer(16 + record.size).putInt(alias).putLong(generation)
+            .putInt(record.size).put(record).array())
+    }
 
     suspend fun complete(output: ByteArray): ByteArray {
         if (output.size < 52) throw IOException("Truncated native I/O output")

@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MoDi.App.Contracts.Transports;
+using MoDi.App.Contracts.Plugins;
 using Xunit;
 using Candidate = MoDi.Protocol;
 
@@ -23,25 +24,11 @@ public sealed class CandidateRecordReaderTests
         var usage = new PartialUsage();
         var session = Candidate.ProtocolSession.Create(config);
         var pump = new ProtocolHostIo(instance, 1, 2, usage.SendAsync, usage.ReleaseAsync);
-        using var path = new MemoryStream();
-        using (var writer = new BinaryWriter(path, System.Text.Encoding.UTF8, leaveOpen: true))
-        {
-            writer.Write(Enumerable.Repeat((byte)51, 16).ToArray());
-            writer.Write(2UL);
-            writer.Write(Enumerable.Repeat((byte)52, 16).ToArray());
-            writer.Write((ushort)14);
-            writer.Write("community.test"u8);
-            writer.Write((byte)0);
-            writer.Write(1200U);
-            writer.Write((byte)3);
-            writer.Write((ushort)1);
-            writer.Write((byte)1);
-            writer.Write(Enumerable.Repeat((byte)53, 16).ToArray());
-            writer.Write(1UL);
-            writer.Write(0U);
-        }
+        var path = pump.AddPath(Enumerable.Repeat((byte)51, 16).ToArray(), Guid.NewGuid(),
+            new(TransportProviderId.Parse("community.test"), TransportDeliveryMode.Message, 1200),
+            [1], Enumerable.Repeat((byte)53, 16).ToArray(), 1);
         Assert.Equal(Candidate.NativeStatus.Ok,
-            (await session.DriveAsync(pump.Command(2, path.ToArray()), 0, 1)).Status);
+            (await session.DriveAsync(path, 0, 1)).Status);
         int writeReceipts = 0;
         var signer = new ProtocolHostSignature(pump, instance, "unused"u8, (_, _) => throw new InvalidOperationException());
         var driver = new ProtocolHostDriver(pump, signer, session.TryPoll, (receipt, now) =>

@@ -3,6 +3,8 @@ package com.modi.connect.protocoladapter
 import cn.modiconnect.protocol.ProtocolSession
 import com.modi.connect.core.transports.TransportDeliveryMode
 import com.modi.connect.core.transports.TransportSendReceipt
+import com.modi.connect.core.transports.TransportProviderDescriptor
+import com.modi.connect.core.plugins.TransportProviderId
 import com.modi.connect.core.protocols.ProtocolSessionPhase
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -10,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.HexFormat
+import java.util.UUID
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyPairGenerator
@@ -94,19 +97,11 @@ class CandidateRecordReaderTest {
                 putShort(32); put(public); putShort(0)
                 put(instance); putLong(1); put(instance); putShort(0)
             }.let { it.array().copyOf(it.position()) })
-            fun path(): ByteArray {
-                val provider = "community.test".encodeToByteArray()
-                val descriptor = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN).apply {
-                    put(instance); putLong(2); put(instance); putShort(provider.size.toShort()); put(provider)
-                    put(0); putInt(1200); put(3); putShort(1); put(1); put(instance); putLong(1); putInt(0)
-                }
-                return io.command(2, descriptor.array().copyOf(descriptor.position()))
-            }
-            fun receive(bytes: ByteArray, now: Long): Int {
-                val body = ByteBuffer.allocate(16 + bytes.size).order(ByteOrder.LITTLE_ENDIAN)
-                    .putInt(1).putLong(2).putInt(bytes.size).put(bytes).array()
-                return native.drive(io.command(1, body), now, 1).status
-            }
+            fun path(): ByteArray = io.addPath(instance, UUID.randomUUID(),
+                TransportProviderDescriptor(TransportProviderId.parse("community.test"), TransportDeliveryMode.Message, 1200),
+                byteArrayOf(1), instance, 1)
+
+            fun receive(bytes: ByteArray, now: Long): Int = native.drive(io.receive(bytes), now, 1).status
             fun transferFrom(other: Peer) {
                 if (socket == null) {
                     while (other.outgoing.isNotEmpty()) incoming.add(other.outgoing.removeFirst())
