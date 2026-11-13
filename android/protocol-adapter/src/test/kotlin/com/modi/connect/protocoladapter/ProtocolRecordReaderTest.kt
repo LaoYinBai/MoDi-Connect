@@ -11,8 +11,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.EOFException
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class ProtocolRecordReaderTest {
+    @Test fun signatureRequestsUseOnlyTheOwnedKeyAndRespectDeadline() = runBlocking {
+        val instance = ByteArray(16) { 5 }
+        val io = ProtocolHostIo(instance, 1, 1, { error("no writes") }, {})
+        var calls = 0
+        val signature = ProtocolHostSignature(io, instance, "active-key".encodeToByteArray()) {
+            calls++
+            assertArrayEquals("exact".encodeToByteArray(), it)
+            ByteArray(64)
+        }
+        fun request(key: String, purpose: Short = 1): ByteArray {
+            val bytes = key.encodeToByteArray()
+            val body = ByteBuffer.allocate(27 + bytes.size).order(ByteOrder.LITTLE_ENDIAN)
+            body.putLong(7).putShort(purpose).putShort(bytes.size.toShort()).put(bytes)
+                .putLong(20).putShort(5).put("exact".encodeToByteArray())
+            return io.command(2, body.array())
+        }
+        assertEquals(1, signature.complete(request("wrong-key")) { 1 }[40].toInt())
+        assertEquals(1, signature.complete(request("active-key", 2)) { 1 }[40].toInt())
+        assertEquals(3, signature.complete(request("active-key")) { 20 }[40].toInt())
+        assertEquals(0, calls)
+        var now = 1L
+        val result = signature.complete(request("active-key")) { if (now++ == 1L) 1 else 21 }
+        assertEquals(1, calls)
+        assertEquals(3, result[40].toInt())
+        assertEquals(0, result.last().toInt())
+    }
+
     @Test fun byteStreamDoesNotAssumeOneRecordPerPhysicalRead() = runBlocking {
         val first = byteArrayOf(3, 7, 7)
         val second = byteArrayOf(5, 9, 9, 9, 9)
