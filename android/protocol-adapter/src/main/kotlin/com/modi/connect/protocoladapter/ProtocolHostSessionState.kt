@@ -23,6 +23,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             withdrawn -> ProtocolSessionPhase.Revoked
             nativePhase == 8 -> ProtocolSessionPhase.Closing
             nativePhase == 9 || nativePhase == 11 -> ProtocolSessionPhase.Failed
+            nativePhase == 7 && authorization != null -> ProtocolSessionPhase.Recovering
             nativePhase == 6 && authorization != null && paths.isNotEmpty() -> ProtocolSessionPhase.Authenticated
             else -> ProtocolSessionPhase.Authenticating
         }

@@ -93,6 +93,8 @@ public sealed partial class ProtocolSessionOwner
         {
             await foreach (var snapshot in lease.WatchAsync(_lifetime.Token).WithCancellation(_lifetime.Token).ConfigureAwait(false))
             {
+                if (snapshot.Binding == binding && snapshot.Phase == ProtocolSessionPhase.Recovering && snapshot.Failure is null)
+                    continue;
                 if (snapshot.Binding != binding || snapshot.Phase != ProtocolSessionPhase.Authenticated || !_protocol.IsCurrentAuthenticated(binding))
                 { lock (_gate) _failure = snapshot.Failure; _ = CloseAsync(CancellationToken.None); return; }
             }

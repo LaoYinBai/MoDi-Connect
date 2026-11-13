@@ -26,6 +26,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                 if (_withdrawn) return ProtocolSessionPhase.Revoked;
                 if (_nativePhase == 8) return ProtocolSessionPhase.Closing;
                 if (_nativePhase is 9 or 11) return ProtocolSessionPhase.Failed;
+                if (_nativePhase == 7 && _authorization is not null) return ProtocolSessionPhase.Recovering;
                 return _nativePhase == 6 && _authorization is not null && _paths.Count > 0
                     ? ProtocolSessionPhase.Authenticated : ProtocolSessionPhase.Authenticating;
             }

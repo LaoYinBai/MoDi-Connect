@@ -8,7 +8,7 @@ namespace MoDi.App.Contracts.Protocols;
 /// <summary>Correlation only, not proof of identity or authority. Evidence must come from an approved binary.</summary>
 public sealed record ProtocolSessionBinding(PeerId LocalPeer, PeerId ExpectedPeer, SessionId SessionId,
     ConnectionId ConnectionId, ExecutionGeneration ConnectionGeneration);
-public enum ProtocolSessionPhase { Authenticating, Authenticated, Closing, Closed, Revoked, Failed }
+public enum ProtocolSessionPhase { Authenticating, Authenticated, Closing, Closed, Revoked, Failed, Recovering }
 public sealed record ProtocolSessionSnapshot(ProtocolSessionBinding Binding, ProtocolSessionPhase Phase,
     IReadOnlyList<ProvidedService> PeerCapabilities, PluginFailure? Failure = null);
 public sealed record ProtocolAvailability(string ArtifactVersion, string SourceCommit, string VectorSha256,

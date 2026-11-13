@@ -14,6 +14,30 @@ namespace MoDi.Runtime.Tests;
 public sealed class ProtocolSessionOwnerTests
 {
     [Fact]
+    public async Task Recovering_exact_session_preserves_its_owner_until_native_reauthentication_or_terminal_failure()
+    {
+        var remote = PeerId.Parse("remote");
+        var sessions = new SessionRegistry(PeerId.Parse("local"));
+        var pool = new ConnectionLeasePool(sessions);
+        var scope = new OwnedResourceScope();
+        var wire = new Wire();
+        var protocol = new Protocol();
+        var owner = await ProtocolSessionOwner.OpenAsync(sessions, pool.Register(remote, wire), remote,
+            PluginInstanceId.New(), PluginInstanceId.New(), protocol, scope, (_, _) => Task.CompletedTask, default);
+        var lease = Assert.IsType<SessionLease>(protocol.Lease);
+        lease.SetPhase(ProtocolSessionPhase.Recovering);
+        await lease.Observed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(ProtocolSessionPhase.Recovering, owner.GetSnapshot().Phase);
+        Assert.Equal(0, wire.Closes);
+        Assert.Single(sessions.GetSnapshot().Sessions);
+        lease.SetPhase(ProtocolSessionPhase.Authenticated);
+        Assert.Equal(ProtocolSessionPhase.Authenticated, owner.GetSnapshot().Phase);
+        await owner.CloseAsync(default);
+        await scope.StopAsync(default);
+        Assert.Equal(1, wire.Closes);
+    }
+
+    [Fact]
     public async Task Open_authenticates_exact_binding_and_close_drains_owned_protocol_before_topology_removal()
     {
         var sessions = new SessionRegistry(PeerId.Parse("local")); var pool = new ConnectionLeasePool(sessions); var scope = new OwnedResourceScope();
@@ -113,7 +137,20 @@ public sealed class ProtocolSessionOwnerTests
         public readonly List<TestChannel> Channels = [];
         public bool WrongChannel;
         public ProtocolSessionSnapshot GetSnapshot() => _snapshot;
-        public IAsyncEnumerable<ProtocolSessionSnapshot> WatchAsync(CancellationToken token) => _events.Reader.ReadAllAsync(token);
+        internal TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async IAsyncEnumerable<ProtocolSessionSnapshot> WatchAsync([EnumeratorCancellation] CancellationToken token)
+        {
+            await foreach (var item in _events.Reader.ReadAllAsync(token))
+            {
+                try { yield return item; }
+                finally { Observed.TrySetResult(); }
+            }
+        }
+        internal void SetPhase(ProtocolSessionPhase phase)
+        {
+            _snapshot = _snapshot with { Phase = phase };
+            _events.Writer.TryWrite(_snapshot);
+        }
         public void Revoke() { _snapshot = _snapshot with { Phase = ProtocolSessionPhase.Revoked }; _events.Writer.TryWrite(_snapshot); }
         public Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
             CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken token)

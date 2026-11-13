@@ -117,6 +117,8 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
     private suspend fun observe(active: IProtocolSessionLease, binding: ProtocolSessionBinding) {
         try {
             owned { active.watch().collect { snapshot ->
+                if (snapshot.binding == binding && snapshot.phase == ProtocolSessionPhase.Recovering && snapshot.failure == null)
+                    return@collect
                 if (snapshot.binding != binding || snapshot.phase != ProtocolSessionPhase.Authenticated || !protocol.isCurrentAuthenticated(binding)) {
                     synchronized(gate) { failure = snapshot.failure }; beginClose(); throw CancellationException("Protocol authority changed")
                 }

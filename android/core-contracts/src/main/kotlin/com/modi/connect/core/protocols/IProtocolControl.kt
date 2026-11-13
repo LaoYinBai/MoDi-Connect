@@ -11,7 +11,7 @@ import java.util.Collections
 /** Correlation only, not proof of identity or authorization. */
 data class ProtocolSessionBinding(val localPeer: PeerId, val expectedPeer: PeerId, val sessionId: SessionId,
     val connectionId: ConnectionId, val connectionGeneration: ExecutionGeneration)
-enum class ProtocolSessionPhase { Authenticating, Authenticated, Closing, Closed, Revoked, Failed }
+enum class ProtocolSessionPhase { Authenticating, Authenticated, Closing, Closed, Revoked, Failed, Recovering }
 class ProtocolSessionSnapshot(val binding: ProtocolSessionBinding, val phase: ProtocolSessionPhase,
     peerCapabilities: List<ProvidedService>, val failure: PluginFailure? = null) {
     val peerCapabilities: List<ProvidedService> = Collections.unmodifiableList(ArrayList(peerCapabilities))
