@@ -74,7 +74,10 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
     }
     fun tryReserveAttempt(scope: String, expectedCycle: UUID? = null): RecoveryAttempt? = synchronized(gate) {
         ensureActive(); val current = find(scope)
-        if (current.phase != RecoveryPhase.Allowed || current.attempts >= 5 || state.peers.none { it.id == current.peer && it.policy == RememberedPeerPolicy.Remembered }) return@synchronized null
+        if (expectedCycle != null && current.cycle != expectedCycle) return@synchronized null
+        if (current.phase != RecoveryPhase.Allowed || current.attempts >= 5 ||
+            state.peers.none { it.id == current.peer && it.policy == RememberedPeerPolicy.Remembered }
+        ) return@synchronized null
         val next = current.copy(attempts = current.attempts + 1, phase = RecoveryPhase.Attempting)
         replace(next); RecoveryAttempt(this, next)
     }

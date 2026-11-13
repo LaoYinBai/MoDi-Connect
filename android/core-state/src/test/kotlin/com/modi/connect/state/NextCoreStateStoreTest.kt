@@ -11,6 +11,20 @@ import java.io.File
 import java.nio.file.Files
 
 class NextCoreStateStoreTest {
+    @Test fun `stale recovery worker cannot charge an explicitly replaced cycle`() = withRoot { root ->
+        val peer = PeerId.parse("remote")
+        val provider = TransportProviderId.parse("transport.lan")
+        NextCoreStateStore.open(root).use { store ->
+            store.remember(peer, null)
+            val old = store.beginManualRecovery("connection.primary", peer, provider)
+            val current = store.beginManualRecovery("connection.primary", peer, provider)
+            assertNotEquals(old, current)
+            assertNull(store.tryReserveAttempt("connection.primary", old))
+            assertEquals(0, store.getSnapshot().recoveries.single().attempts)
+            assertNotNull(store.tryReserveAttempt("connection.primary", current))
+        }
+    }
+
     @Test fun `cleanup block survives restart without consuming another scope`() = withRoot { root ->
         val peer = PeerId.parse("remote"); val provider = TransportProviderId.parse("transport.lan")
         NextCoreStateStore.open(root).use { store ->
