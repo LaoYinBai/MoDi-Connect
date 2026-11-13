@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MoDi.App.Contracts/MoDi.App.Contracts.csproj" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordReader.cs" Link="ProtocolRecordReader.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordRoutes.cs" Link="ProtocolRecordRoutes.cs" />
+    <Reference Include="MoDi.Protocol" HintPath="$(MoDiProtocolCandidateRoot)/nuget-extracted/lib/net10.0/MoDi.Protocol.dll" />
+    <None Include="$(MoDiProtocolCandidateRoot)/nuget-extracted/runtimes/win-x64/native/modi_protocol.dll"
+        Link="modi_protocol.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MoDiProtocolCandidateRoot)/lifecycle.json" Link="lifecycle.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MoDiProtocolCandidateRoot)/candidate/manifest.json" Link="candidate-manifest.json" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" />
+  </ItemGroup>
+  <Target Name="RequireExplicitPrivateCandidate" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(MoDiProtocolCandidateRoot)' == ''" Text="Private candidate test requires MoDiProtocolCandidateRoot; no production fallback." />
+    <Error Condition="!Exists('$(MoDiProtocolCandidateRoot)/candidate/manifest.json')" Text="Private candidate manifest is missing." />
+  </Target>
+</Project>

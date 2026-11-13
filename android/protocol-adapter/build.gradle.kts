@@ -49,3 +49,40 @@ internal object ApprovedProtocolMetadata {
 }
 kotlin.sourceSets.main { kotlin.srcDir(generated) }
 tasks.named("compileKotlin") { dependsOn(generateApprovedMetadata) }
+
+// Private local consumer verification. These dependencies never enter an APK or a main source set.
+providers.gradleProperty("modiProtocolCandidateRoot").orNull?.let { path ->
+    val candidate = file(path)
+    val vector = candidate.resolve("lifecycle.json")
+    val jvm = candidate.resolve("jvm")
+    val jar = jvm.resolve("modi-protocol-jvm-0.2.0-alpha.1.jar")
+    val native = listOf(jvm.resolve("modi_protocol.dll"), jvm.resolve("modi_protocol_jni.dll"))
+    val manifest = candidate.resolve("candidate/manifest.json")
+    val checkCandidate = tasks.register("verifyLocalProtocolCandidate") {
+        inputs.files(vector, jar, manifest, native)
+        doLast {
+            val metadata = groovy.json.JsonSlurper().parse(manifest) as Map<*, *>
+            check(metadata["apiVersion"] == 1 && metadata["abiVersion"] == 1 &&
+                metadata["sourceTreeDirty"] == false && metadata["releaseApproved"] == false)
+            val entries = (metadata["files"] as List<*>).map { it as Map<*, *> }
+            (listOf(vector, jar) + native).forEach { file ->
+                val expected = entries.single { it["file"] == file.name }
+                val digest = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+                check(file.length() == (expected["bytes"] as Number).toLong() &&
+                    digest.equals(expected["sha256"] as String, ignoreCase = true)) { "Candidate identity mismatch: ${file.name}" }
+            }
+        }
+    }
+    dependencies.add("testImplementation", files(jar))
+    kotlin.sourceSets.test { kotlin.srcDir("src/candidateTest/kotlin") }
+    tasks.named<Test>("test") {
+        dependsOn(checkCandidate)
+        inputs.files(vector, jar, native, manifest)
+        systemProperty("java.library.path", jvm.absolutePath)
+        doFirst {
+            val hex = (groovy.json.JsonSlurper().parse(vector) as Map<*, *>)["framingRecordHex"] as String
+            systemProperty("modi.protocol.candidate.recordHex", hex)
+        }
+    }
+    tasks.named("compileTestKotlin") { dependsOn(checkCandidate) }
+}
