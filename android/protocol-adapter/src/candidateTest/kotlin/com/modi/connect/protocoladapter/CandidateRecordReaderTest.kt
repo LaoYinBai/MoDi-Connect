@@ -5,8 +5,21 @@ import com.modi.connect.core.transports.TransportDeliveryMode
 import com.modi.connect.core.transports.TransportSendReceipt
 import com.modi.connect.core.transports.TransportProviderDescriptor
 import com.modi.connect.core.plugins.TransportProviderId
-import com.modi.connect.core.protocols.ProtocolSessionPhase
+import com.modi.connect.core.protocols.*
+import com.modi.connect.core.channels.ChannelFlowDirection
+import com.modi.connect.core.channels.IChannelLease
+import com.modi.connect.core.connectivity.ChannelId
+import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.plugins.*
+import com.modi.connect.core.transports.ITransportConnection
+import com.modi.connect.core.transports.TransportConnectionState
+import com.modi.connect.runtime.HostPluginDefinition
+import com.modi.connect.runtime.PluginRuntimeHost
+import com.modi.connect.sessions.ConnectionLeasePool
+import com.modi.connect.sessions.SessionDirectoryPlugin
+import com.modi.connect.sessions.SessionRegistry
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -97,9 +110,9 @@ class CandidateRecordReaderTest {
                 putShort(32); put(public); putShort(0)
                 put(instance); putLong(1); put(instance); putShort(0)
             }.let { it.array().copyOf(it.position()) })
-            fun path(): ByteArray = io.addPath(instance, UUID.randomUUID(),
-                TransportProviderDescriptor(TransportProviderId.parse("community.test"), TransportDeliveryMode.Message, 1200),
-                byteArrayOf(1), instance, 1)
+            val connectionId = ConnectionId.new()
+            val descriptor = TransportProviderDescriptor(TransportProviderId.parse("community.test"), TransportDeliveryMode.Message, 1200)
+            fun path(): ByteArray = io.addPath(instance, connectionId.value, descriptor, byteArrayOf(1), instance, 1)
 
             fun receive(bytes: ByteArray, now: Long): Int = native.drive(io.receive(bytes), now, 1).status
             fun transferFrom(other: Peer) {
@@ -197,6 +210,15 @@ class CandidateRecordReaderTest {
                 clock = now
                 check(!pump.drain(32)) { "Fixture has excess native output" }
             }
+            suspend fun close() {
+                native.stop(102)
+                outputs(102)
+                assertEquals(ProtocolSession.OK, native.drive(ByteArray(0), 102, 1).status)
+                outputs(102)
+                assertEquals(10, native.getSnapshot().phase)
+                assertEquals(ProtocolSessionPhase.Closed, projection.phase)
+                native.close()
+            }
         }
         val a = Peer(41, 0, sockets?.first)
         val b = Peer(42, 1, sockets?.second)
@@ -247,6 +269,63 @@ class CandidateRecordReaderTest {
                 })
                 assertEquals(0, peer.native.drive(catalogCommand, 71, 1).status)
             }
+            val local = PeerId.parse(HexFormat.of().formatHex(a.identity))
+            val remote = PeerId.parse(HexFormat.of().formatHex(b.identity))
+            val protocolOwner = PluginInstanceId.new()
+            val registry = SessionRegistry(local)
+            var provisionalCloses = 0
+            var finalCloses = 0
+            var wireCloses = 0
+            var bound: ProtocolSessionBinding? = null
+            val wire = object : ITransportConnection {
+                override val id = a.connectionId
+                override val descriptor = a.descriptor
+                override var state = TransportConnectionState.Connected
+                    private set
+                override suspend fun send(payload: ByteArray) = error("No I/O during the binding test")
+                override fun receive() = emptyFlow<ByteArray>()
+                override suspend fun close() { wireCloses++; state = TransportConnectionState.Closed }
+            }
+            val profile = object : IProtocolControl, IProtocolAdmissionControl {
+                override fun getSnapshot() = ProtocolAvailability("0.2.0-alpha.1", "candidate", "candidate",
+                    listOf("protocol.sessions", "protocol.admission").map { ProvidedService(CapabilityId.parse(it), "0.1.0") })
+                override fun isCurrentAuthenticated(binding: ProtocolSessionBinding) =
+                    binding == bound && a.projection.phase == ProtocolSessionPhase.Authenticated
+                override suspend fun openSession(binding: ProtocolSessionBinding, usage: IProtocolConnectionUsage) =
+                    error("Admission must retain its native owner")
+                override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
+                    assertEquals(a.connectionId, binding.connectionId)
+                    assertTrue(usage.isActive)
+                    return ProtocolAdmissionHandoff(usage, protocolOwner, remote,
+                        { a.projection.phase == ProtocolSessionPhase.Authenticated },
+                        { finalUsage ->
+                            assertFalse(usage.isActive)
+                            assertEquals(a.connectionId, finalUsage.binding.connectionId)
+                            bound = finalUsage.binding
+                            object : IProtocolSessionLease {
+                                override fun getSnapshot() = ProtocolSessionSnapshot(finalUsage.binding, a.projection.phase, emptyList())
+                                override fun watch() = kotlinx.coroutines.flow.flow<ProtocolSessionSnapshot> { kotlinx.coroutines.awaitCancellation() }
+                                override suspend fun openChannel(owner: PluginInstanceId, request: BusinessInstanceRequest,
+                                    channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection,
+                                    resources: IResourceScope): IChannelLease = error("Test uses the native Channel fixture")
+                                override suspend fun close() { finalCloses++ }
+                            }
+                        }, { provisionalCloses++ })
+                }
+            }
+            val directory = SessionDirectoryPlugin(registry, ConnectionLeasePool(registry), profile, { protocolOwner })
+            val host = PluginRuntimeHost(listOf(HostPluginDefinition(SessionDirectoryPlugin.declaration, { directory })))
+            host.initialize()
+            try {
+                val session = directory.admitConnection(wire, remote, ExecutionGeneration.from(2), false)
+                assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
+                assertEquals(0, provisionalCloses)
+                session.close()
+                assertEquals(1, finalCloses)
+                assertEquals(1, wireCloses)
+            } finally {
+                host.shutdown()
+            }
             for (now in 71L..75L) turn(now)
             val open = a.io.command(12, packet(128) {
                 put(a.business); blob("community.example"); blob("1"); blob("fixture")
@@ -289,13 +368,7 @@ class CandidateRecordReaderTest {
             assertFalse(a.projection.withdraw(a.instance, 2))
         }
         for (peer in listOf(a, b)) {
-            peer.native.stop(102)
-            peer.outputs(102)
-            assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), 102, 1).status)
-            peer.outputs(102)
-            assertEquals(10, peer.native.getSnapshot().phase)
-            assertEquals(ProtocolSessionPhase.Closed, peer.projection.phase)
-            peer.native.close()
+            peer.close()
         }
     }
 
