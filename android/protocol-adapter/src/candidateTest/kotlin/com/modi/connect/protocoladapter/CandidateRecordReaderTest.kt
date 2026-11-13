@@ -14,6 +14,10 @@ import java.nio.ByteOrder
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.Signature
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.SocketTimeoutException
 
 class CandidateRecordReaderTest {
     private fun packet(capacity: Int, write: ByteBuffer.() -> Unit): ByteArray =
@@ -32,11 +36,20 @@ class CandidateRecordReaderTest {
     }
 
     @Test fun nativeReadyRequiresEvaluationAndTheExactCommitOnBothHosts() = runBlocking {
-        handshake(accept = true)
+        val loopback = InetAddress.getLoopbackAddress()
+        DatagramSocket(0, loopback).use { left ->
+            DatagramSocket(0, loopback).use { right ->
+                left.connect(loopback, right.localPort)
+                right.connect(loopback, left.localPort)
+                left.soTimeout = 50
+                right.soTimeout = 50
+                handshake(accept = true, sockets = left to right)
+            }
+        }
     }
 
-    private suspend fun handshake(accept: Boolean) {
-        class Peer(val id: Byte, val role: Byte) {
+    private suspend fun handshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>? = null) {
+        class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?) {
             val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
             val keyReference = byteArrayOf(id, 1)
             val public = pair.public.encoded.takeLast(32).toByteArray()
@@ -47,6 +60,9 @@ class CandidateRecordReaderTest {
             val instance = ByteArray(16) { id }
             val incoming = ArrayDeque<ByteArray>()
             val outgoing = ArrayDeque<ByteArray>()
+            private var expectedDatagrams = 0
+            var receivedDatagrams = 0
+                private set
             var confirmations = 0
             var confirmationOperation = 0L
             var signed = 0
@@ -60,7 +76,9 @@ class CandidateRecordReaderTest {
             val budget = ByteArray(16) { (id + 20).toByte() }
             val opening = ByteArray(16) { 80 }
             val io = ProtocolHostIo(instance, 1, 2, send = { bytes ->
-                outgoing.add(bytes); TransportSendReceipt(bytes.size)
+                if (socket != null) socket.send(DatagramPacket(bytes, bytes.size))
+                outgoing.add(bytes)
+                TransportSendReceipt(bytes.size)
             }, release = {})
             val signer = ProtocolHostSignature(io, instance, keyReference) { bytes ->
                 signed++
@@ -86,6 +104,26 @@ class CandidateRecordReaderTest {
                 val body = ByteBuffer.allocate(16 + bytes.size).order(ByteOrder.LITTLE_ENDIAN)
                     .putInt(1).putLong(2).putInt(bytes.size).put(bytes).array()
                 return native.drive(io.command(1, body), now, 1).status
+            }
+            fun transferFrom(other: Peer) {
+                if (socket == null) {
+                    while (other.outgoing.isNotEmpty()) incoming.add(other.outgoing.removeFirst())
+                    return
+                }
+                expectedDatagrams += other.outgoing.size
+                other.outgoing.clear()
+                while (expectedDatagrams > 0) {
+                    val packet = DatagramPacket(ByteArray(1201), 1201)
+                    try {
+                        socket.receive(packet)
+                    } catch (_: SocketTimeoutException) {
+                        break
+                    }
+                    check(packet.length <= 1200)
+                    incoming.add(packet.data.copyOf(packet.length))
+                    expectedDatagrams--
+                    receivedDatagrams++
+                }
             }
             private var clock = 0L
             val pump = ProtocolHostDriver(
@@ -157,11 +195,12 @@ class CandidateRecordReaderTest {
                 check(!pump.drain(32)) { "Fixture has excess native output" }
             }
         }
-        val a = Peer(41, 0)
-        val b = Peer(42, 1)
+        val a = Peer(41, 0, sockets?.first)
+        val b = Peer(42, 1, sockets?.second)
         for (peer in listOf(a, b)) assertEquals(ProtocolSession.OK, peer.native.drive(peer.path(), 0, 1).status)
         suspend fun turn(now: Long) {
             for ((peer, other) in listOf(a to b, b to a)) {
+                peer.transferFrom(other)
                 assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), now, 1).status)
                 while (peer.incoming.isNotEmpty()) {
                     val status = peer.receive(peer.incoming.first(), now)
@@ -170,7 +209,6 @@ class CandidateRecordReaderTest {
                     peer.incoming.removeFirst()
                 }
                 peer.outputs(now)
-                while (peer.outgoing.isNotEmpty()) other.incoming.add(peer.outgoing.removeFirst())
             }
         }
         for (now in 1L..30L) {
@@ -222,6 +260,10 @@ class CandidateRecordReaderTest {
             for (now in 86L..95L) turn(now)
             assertEquals(1, b.delivered)
             assertEquals(0, a.delivered)
+            if (sockets != null) {
+                assertTrue(a.receivedDatagrams > 0)
+                assertTrue(b.receivedDatagrams > 0)
+            }
             val close = a.io.command(6, packet(24) {
                 putInt(a.channel); put(a.business); put(2); put(0); putShort(0)
             })
