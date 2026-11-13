@@ -3,6 +3,7 @@ package com.modi.connect.protocoladapter
 import cn.modiconnect.protocol.ProtocolSession
 import com.modi.connect.core.transports.TransportDeliveryMode
 import com.modi.connect.core.transports.TransportSendReceipt
+import com.modi.connect.core.protocols.ProtocolSessionPhase
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -85,6 +86,7 @@ class CandidateRecordReaderTest {
                 Signature.getInstance("Ed25519").run { initSign(pair.private); update(bytes); sign() }
             }
             val admission = ProtocolHostAdmission(io, instance)
+            val projection = ProtocolHostSessionState(instance)
             val native = ProtocolSession.create(ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).apply {
                 putShort(1); put(role); put(2); put(1); put(identity); put(0)
                 put(ByteArray(16) { 9 }); put(instance)
@@ -152,7 +154,13 @@ class CandidateRecordReaderTest {
                                 check(runCatching { admission.approve(request, prepared, request.deadlineUs) }.isFailure)
                                 commits++
                             }
-                            admission.approve(request, prepared ?: ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 }), now)
+                            val receipt = admission.approve(request, prepared ?: ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 }), now)
+                            if (prepared != null) projection.acceptHostCommit(prepared.authorization, prepared.revision)
+                            receipt
+                        }
+                        7, 16 -> {
+                            projection.observe(output)
+                            null
                         }
                         13 -> {
                             check(channelAllowed)
@@ -219,6 +227,7 @@ class CandidateRecordReaderTest {
             assertEquals(1, peer.signed)
             assertEquals(1, peer.confirmations)
             assertEquals(4, peer.native.getSnapshot().phase)
+            assertEquals(ProtocolSessionPhase.Authenticating, peer.projection.phase)
             peer.admitAllowed = accept
             val answer = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
                 .putLong(peer.confirmationOperation).put(if (accept) 1 else 0).array()
@@ -233,6 +242,7 @@ class CandidateRecordReaderTest {
                 assertEquals(1, peer.evaluation)
                 assertEquals(1, peer.commits)
                 assertEquals(6, peer.native.getSnapshot().phase)
+                assertEquals(ProtocolSessionPhase.Authenticated, peer.projection.phase)
                 peer.channelAllowed = true
                 val catalog = packet(64) {
                     putShort(1); blob("community.example"); blob("1"); put(3); put(7); putInt(512)
@@ -276,6 +286,7 @@ class CandidateRecordReaderTest {
             assertEquals(ProtocolSession.OK, peer.native.drive(ByteArray(0), 101, 1).status)
             peer.outputs(101)
             assertEquals(10, peer.native.getSnapshot().phase)
+            assertEquals(ProtocolSessionPhase.Closed, peer.projection.phase)
             peer.native.close()
         }
     }

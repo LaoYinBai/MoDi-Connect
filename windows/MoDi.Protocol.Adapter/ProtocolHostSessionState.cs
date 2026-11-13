@@ -1,0 +1,100 @@
+using System.Buffers.Binary;
+using MoDi.App.Contracts.Protocols;
+
+namespace MoDi.Protocol.Adapter;
+
+/// <summary>Projects current native state under the exact local grant and a schedulable Path.</summary>
+internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
+{
+    private readonly byte[] _instance = instance.Length == 16 ? instance.ToArray() :
+        throw new ArgumentException("Invalid native owner", nameof(instance));
+    private readonly object _gate = new();
+    private readonly Dictionary<uint, ulong> _paths = [];
+    private byte[]? _authorization;
+    private ulong _revision;
+    private ulong _lastEvent;
+    private int _nativePhase;
+    private bool _withdrawn;
+
+    internal ProtocolSessionPhase Phase
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_nativePhase == 10) return ProtocolSessionPhase.Closed;
+                if (_withdrawn) return ProtocolSessionPhase.Revoked;
+                if (_nativePhase == 8) return ProtocolSessionPhase.Closing;
+                if (_nativePhase is 9 or 11) return ProtocolSessionPhase.Failed;
+                return _nativePhase == 6 && _authorization is not null && _paths.Count > 0
+                    ? ProtocolSessionPhase.Authenticated : ProtocolSessionPhase.Authenticating;
+            }
+        }
+    }
+
+    internal void AcceptHostCommit(ReadOnlySpan<byte> id, ulong revision)
+    {
+        lock (_gate)
+        {
+            if (_withdrawn || _nativePhase is < 3 or > 5 || _authorization is not null)
+                throw new InvalidOperationException("Session cannot accept a host commit");
+            if (id.Length != 16 || id.IndexOfAnyExcept((byte)0) < 0 || revision == 0)
+                throw new ArgumentException("Invalid authorization");
+            _authorization = id.ToArray();
+            _revision = revision;
+        }
+    }
+
+    internal bool Withdraw(ReadOnlySpan<byte> id, ulong revision)
+    {
+        lock (_gate)
+        {
+            if (_withdrawn || _authorization is null || !_authorization.AsSpan().SequenceEqual(id) || _revision != revision)
+                return false;
+            _withdrawn = true;
+            _paths.Clear();
+            return true;
+        }
+    }
+
+    internal void Observe(ReadOnlySpan<byte> output)
+    {
+        lock (_gate)
+        {
+            if (output.Length < 35 || BinaryPrimitives.ReadUInt16LittleEndian(output) != 1 ||
+                !output.Slice(12, 16).SequenceEqual(_instance) ||
+                BinaryPrimitives.ReadUInt32LittleEndian(output[28..]) != output.Length - 32)
+                throw new InvalidDataException("Invalid native state output");
+            ulong sequence = BinaryPrimitives.ReadUInt64LittleEndian(output[4..]);
+            if (sequence <= _lastEvent) throw new InvalidDataException("Stale native state output");
+            switch (BinaryPrimitives.ReadUInt16LittleEndian(output[2..]))
+            {
+                case 7 when output.Length == 35:
+                    int value = output[32];
+                    if (value > 11 || _nativePhase == 10 || (_nativePhase is 8 or 9 or 11 && value < 8))
+                        throw new InvalidDataException("Invalid native Session phase");
+                    _nativePhase = value;
+                    if (value >= 8) _paths.Clear();
+                    break;
+                case 16 when output.Length == 77:
+                    uint alias = BinaryPrimitives.ReadUInt32LittleEndian(output[32..]);
+                    ulong generation = BinaryPrimitives.ReadUInt64LittleEndian(output[68..]);
+                    byte state = output[76];
+                    if (alias == 0 || generation == 0 || state is < 1 or > 5)
+                        throw new InvalidDataException("Invalid native Path scope");
+                    if (state == 4 && !_withdrawn && _nativePhase < 8)
+                    {
+                        if (_paths.Count >= 256 && !_paths.ContainsKey(alias))
+                            throw new InvalidDataException("Path capacity exceeded");
+                        _paths[alias] = generation;
+                    }
+                    else if (state == 5 && _paths.TryGetValue(alias, out var current) && current == generation)
+                        _paths.Remove(alias);
+                    break;
+                default:
+                    throw new InvalidDataException("Unexpected native state output");
+            }
+            _lastEvent = sequence;
+        }
+    }
+}
