@@ -52,6 +52,7 @@ class CandidateRecordReaderTest {
                 signed++
                 Signature.getInstance("Ed25519").run { initSign(pair.private); update(bytes); sign() }
             }
+            val admission = ProtocolHostAdmission(io, instance)
             val native = ProtocolSession.create(ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).apply {
                 putShort(1); put(role); put(2); put(1); put(identity); put(0)
                 put(ByteArray(16) { 9 }); put(instance)
@@ -85,25 +86,20 @@ class CandidateRecordReaderTest {
                         }
                         3 -> {
                             check(admitAllowed) { "Unconfirmed pairing entered admission" }
-                            val event = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
-                            val operation = event.getLong(32)
-                            val kind = event.get(40).toInt()
-                            val keySize = event.getShort(91).toInt()
-                            assertEquals(32, keySize)
-                            val proofAt = 127 + keySize
-                            val grantAt = proofAt + 40
-                            if (kind == 1) evaluation++ else {
-                                assertEquals(2, kind)
+                            val request = admission.read(output)
+                            assertEquals(32, request.publicKey.size)
+                            val prepared = request.prepared
+                            if (prepared == null) evaluation++ else {
                                 assertEquals(1, evaluation)
-                                assertArrayEquals(instance, output.copyOfRange(grantAt, grantAt + 16))
-                                assertEquals(2L, event.getLong(grantAt + 16))
-                                assertEquals(-1L, event.getLong(grantAt + 24))
+                                assertArrayEquals(instance, prepared.authorization)
+                                assertEquals(2L, prepared.revision)
+                                assertEquals(-1L, prepared.deadlineUs)
+                                val changed = prepared.copy(revision = 3)
+                                check(runCatching { admission.approve(request, changed, now) }.isFailure)
+                                check(runCatching { admission.approve(request, prepared, request.deadlineUs) }.isFailure)
                                 commits++
                             }
-                            val grant = ByteBuffer.allocate(106).order(ByteOrder.LITTLE_ENDIAN)
-                                .putLong(operation).put(0).put(instance).putLong(2).put(1).putLong(-1)
-                                .put(ByteArray(32) { 77 }).put(output.copyOfRange(proofAt, proofAt + 32)).array()
-                            io.command(9, grant)
+                            admission.approve(request, prepared ?: ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 }), now)
                         }
                         6 -> error("No Channel owns business data")
                         else -> continue
