@@ -17,6 +17,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private ulong _lastEvent;
     private int _nativePhase;
     private bool _withdrawn;
+    private ProtocolHostReceipt? _withdrawal;
 
     internal ProtocolSessionPhase Phase
     {
@@ -53,6 +54,28 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     internal PeerId? VerifiedPeer
     {
         get { lock (_gate) return Phase == ProtocolSessionPhase.Authenticated ? _peer : null; }
+    }
+
+    // Local authority is revoked before native cleanup; keep the exact command for backpressure.
+    internal ProtocolHostReceipt? PrepareWithdrawal(ProtocolHostIo io)
+    {
+        if (!io.Owns(_instance)) throw new ArgumentException("Foreign native I/O owner", nameof(io));
+        lock (_gate)
+        {
+            if (_withdrawal is not null) return _withdrawal;
+            if (_authorization is not { } id || _withdrawn || _nativePhase >= 8) return null;
+            Span<byte> body = stackalloc byte[26];
+            body.Clear();
+            id.CopyTo(body);
+            BinaryPrimitives.WriteUInt64LittleEndian(body[16..], _revision);
+            var pending = new ProtocolHostReceipt(io.Command(21, body), () =>
+            {
+                lock (_gate) _withdrawal = null;
+            });
+            _withdrawal = pending;
+            Withdraw(id, _revision);
+            return pending;
+        }
     }
 
     internal bool Withdraw(ReadOnlySpan<byte> id, ulong revision)

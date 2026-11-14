@@ -30,6 +30,8 @@ internal sealed class ProtocolHostIo
         _release = release;
     }
 
+    internal bool Owns(ReadOnlySpan<byte> instance) => instance.SequenceEqual(_instance);
+
     internal byte[] Command(ushort opcode, ReadOnlySpan<byte> body)
     {
         var result = new byte[checked(Envelope + body.Length)];

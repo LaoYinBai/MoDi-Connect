@@ -17,6 +17,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var revision = 0L
     private var nativePhase = 0
     private var withdrawn = false
+    private var withdrawal: ProtocolHostReceipt? = null
     private var lastEvent = 0L
     private val paths = mutableMapOf<Int, ByteArray>()
     private val states = MutableStateFlow(ProtocolSessionPhase.Authenticating)
@@ -55,6 +56,22 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
 
     @Synchronized
     fun verifiedPeer(): PeerId? = peer.takeIf { phase == ProtocolSessionPhase.Authenticated }
+
+    /** Local authority is revoked before native cleanup; keep the exact command for backpressure. */
+    @Synchronized
+    fun prepareWithdrawal(io: ProtocolHostIo): ProtocolHostReceipt? {
+        require(io.owns(owner)) { "Foreign native I/O owner" }
+        withdrawal?.let { return it }
+        val id = authorization ?: return null
+        if (withdrawn || nativePhase >= 8) return null
+        val body = ByteBuffer.allocate(26).order(ByteOrder.LITTLE_ENDIAN).put(id).putLong(revision).array()
+        val pending = ProtocolHostReceipt(io.command(21, body)) {
+            synchronized(this) { withdrawal = null }
+        }
+        withdrawal = pending
+        withdraw(id, revision)
+        return pending
+    }
 
     @Synchronized
     fun withdraw(id: ByteArray, revision: Long): Boolean {

@@ -146,6 +146,27 @@ public sealed class ProtocolHostSessionStateTests
         Assert.Equal(ProtocolSessionPhase.Authenticating, state.Phase);
     }
 
+    [Fact]
+    public void A_withdrawal_command_reuses_the_exact_active_grant_until_native_accepts_it()
+    {
+        byte[] instance = Enumerable.Repeat((byte)5, 16).ToArray();
+        byte[] grant = Enumerable.Repeat((byte)7, 16).ToArray();
+        var io = new ProtocolHostIo(instance, 1, 2, (_, _) => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        var state = new ProtocolHostSessionState(instance);
+        Assert.Null(state.PrepareWithdrawal(io));
+        state.Observe(io.Command(7, [5, 0, 0]));
+        state.AcceptHostCommit(Prepared(instance, io, grant, 7));
+        var pending = Assert.IsType<ProtocolHostReceipt>(state.PrepareWithdrawal(io));
+        Assert.Equal(21, BinaryPrimitives.ReadUInt16LittleEndian(pending.Command.AsSpan(2)));
+        Assert.Equal(grant, pending.Command[32..48]);
+        Assert.Equal(7UL, BinaryPrimitives.ReadUInt64LittleEndian(pending.Command.AsSpan(48)));
+        Assert.Equal(ProtocolSessionPhase.Revoked, state.Phase);
+        Assert.Same(pending, state.PrepareWithdrawal(io));
+        pending.Accepted!();
+        Assert.Equal(ProtocolSessionPhase.Revoked, state.Phase);
+        Assert.Null(state.PrepareWithdrawal(io));
+    }
+
     private static ProtocolHostAdmission.Request Prepared(byte[] instance, ProtocolHostIo io, byte[] grant, ulong revision)
     {
         byte[] body = new byte[231];

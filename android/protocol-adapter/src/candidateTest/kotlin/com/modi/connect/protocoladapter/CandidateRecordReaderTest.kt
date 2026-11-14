@@ -318,6 +318,7 @@ class CandidateRecordReaderTest {
             var readerStarts = 0
             var readerStops = 0
             var bound: ProtocolSessionBinding? = null
+            var withdrawalSubmitted: kotlinx.coroutines.CompletableDeferred<Unit>? = null
             val businessOwner = PluginInstanceId.new()
             val channelScope = OwnedResourceScope()
             val expectedBusiness = BusinessInstanceId(ByteBuffer.wrap(a.business).let { java.util.UUID(it.long, it.long) })
@@ -413,6 +414,7 @@ class CandidateRecordReaderTest {
                                     }
                                 }
                                 override suspend fun close() {
+                                    withdrawalSubmitted?.await()
                                     physicalReader?.cancelAndJoin()
                                     a.close()
                                     finalCloses++
@@ -456,12 +458,16 @@ class CandidateRecordReaderTest {
                 assertEquals(9, a.native.drive(staleWithdrawal, 101, 1).status)
                 assertFalse(a.projection.withdraw(a.instance, 1))
                 assertEquals(ProtocolSessionPhase.Authenticated, a.projection.phase)
-                val withdrawal = a.io.command(21, packet(26) {
-                    put(a.instance); putLong(2); putShort(0)
-                })
-                assertEquals(0, a.native.drive(withdrawal, 101, 1).status)
-                assertTrue(a.projection.withdraw(a.instance, 2))
-                assertNull(a.projection.verifiedPeer())
+                val submitted = kotlinx.coroutines.CompletableDeferred<Unit>()
+                withdrawalSubmitted = submitted
+                try {
+                    val withdrawal = checkNotNull(a.projection.prepareWithdrawal(a.io))
+                    assertNull(a.projection.verifiedPeer())
+                    assertSame(withdrawal, a.projection.prepareWithdrawal(a.io))
+                    assertEquals(0, a.native.drive(withdrawal.command, 101, 1).status)
+                    withdrawal.accepted?.invoke()
+                } finally { submitted.complete(Unit) }
+                assertNull(a.projection.prepareWithdrawal(a.io))
                 assertFalse(a.projection.withdraw(a.instance, 2))
                 kotlinx.coroutines.withTimeout(5000) {
                     while (session.getSnapshot().phase != ProtocolSessionPhase.Closed) kotlinx.coroutines.yield()

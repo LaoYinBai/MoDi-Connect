@@ -29,6 +29,8 @@ internal class ProtocolHostIo(
 
     init { require(instance.size == 16 && alias != 0 && generation != 0L) }
 
+    fun owns(instance: ByteArray) = instance.contentEquals(owner)
+
     fun command(opcode: Int, body: ByteArray): ByteArray =
         buffer(Math.addExact(32, body.size)).apply {
             putShort(1)
