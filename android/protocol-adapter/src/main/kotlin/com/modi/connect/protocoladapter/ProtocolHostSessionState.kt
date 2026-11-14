@@ -1,5 +1,6 @@
 package com.modi.connect.protocoladapter
 
+import com.modi.connect.core.connectivity.PeerId
 import com.modi.connect.core.protocols.ProtocolSessionPhase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,6 +13,7 @@ import java.nio.ByteOrder
 internal class ProtocolHostSessionState(instance: ByteArray) {
     private val owner = instance.copyOf()
     private var authorization: ByteArray? = null
+    private var peer: PeerId? = null
     private var revision = 0L
     private var nativePhase = 0
     private var withdrawn = false
@@ -34,13 +36,25 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         }
 
     @Synchronized
-    fun acceptHostCommit(id: ByteArray, revision: Long) {
+    fun acceptHostCommit(request: ProtocolHostAdmission.Request) {
         check(!withdrawn && nativePhase in 3..5 && authorization == null)
-        require(id.size == 16 && id.any { it != 0.toByte() } && revision != 0L)
-        authorization = id.copyOf()
-        this.revision = revision
+        require(request.owner.owns(owner)) { "Commit belongs to another native instance" }
+        val grant = requireNotNull(request.prepared)
+        val digits = "0123456789abcdef"
+        peer = PeerId.parse(buildString(64) {
+            for (byte in request.remotePeer) {
+                val value = byte.toInt() and 255
+                append(digits[value ushr 4])
+                append(digits[value and 15])
+            }
+        })
+        authorization = grant.authorization.copyOf()
+        revision = grant.revision
         states.value = phase
     }
+
+    @Synchronized
+    fun verifiedPeer(): PeerId? = peer.takeIf { phase == ProtocolSessionPhase.Authenticated }
 
     @Synchronized
     fun withdraw(id: ByteArray, revision: Long): Boolean {

@@ -23,6 +23,8 @@ internal sealed class ProtocolHostAdmission
         _instance = instance.ToArray();
     }
 
+    internal bool Owns(ReadOnlySpan<byte> instance) => instance.SequenceEqual(_instance);
+
     internal sealed class Request(ProtocolHostAdmission owner, ulong operation, byte[] logical, byte[] peer,
         ushort algorithm, byte[] publicKey, byte entry, byte mode, byte[] binding, byte[] proof, ulong deadline,
         ProtocolHostGrant? grant)

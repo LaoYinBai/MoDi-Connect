@@ -19,12 +19,13 @@ internal data class ProtocolHostGrant(
 internal class ProtocolHostAdmission(private val io: ProtocolHostIo, instance: ByteArray) {
     private val owner = instance.copyOf()
     init { require(owner.size == 16) }
+    fun owns(instance: ByteArray): Boolean = owner.contentEquals(instance)
 
     class Request internal constructor(
         internal val owner: ProtocolHostAdmission,
         internal val operation: Long,
         val logicalSession: ByteArray,
-        val remotePeer: ByteArray,
+        private val peer: ByteArray,
         val identityAlgorithm: Int,
         val publicKey: ByteArray,
         val entry: Int,
@@ -37,6 +38,7 @@ internal class ProtocolHostAdmission(private val io: ProtocolHostIo, instance: B
         val prepared get() = grant?.copy(authorization = grant.authorization.copyOf(),
             permissionDigest = grant.permissionDigest.copyOf())
         val mechanismDigest get() = proof.copyOf()
+        val remotePeer get() = peer.copyOf()
     }
 
     fun read(output: ByteArray): Request {

@@ -7,6 +7,14 @@ namespace MoDi.Protocol.Adapter;
 /// <summary>Transfers a verified provisional owner through the existing NextCore binding port.</summary>
 internal sealed class ProtocolAdmissionHandoff : IProtocolAdmissionLease
 {
+    internal static ProtocolAdmissionHandoff FromNative(IProtocolAdmissionUsage provisional, PluginInstanceId owner,
+        ProtocolHostSessionState state, Func<IProtocolConnectionUsage, CancellationToken, Task<IProtocolSessionLease>> bind,
+        Func<Task> close)
+    {
+        var peer = state.VerifiedPeer ?? throw new InvalidOperationException("Native admission has no current verified peer");
+        return new(provisional, owner, peer, () => state.VerifiedPeer == peer, bind, close);
+    }
+
     private readonly IProtocolAdmissionUsage _provisional;
     private readonly PluginInstanceId _owner;
     private readonly Func<bool> _evidenceCurrent;

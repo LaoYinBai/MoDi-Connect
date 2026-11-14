@@ -26,6 +26,18 @@ internal class ProtocolAdmissionHandoff(
     private val bind: suspend (IProtocolConnectionUsage) -> IProtocolSessionLease,
     private val closeProvisional: suspend () -> Unit,
 ) : IProtocolAdmissionLease {
+    companion object {
+        fun fromNative(
+            provisional: IProtocolAdmissionUsage,
+            owner: PluginInstanceId,
+            state: ProtocolHostSessionState,
+            bind: suspend (IProtocolConnectionUsage) -> IProtocolSessionLease,
+            close: suspend () -> Unit,
+        ): ProtocolAdmissionHandoff {
+            val peer = checkNotNull(state.verifiedPeer()) { "Native admission has no current verified peer" }
+            return ProtocolAdmissionHandoff(provisional, owner, peer, { state.verifiedPeer() == peer }, bind, close)
+        }
+    }
     override val binding = provisional.binding
     private val lifecycle = Mutex()
     @Volatile private var transferred = false

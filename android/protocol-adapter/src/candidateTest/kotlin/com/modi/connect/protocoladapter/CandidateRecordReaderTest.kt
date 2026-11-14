@@ -177,7 +177,7 @@ class CandidateRecordReaderTest {
                                 commits++
                             }
                             val receipt = admission.approve(request, prepared ?: ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 }), now)
-                            if (prepared != null) projection.acceptHostCommit(prepared.authorization, prepared.revision)
+                            if (prepared != null) projection.acceptHostCommit(request)
                             receipt
                         }
                         7, 10, 16 -> {
@@ -259,6 +259,7 @@ class CandidateRecordReaderTest {
             assertEquals(1, peer.confirmations)
             assertEquals(4, peer.native.getSnapshot().phase)
             assertEquals(ProtocolSessionPhase.Authenticating, peer.projection.phase)
+            assertNull(peer.projection.verifiedPeer())
             peer.admitAllowed = accept
             val answer = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
                 .putLong(peer.confirmationOperation).put(if (accept) 1 else 0).array()
@@ -324,8 +325,7 @@ class CandidateRecordReaderTest {
                 override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
                     assertEquals(a.connectionId, binding.connectionId)
                     assertTrue(usage.isActive)
-                    return ProtocolAdmissionHandoff(usage, protocolOwner, remote,
-                        { a.projection.phase == ProtocolSessionPhase.Authenticated },
+                    return ProtocolAdmissionHandoff.fromNative(usage, protocolOwner, a.projection,
                         { finalUsage ->
                             assertFalse(usage.isActive)
                             assertEquals(a.connectionId, finalUsage.binding.connectionId)
@@ -402,6 +402,7 @@ class CandidateRecordReaderTest {
                 })
                 assertEquals(0, a.native.drive(withdrawal, 101, 1).status)
                 assertTrue(a.projection.withdraw(a.instance, 2))
+                assertNull(a.projection.verifiedPeer())
                 assertFalse(a.projection.withdraw(a.instance, 2))
                 kotlinx.coroutines.withTimeout(5000) {
                     while (session.getSnapshot().phase != ProtocolSessionPhase.Closed) kotlinx.coroutines.yield()

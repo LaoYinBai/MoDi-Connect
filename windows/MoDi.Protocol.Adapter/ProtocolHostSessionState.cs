@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Protocols;
 
 namespace MoDi.Protocol.Adapter;
@@ -11,6 +12,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private readonly object _gate = new();
     private readonly Dictionary<uint, ulong> _paths = [];
     private byte[]? _authorization;
+    private PeerId? _peer;
     private ulong _revision;
     private ulong _lastEvent;
     private int _nativePhase;
@@ -33,17 +35,24 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
         }
     }
 
-    internal void AcceptHostCommit(ReadOnlySpan<byte> id, ulong revision)
+    internal void AcceptHostCommit(ProtocolHostAdmission.Request request)
     {
         lock (_gate)
         {
             if (_withdrawn || _nativePhase is < 3 or > 5 || _authorization is not null)
                 throw new InvalidOperationException("Session cannot accept a host commit");
-            if (id.Length != 16 || id.IndexOfAnyExcept((byte)0) < 0 || revision == 0)
-                throw new ArgumentException("Invalid authorization");
-            _authorization = id.ToArray();
-            _revision = revision;
+            var grant = request.Prepared;
+            if (!request.Owner.Owns(_instance) || grant is null)
+                throw new ArgumentException("Commit belongs to another native instance or was never prepared");
+            _peer = PeerId.Parse(Convert.ToHexStringLower(request.RemotePeer.Span));
+            _authorization = grant.Authorization;
+            _revision = grant.Revision;
         }
+    }
+
+    internal PeerId? VerifiedPeer
+    {
+        get { lock (_gate) return Phase == ProtocolSessionPhase.Authenticated ? _peer : null; }
     }
 
     internal bool Withdraw(ReadOnlySpan<byte> id, ulong revision)
