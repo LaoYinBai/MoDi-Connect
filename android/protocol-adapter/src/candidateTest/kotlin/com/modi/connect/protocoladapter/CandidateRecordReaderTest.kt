@@ -20,12 +20,19 @@ import com.modi.connect.sessions.SessionDirectoryPlugin
 import com.modi.connect.sessions.SessionRegistry
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.HexFormat
-import java.util.UUID
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyPairGenerator
@@ -77,6 +84,7 @@ class CandidateRecordReaderTest {
             val instance = ByteArray(16) { id }
             val incoming = ArrayDeque<ByteArray>()
             val outgoing = ArrayDeque<ByteArray>()
+            var finalIngress: (suspend (ByteArray) -> Unit)? = null
             private var expectedDatagrams = 0
             var receivedDatagrams = 0
                 private set
@@ -117,9 +125,13 @@ class CandidateRecordReaderTest {
             fun path(): ByteArray = io.addPath(instance, connectionId.value, descriptor, byteArrayOf(1), instance, 1)
 
             fun receive(bytes: ByteArray, now: Long): Int = native.drive(io.receive(bytes), now, 1).status
-            fun transferFrom(other: Peer) {
+            suspend fun transferFrom(other: Peer) {
+                suspend fun deliver(record: ByteArray) {
+                    val ingress = finalIngress
+                    if (ingress == null) incoming.add(record) else ingress(record)
+                }
                 if (socket == null) {
-                    while (other.outgoing.isNotEmpty()) incoming.add(other.outgoing.removeFirst())
+                    while (other.outgoing.isNotEmpty()) deliver(other.outgoing.removeFirst())
                     return
                 }
                 expectedDatagrams += other.outgoing.size
@@ -132,7 +144,7 @@ class CandidateRecordReaderTest {
                         break
                     }
                     check(packet.length <= 1200)
-                    incoming.add(packet.data.copyOf(packet.length))
+                    deliver(packet.data.copyOf(packet.length))
                     expectedDatagrams--
                     receivedDatagrams++
                 }
@@ -278,15 +290,29 @@ class CandidateRecordReaderTest {
             var provisionalCloses = 0
             var finalCloses = 0
             var wireCloses = 0
+            var readerStarts = 0
+            var readerStops = 0
             var bound: ProtocolSessionBinding? = null
+            val physicalInput = Channel<ByteArray>(1)
+            val nativeInput = Channel<ByteArray>(1)
+            val scope = CoroutineScope(currentCoroutineContext())
+            var physicalReader: Job? = null
             val wire = object : ITransportConnection {
                 override val id = a.connectionId
                 override val descriptor = a.descriptor
                 override var state = TransportConnectionState.Connected
                     private set
                 override suspend fun send(payload: ByteArray) = a.write(payload)
-                override fun receive() = emptyFlow<ByteArray>()
-                override suspend fun close() { wireCloses++; state = TransportConnectionState.Closed }
+                override fun receive() = kotlinx.coroutines.flow.flow {
+                    readerStarts++
+                    try { physicalInput.consumeAsFlow().collect { emit(it) } }
+                    finally { readerStops++ }
+                }
+                override suspend fun close() {
+                    assertEquals(readerStarts, readerStops)
+                    wireCloses++
+                    state = TransportConnectionState.Closed
+                }
             }
             val profile = object : IProtocolControl, IProtocolAdmissionControl {
                 override fun getSnapshot() = ProtocolAvailability("0.2.0-alpha.1", "candidate", "candidate",
@@ -305,13 +331,25 @@ class CandidateRecordReaderTest {
                             assertEquals(a.connectionId, finalUsage.binding.connectionId)
                             bound = finalUsage.binding
                             a.ownership.transfer(finalUsage::send, finalUsage::release)
+                            val reader = ProtocolRecordReader(a.descriptor.deliveryMode, a.descriptor.maximumSendBytes, ::inspect)
+                            physicalReader = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                reader.read(finalUsage.receive()).collect { nativeInput.send(it) }
+                            }
+                            a.finalIngress = {
+                                physicalInput.send(it)
+                                a.incoming.add(nativeInput.receive())
+                            }
                             object : IProtocolSessionLease {
                                 override fun getSnapshot() = ProtocolSessionSnapshot(finalUsage.binding, a.projection.phase, emptyList())
                                 override fun watch() = kotlinx.coroutines.flow.flow<ProtocolSessionSnapshot> { kotlinx.coroutines.awaitCancellation() }
                                 override suspend fun openChannel(owner: PluginInstanceId, request: BusinessInstanceRequest,
                                     channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection,
                                     resources: IResourceScope): IChannelLease = error("Test uses the native Channel fixture")
-                                override suspend fun close() { a.close(); finalCloses++ }
+                                override suspend fun close() {
+                                    physicalReader?.cancelAndJoin()
+                                    a.close()
+                                    finalCloses++
+                                }
                             }
                         }, { provisionalCloses++ })
                 }
@@ -323,6 +361,7 @@ class CandidateRecordReaderTest {
                 val session = directory.admitConnection(wire, remote, ExecutionGeneration.from(2), false)
                 assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
                 assertEquals(0, provisionalCloses)
+                assertEquals(1, readerStarts)
                 for (now in 71L..75L) turn(now)
                 val open = a.io.command(12, packet(128) {
                     put(a.business); blob("community.example"); blob("1"); blob("fixture")
@@ -366,12 +405,25 @@ class CandidateRecordReaderTest {
                 session.close()
                 assertEquals(1, finalCloses)
                 assertEquals(1, wireCloses)
+                assertEquals(1, readerStops)
             } finally {
                 host.shutdown()
+                physicalReader?.cancelAndJoin()
+                physicalInput.cancel()
+                nativeInput.cancel()
             }
         }
         if (!accept) a.close()
         b.close()
+    }
+
+    private fun inspect(bytes: ByteArray, count: Int, stream: Boolean): ProtocolRecordHint {
+        val inspected = ProtocolSession.inspectRecord(if (count == bytes.size) bytes else bytes.copyOf(count), stream)
+        return ProtocolRecordHint(when (inspected.status) {
+            ProtocolSession.OK -> ProtocolRecordStatus.Complete
+            ProtocolSession.WOULD_BLOCK -> ProtocolRecordStatus.NeedMore
+            else -> ProtocolRecordStatus.Invalid
+        }, Math.toIntExact(inspected.bytes))
     }
 
     @Test fun nativeOwnerSettlesPartialWriteBeforeExactUsageRelease() = runBlocking {
@@ -425,14 +477,7 @@ class CandidateRecordReaderTest {
         val routes = ProtocolRecordRoutes<Any>(2)
         routes.register(hint.contextAlias(), owner)
         routes.register(ProtocolSession.inspectRecord(otherRecord, false).contextAlias(), other)
-        val reader = ProtocolRecordReader(TransportDeliveryMode.ByteStream, record.size) { bytes, count, stream ->
-            val inspected = ProtocolSession.inspectRecord(if (count == bytes.size) bytes else bytes.copyOf(count), stream)
-            ProtocolRecordHint(when (inspected.status) {
-                ProtocolSession.OK -> ProtocolRecordStatus.Complete
-                ProtocolSession.WOULD_BLOCK -> ProtocolRecordStatus.NeedMore
-                else -> ProtocolRecordStatus.Invalid
-            }, Math.toIntExact(inspected.bytes))
-        }
+        val reader = ProtocolRecordReader(TransportDeliveryMode.ByteStream, record.size, ::inspect)
         val records = reader.route(flowOf(record.copyOfRange(0, 11),
             record.copyOfRange(11, record.size) + unrelated + otherRecord), routes) {
             ProtocolSession.inspectRecord(it, false).contextAlias()
