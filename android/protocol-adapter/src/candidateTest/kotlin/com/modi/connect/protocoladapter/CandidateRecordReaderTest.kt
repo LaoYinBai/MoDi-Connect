@@ -226,12 +226,12 @@ class CandidateRecordReaderTest {
                         }
                         6 -> {
                             check(channelAllowed)
-                            val message = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
-                            assertEquals(channel, message.getInt(40))
-                            assertArrayEquals(business, output.copyOfRange(44, 60))
-                            assertArrayEquals("scoped payload".encodeToByteArray(), output.copyOfRange(73, output.size))
+                            val reader = ProtocolHostMessage(io, instance, channel, business, 1 - role.toInt(), 512)
+                            val delivery = reader.read(output)
+                            assertArrayEquals("scoped payload".encodeToByteArray(), delivery.message.payload)
+                            assertEquals(com.modi.connect.core.channels.ChannelSequence.from(1uL, 64), delivery.message.sequence)
                             delivered++
-                            ProtocolHostReceipt(io.command(7, packet(24) { putLong(message.getLong(32)); put(business) }))
+                            ProtocolHostReceipt(reader.release(delivery))
                         }
                         else -> null
                     }
