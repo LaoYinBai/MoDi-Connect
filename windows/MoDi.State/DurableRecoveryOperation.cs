@@ -37,7 +37,12 @@ public sealed class DurableRecoveryOperation
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch { _state.BlockRecoveryForCleanup(_scope, _cycle); throw; }
                 RecoveryAttempt? attempt;
-                lock (_gate) { if (_stopped) return false; attempt = _state.TryReserveAttempt(_scope, _cycle); }
+                lock (_gate)
+                {
+                    if (_stopped || token.IsCancellationRequested) return false;
+                    if (!_authorized()) { _state.StopRecovery(_scope, _cycle); return false; }
+                    attempt = _state.TryReserveAttempt(_scope, _cycle);
+                }
                 if (attempt == null) return false;
                 bool succeeded;
                 try { succeeded = await _restore(token).ConfigureAwait(false); }

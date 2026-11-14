@@ -61,6 +61,22 @@ public sealed class DurableRecoveryOperationTests
         var state = fixture.State.GetSnapshot().Recoveries.Single();
         Assert.Equal(next, state.Cycle); Assert.Equal(RecoveryPhase.Allowed, state.Phase);
     }
+    [Fact]
+    public async Task Losing_authority_during_cleanup_never_spends_a_retry_or_connects()
+    {
+        using var fixture = new Fixture();
+        bool authorized = true;
+        int restores = 0;
+        var episode = new DurableRecoveryOperation(fixture.State, "client.audio", () => authorized,
+            _ => { authorized = false; return Task.CompletedTask; },
+            _ => { restores++; return Task.FromResult(true); }, () => throw new Exception("No exhaustion"), TimeSpan.Zero);
+        Assert.False(await episode.RunAsync());
+        var record = Assert.Single(fixture.State.GetSnapshot().Recoveries);
+        Assert.Equal(RecoveryPhase.Stopped, record.Phase);
+        Assert.Equal(0, record.Attempts);
+        Assert.Equal(0, restores);
+        await episode.StopAsync();
+    }
     private sealed class Fixture : IDisposable {
         private readonly string path = Path.Combine(Path.GetTempPath(), "nextcore-recovery-" + Guid.NewGuid().ToString("N"));
         internal readonly NextCoreStateStore State;

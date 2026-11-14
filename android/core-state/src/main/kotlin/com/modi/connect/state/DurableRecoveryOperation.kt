@@ -40,7 +40,11 @@ class DurableRecoveryOperation(private val state: NextCoreStateStore, private va
                 try { cleanup() }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Throwable) { state.blockRecoveryForCleanup(scopeId, cycle); throw error }
-                val attempt = synchronized(gate) { if (stopped) null else state.tryReserveAttempt(scopeId, cycle) } ?: return false
+                val attempt = synchronized(gate) {
+                    if (stopped || lifetime.isCancelled) return false
+                    if (!authorized()) { state.stopRecovery(scopeId, cycle); return false }
+                    state.tryReserveAttempt(scopeId, cycle)
+                } ?: return false
                 val succeeded = try { restore() }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) {

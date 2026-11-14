@@ -45,6 +45,25 @@ class DurableRecoveryOperationTest {
             assertEquals(RecoveryPhase.Allowed, state.getSnapshot().recoveries.single().phase)
         } finally { state.close(); check(path.deleteRecursively()) }
     }
+    @Test fun `losing authority during cleanup never spends a retry or connects`() = runBlocking {
+        val path = Files.createTempDirectory("nextcore-recovery").toFile()
+        val state = NextCoreStateStore.open(path)
+        try {
+            val peer = PeerId.parse("remote")
+            state.remember(peer, null)
+            state.beginManualRecovery("client.audio", peer, TransportProviderId.parse("test.wan"))
+            var authorized = true
+            var restores = 0
+            val episode = DurableRecoveryOperation(state, "client.audio", { authorized }, { authorized = false },
+                { restores++; true }, { error("No exhaustion") }, 0)
+            assertFalse(episode.run())
+            val record = state.getSnapshot().recoveries.single()
+            assertEquals(RecoveryPhase.Stopped, record.phase)
+            assertEquals(0, record.attempts)
+            assertEquals(0, restores)
+            episode.stop()
+        } finally { state.close(); check(path.deleteRecursively()) }
+    }
     @Test fun `reported restore cleanup failure blocks every subsequent attempt`() = runBlocking {
         val path = Files.createTempDirectory("nextcore-recovery").toFile(); val state = NextCoreStateStore.open(path)
         try {
