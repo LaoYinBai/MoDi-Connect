@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 
 namespace MoDi.Protocol.Adapter;
 
+internal sealed record ProtocolHostReceipt(byte[] Command, Action? Accepted = null);
+
 /// <summary>Drains one owner's native output. The caller owns input scheduling, lifecycle and policy.</summary>
 internal sealed class ProtocolHostDriver(
     ProtocolHostIo io,
@@ -9,10 +11,10 @@ internal sealed class ProtocolHostDriver(
     Func<byte[]?> poll,
     Func<byte[], ulong, int> submit,
     Func<ulong> now,
-    Func<ushort, byte[], ulong, CancellationToken, Task<byte[]?>> host)
+    Func<ushort, byte[], ulong, CancellationToken, Task<ProtocolHostReceipt?>> host)
 {
     private readonly SemaphoreSlim _reader = new(1, 1);
-    private byte[]? _pending;
+    private ProtocolHostReceipt? _pending;
 
     internal async Task<bool> DrainAsync(int budget, CancellationToken token)
     {
@@ -30,17 +32,18 @@ internal sealed class ProtocolHostDriver(
                     ushort opcode = BinaryPrimitives.ReadUInt16LittleEndian(output.AsSpan(2));
                     _pending = opcode switch
                     {
-                        1 or 9 => await io.CompleteAsync(output, token).ConfigureAwait(false),
-                        2 => await signer.CompleteAsync(output, now, token).ConfigureAwait(false),
+                        1 or 9 => new(await io.CompleteAsync(output, token).ConfigureAwait(false)),
+                        2 => new(await signer.CompleteAsync(output, now, token).ConfigureAwait(false)),
                         _ => await host(opcode, output, now(), token).ConfigureAwait(false)
                     };
                 }
 
-                if (_pending is null) continue;
-                int status = submit(_pending, now());
+                if (_pending is not { } receipt) continue;
+                int status = submit(receipt.Command, now());
                 if (status == 5) return true;
-                if (status != 0) throw new IOException($"Native host receipt rejected: status {status}");
                 _pending = null;
+                if (status != 0) throw new IOException($"Native host receipt rejected: status {status}");
+                receipt.Accepted?.Invoke();
             }
             return true;
         }

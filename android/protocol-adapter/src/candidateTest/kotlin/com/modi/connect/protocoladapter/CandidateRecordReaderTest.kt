@@ -150,9 +150,19 @@ class CandidateRecordReaderTest {
                 }
             }
             private var clock = 0L
+            private var pendingCommitReceipt: ByteArray? = null
+            private var commitBackpressure = 0
             val pump = ProtocolHostDriver(
                 io, signer, { native.tryPoll() },
-                { receipt, at -> native.drive(receipt, at, 1).status },
+                { receipt, at ->
+                    if (receipt === pendingCommitReceipt && commitBackpressure++ == 0) {
+                        assertEquals(0, commits)
+                        assertNull(projection.verifiedPeer())
+                        5
+                    } else {
+                        native.drive(receipt, at, 1).status
+                    }
+                },
                 { clock },
             ) { opcode, output, now ->
                     when (opcode) {
@@ -174,11 +184,17 @@ class CandidateRecordReaderTest {
                                 val changed = prepared.copy(revision = 3)
                                 check(runCatching { admission.approve(request, changed, now) }.isFailure)
                                 check(runCatching { admission.approve(request, prepared, request.deadlineUs) }.isFailure)
-                                commits++
                             }
                             val receipt = admission.approve(request, prepared ?: ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 }), now)
-                            if (prepared != null) projection.acceptHostCommit(request)
-                            receipt
+                            if (prepared == null) ProtocolHostReceipt(receipt) else {
+                                pendingCommitReceipt = receipt
+                                ProtocolHostReceipt(receipt) {
+                                    check(commitBackpressure >= 2)
+                                    pendingCommitReceipt = null
+                                    projection.acceptHostCommit(request)
+                                    commits++
+                                }
+                            }
                         }
                         7, 10, 16 -> {
                             projection.observe(output)
@@ -188,19 +204,19 @@ class CandidateRecordReaderTest {
                             check(channelAllowed)
                             val request = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
                             assertEquals(3, request.getShort(40).toInt())
-                            io.command(20, packet(28) {
+                            ProtocolHostReceipt(io.command(20, packet(28) {
                                 putLong(request.getLong(32)); putShort(3); putShort(16); put(opening)
-                            })
+                            }))
                         }
                         5 -> {
                             check(channelAllowed)
                             val request = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
                             channel = request.getInt(40)
-                            io.command(5, packet(128) {
+                            ProtocolHostReceipt(io.command(5, packet(128) {
                                 putLong(request.getLong(32)); putInt(channel); put(opening); put(business); put(1)
                                 put(budget); putLong(1); put(3); put(1); blob("community.test")
                                 putLong(1024); putLong(2048); putShort(0)
-                            })
+                            }))
                         }
                         8 -> {
                             if (output[36].toInt() == 3) {
@@ -215,14 +231,14 @@ class CandidateRecordReaderTest {
                             assertArrayEquals(business, output.copyOfRange(44, 60))
                             assertArrayEquals("scoped payload".encodeToByteArray(), output.copyOfRange(73, output.size))
                             delivered++
-                            io.command(7, packet(24) { putLong(message.getLong(32)); put(business) })
+                            ProtocolHostReceipt(io.command(7, packet(24) { putLong(message.getLong(32)); put(business) }))
                         }
                         else -> null
                     }
             }
             suspend fun outputs(now: Long) {
                 clock = now
-                check(!pump.drain(32)) { "Fixture has excess native output" }
+                if (pump.drain(32)) check(!pump.drain(32)) { "Fixture has excess native output" }
             }
             suspend fun close() {
                 native.stop(102)

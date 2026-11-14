@@ -63,6 +63,57 @@ public sealed class ProtocolHostSessionStateTests
         Assert.Equal(ProtocolSessionPhase.Closed, state.Phase);
     }
 
+    [Fact]
+    public async Task Host_commit_is_published_once_only_after_native_accepts_the_exact_receipt()
+    {
+        var instance = Enumerable.Repeat((byte)5, 16).ToArray();
+        var io = new ProtocolHostIo(instance, 1, 2, (_, _) => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        var signer = new ProtocolHostSignature(io, instance, "unused"u8, (_, _) => throw new InvalidOperationException());
+        var state = new ProtocolHostSessionState(instance);
+        state.Observe(io.Command(7, [5, 0, 0]));
+        var prepared = Prepared(instance, io, instance, 7);
+        var bytes = prepared.Owner.Approve(prepared, prepared.Prepared!, 1);
+        int calls = 0, submissions = 0, commits = 0;
+
+        ProtocolHostDriver Run(int terminalStatus)
+        {
+            byte[]? output = io.Command(3, []);
+            int attempt = 0;
+            return new(io, signer, () => Interlocked.Exchange(ref output, null),
+                (receipt, _) =>
+                {
+                    Assert.Same(bytes, receipt);
+                    submissions++;
+                    return ++attempt == 1 ? 5 : terminalStatus;
+                }, () => 1, (_, _, _, _) =>
+                {
+                    calls++;
+                    return Task.FromResult<ProtocolHostReceipt?>(new(bytes, () =>
+                    {
+                        commits++;
+                        state.AcceptHostCommit(prepared);
+                    }));
+                });
+        }
+
+        var rejected = Run(4);
+        Assert.True(await rejected.DrainAsync(4, default));
+        Assert.Equal(0, commits);
+        await Assert.ThrowsAsync<IOException>(() => rejected.DrainAsync(4, default));
+        Assert.Equal(0, commits);
+        Assert.False(await rejected.DrainAsync(4, default));
+        Assert.Equal(2, submissions);
+
+        var accepted = Run(0);
+        Assert.True(await accepted.DrainAsync(4, default));
+        Assert.Equal(0, commits);
+        Assert.False(await accepted.DrainAsync(4, default));
+        Assert.False(await accepted.DrainAsync(4, default));
+        Assert.Equal(1, commits);
+        Assert.Equal(2, calls);
+        Assert.Equal(4, submissions);
+    }
+
     private static ProtocolHostAdmission.Request Prepared(byte[] instance, ProtocolHostIo io, byte[] grant, ulong revision)
     {
         byte[] body = new byte[231];

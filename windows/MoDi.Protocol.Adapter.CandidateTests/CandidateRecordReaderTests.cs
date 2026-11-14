@@ -43,7 +43,7 @@ public sealed class CandidateRecordReaderTests
                 if (++writeReceipts == 1) return 5;
             }
             return (int)session.DriveAsync(receipt, now, 1).GetAwaiter().GetResult().Status;
-        }, () => 1, (_, _, _, _) => Task.FromResult<byte[]?>(null));
+        }, () => 1, (_, _, _, _) => Task.FromResult<ProtocolHostReceipt?>(null));
         Assert.True(await driver.DrainAsync(32, default));
         Assert.Equal(0, usage.Releases);
         Assert.False(await driver.DrainAsync(32, default));
