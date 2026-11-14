@@ -19,6 +19,7 @@ internal sealed class InMemoryPeerMemoryStore : IPeerMemoryStore
     public void Remember(PeerId id, string? alias)
     {
         if (_peers.Count >= 256 && !_peers.ContainsKey(id)) throw new InvalidOperationException("Peer budget exceeded");
+        if (_trust.GetValueOrDefault(id) == PeerTrustState.Revoked) return;
         _peers[id] = alias; _trust[id] = PeerTrustState.Remembered;
     }
     public void Revoke(PeerId id) { if (_peers.ContainsKey(id)) _trust[id] = PeerTrustState.Revoked; }

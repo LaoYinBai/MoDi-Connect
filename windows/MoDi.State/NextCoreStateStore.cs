@@ -75,6 +75,8 @@ public sealed class NextCoreStateStore : IDisposable
         lock (_gate)
         {
             EnsureActive(); ValidatePeer(peer.Value); if (peer.Value == _state.LocalPeer) throw new ArgumentException("Local peer is not a remote");
+            // Updating the directory must not undo a prior authorization withdrawal.
+            if (_state.Peers.Any(item => item.Id == peer.Value && item.Policy == RememberedPeerPolicy.Revoked)) return;
             var peers = _state.Peers.Where(item => item.Id != peer.Value).Append(new(peer.Value, alias, RememberedPeerPolicy.Remembered)).ToArray();
             Commit(_state with { Peers = peers });
         }

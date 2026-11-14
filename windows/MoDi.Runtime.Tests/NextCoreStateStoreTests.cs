@@ -33,7 +33,9 @@ public sealed class NextCoreStateStoreTests
             var directory = new PeerDirectory(memory: new StatePeerMemoryStore(store)); directory.RememberPeer(peer, "Phone");
             store.BeginManualRecovery("connection.primary", peer, TransportProviderId.Parse("transport.lan")); directory.RevokePeer(peer);
             Assert.Equal(RecoveryPhase.Revoked, Assert.Single(store.GetSnapshot().Recoveries).Phase);
+            directory.RememberPeer(peer, "Late observation");
             Assert.Equal("Phone", Assert.Single(store.GetSnapshot().Peers).Alias);
+            Assert.Throws<InvalidOperationException>(() => store.BeginManualRecovery("connection.new", peer, TransportProviderId.Parse("transport.lan")));
             using var source = directory.OpenSource(TransportProviderId.Parse("transport.lan"));
             source.Observe("one", 1, TransportEndpoint.Parse("opaque:new-address"), "Phone", peer);
             Assert.Equal(PeerTrustState.Revoked, Assert.Single(directory.GetSnapshot().Peers).Trust); directory.Close();

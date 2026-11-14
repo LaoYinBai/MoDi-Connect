@@ -44,7 +44,11 @@ class NextCoreStateStoreTest {
             val directory = PeerDirectory(StatePeerMemoryStore(store)); directory.rememberPeer(peer, "Phone")
             store.beginManualRecovery("connection.primary", peer, TransportProviderId.parse("transport.lan")); directory.revokePeer(peer)
             assertEquals(RecoveryPhase.Revoked, store.getSnapshot().recoveries.single().phase)
+            directory.rememberPeer(peer, "Late observation")
             assertEquals("Phone", store.getSnapshot().peers.single().alias)
+            assertThrows(IllegalStateException::class.java) {
+                store.beginManualRecovery("connection.new", peer, TransportProviderId.parse("transport.lan"))
+            }
             directory.openSource(TransportProviderId.parse("transport.lan")).use { source -> source.observe("one", 1, TransportEndpoint.parse("opaque:new-address"), "Phone", peer) }
             assertEquals(PeerTrustState.Revoked, directory.getSnapshot().peers.single().trust); directory.close()
         }

@@ -58,6 +58,8 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
     }
     fun remember(peer: PeerId, alias: String?): Unit = synchronized(gate) {
         ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
+        // Updating the directory must not undo a prior authorization withdrawal.
+        if (state.peers.any { it.id == peer.value && it.policy == RememberedPeerPolicy.Revoked }) return@synchronized
         commit(state.copy(peers = state.peers.filter { it.id != peer.value } + StoredPeer(peer.value, alias, RememberedPeerPolicy.Remembered)))
     }
     fun revoke(peer: PeerId): Unit = synchronized(gate) {
