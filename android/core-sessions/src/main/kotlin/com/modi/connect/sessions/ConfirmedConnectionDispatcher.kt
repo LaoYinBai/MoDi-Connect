@@ -44,15 +44,16 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
                 var wire: ITransportConnection? = null; var registered: ConnectionLeasePool.ConnectionOwner? = null; var opened: ProtocolSessionOwner? = null
                 try {
                     if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                    val attemptGeneration = ExecutionGeneration.from(generation.incrementAndGet())
                     wire = transports.connect(target.provider, TransportConnectRequest(expectedPeer, target.endpoint,
-                        intent, ExecutionGeneration.from(generation.incrementAndGet())))
+                        intent, attemptGeneration))
                     currentCoroutineContext().ensureActive()
                     if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
                     if (expectedPeer != null) {
                         registered = pool.register(expectedPeer, wire)
                         opened = sessions.openRegisteredConnection(registered, expectedPeer)
                     } else {
-                        opened = sessions.admitConnection(wire, null, ExecutionGeneration.from(generation.incrementAndGet()), false)
+                        opened = sessions.admitConnection(wire, null, attemptGeneration, false)
                     }
                     currentCoroutineContext().ensureActive()
                     if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)

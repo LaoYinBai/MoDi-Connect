@@ -50,15 +50,16 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
                 try
                 {
                     if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    var attemptGeneration = ExecutionGeneration.From(Interlocked.Increment(ref _generation));
                     wire = await transports.ConnectAsync(target.Provider, new(target.ExpectedPeer, target.Endpoint,
-                        intent, ExecutionGeneration.From(Interlocked.Increment(ref _generation))), linked.Token).ConfigureAwait(false);
+                        intent, attemptGeneration), linked.Token).ConfigureAwait(false);
                     linked.Token.ThrowIfCancellationRequested();
                     if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
                     if (target.ExpectedPeer is { } peer) {
                         registered = pool.Register(peer, wire);
                         opened = await sessions.OpenRegisteredConnectionAsync(registered, peer, linked.Token).ConfigureAwait(false);
                     } else {
-                        opened = await sessions.AdmitConnectionAsync(wire, null, ExecutionGeneration.From(Interlocked.Increment(ref _generation)), false, linked.Token).ConfigureAwait(false);
+                        opened = await sessions.AdmitConnectionAsync(wire, null, attemptGeneration, false, linked.Token).ConfigureAwait(false);
                     }
                     linked.Token.ThrowIfCancellationRequested();
                     if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);

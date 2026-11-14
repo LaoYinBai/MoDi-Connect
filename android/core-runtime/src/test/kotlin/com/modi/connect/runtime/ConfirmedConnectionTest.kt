@@ -35,6 +35,7 @@ class ConfirmedConnectionTest {
         val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
         val session = f.control.connect(f.caller, target)
         assertEquals("remote", session.getSnapshot().binding.expectedPeer.value); assertEquals(1, f.probe.connects)
+        assertEquals(f.probe.lastRequest!!.generation, f.protocol.lastAdmission!!.attemptGeneration)
         f.host.shutdown()
     } }
     @Test fun `only live owner exact target connects and expired or foreign target never dispatches`() = runBlocking { withTimeout(5000) {
@@ -138,10 +139,12 @@ class ConfirmedConnectionTest {
     }
     private class Protocol(private val inner: ProtocolSessionOwnerTest.Protocol = ProtocolSessionOwnerTest.Protocol()) : IProtocolControl by inner, IProtocolPairingControl, IProtocolAdmissionControl {
         var beforeAdmission: (suspend () -> Unit)? = null
+        var lastAdmission: ProtocolAdmissionBinding? = null
         var contractVersion = "0.1.0"; var available = true; var admissionAvailable = true; var foreignAdmission = false; var admissionCloses = 0; var invitations = false; var expired = false; var reads = 0; var issuerReleases = 0
         override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion), ProvidedService(CapabilityId.parse("protocol.admission"), contractVersion)).filter { admissionAvailable || it.capabilityId.value != "protocol.admission" } + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList())
         override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
             beforeAdmission?.invoke()
+            lastAdmission = binding
             return object : IProtocolAdmissionLease {
             override val binding = if (foreignAdmission) binding.copy(connectionId = ConnectionId.new()) else binding
             override val verifiedPeer = PeerId.parse("remote")

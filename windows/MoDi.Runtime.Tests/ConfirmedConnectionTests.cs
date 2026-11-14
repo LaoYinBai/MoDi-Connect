@@ -37,6 +37,7 @@ public sealed class ConfirmedConnectionTests
         var target = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
         var session = await f.Control.ConnectAsync(f.Caller, target, default);
         Assert.Equal("remote", session.GetSnapshot().Binding.ExpectedPeer.Value);
+        Assert.Equal(f.Probe.LastRequest!.Generation, f.Protocol.LastAdmission!.AttemptGeneration);
         Assert.Equal(1, f.Probe.Connects);
         await f.Host.ShutdownAsync(default);
     }
@@ -186,8 +187,10 @@ public sealed class ConfirmedConnectionTests
         public Task<ProtocolInvitationDocument> CreateInvitationAsync(PeerId localPeer, IReadOnlyList<ProtocolInvitationEndpoint> endpoints, DateTimeOffset expiresAt, IResourceScope resources, CancellationToken token)
         { resources.Defer(() => { IssuerReleases++; return ValueTask.CompletedTask; }); return Task.FromResult(new ProtocolInvitationDocument("opaque", expiresAt)); }
         internal Func<CancellationToken, Task>? BeforeAdmission;
+        internal ProtocolAdmissionBinding? LastAdmission;
         public async Task<IProtocolAdmissionLease> AdmitAsync(ProtocolAdmissionBinding binding, IProtocolAdmissionUsage usage, CancellationToken token) {
             if (BeforeAdmission != null) await BeforeAdmission(token);
+            LastAdmission = binding;
             return new Admission(this, ForeignAdmission ? binding with { ConnectionId = ConnectionId.New() } : binding, usage);
         }
         private sealed class Admission(Protocol protocol, ProtocolAdmissionBinding binding, IProtocolAdmissionUsage provisional) : IProtocolAdmissionLease {
