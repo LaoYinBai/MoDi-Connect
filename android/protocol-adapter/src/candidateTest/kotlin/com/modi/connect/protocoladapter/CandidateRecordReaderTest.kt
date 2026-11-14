@@ -13,6 +13,7 @@ import com.modi.connect.core.connectivity.PeerId
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.transports.ITransportConnection
 import com.modi.connect.core.transports.TransportConnectionState
+import com.modi.connect.runtime.OwnedResourceScope
 import com.modi.connect.runtime.HostPluginDefinition
 import com.modi.connect.runtime.PluginRuntimeHost
 import com.modi.connect.sessions.ConnectionLeasePool
@@ -96,6 +97,8 @@ class CandidateRecordReaderTest {
             var admitAllowed = false
             var channelAllowed = false
             var channel = 0
+            var channelClosed = false
+            var sendSettled = false
             var delivered = 0
             val business = ByteArray(16) { (id + 10).toByte() }
             val budget = ByteArray(16) { (id + 20).toByte() }
@@ -219,9 +222,14 @@ class CandidateRecordReaderTest {
                             }))
                         }
                         8 -> {
-                            if (output[36].toInt() == 3) {
-                                channel = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getInt(32)
-                            }
+                            val alias = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getInt(32)
+                            if (output[36].toInt() == 3) channel = alias
+                            if (output[36].toInt() == 6 && alias == channel) channelClosed = true
+                            null
+                        }
+                        12 -> {
+                            val alias = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getInt(32)
+                            if (alias == channel && output[44].toInt() == 3) sendSettled = true
                             null
                         }
                         6 -> {
@@ -260,7 +268,7 @@ class CandidateRecordReaderTest {
                 while (peer.incoming.isNotEmpty()) {
                     val status = peer.receive(peer.incoming.first(), now)
                     if (status == 5) break
-                    assertEquals(ProtocolSession.OK, status)
+                    assertEquals("receive on peer ${peer.id} at $now, phase ${peer.native.getSnapshot().phase}", ProtocolSession.OK, status)
                     peer.incoming.removeFirst()
                 }
                 peer.outputs(now)
@@ -310,6 +318,17 @@ class CandidateRecordReaderTest {
             var readerStarts = 0
             var readerStops = 0
             var bound: ProtocolSessionBinding? = null
+            val businessOwner = PluginInstanceId.new()
+            val channelScope = OwnedResourceScope()
+            val expectedBusiness = BusinessInstanceId(ByteBuffer.wrap(a.business).let { java.util.UUID(it.long, it.long) })
+            val businessRequest = BusinessInstanceRequest(expectedBusiness, BusinessScope.forPeer(remote), ExecutionGeneration.from(1))
+            val requestedChannel = ChannelId.parse("community.example/test")
+            val purpose = CapabilityId.parse("community.example")
+            var tick = 76L
+            suspend fun settleChannel(predicate: () -> Boolean) {
+                repeat(12) { if (predicate()) return; turn(tick++) }
+                check(predicate()) { "Native Channel did not settle" }
+            }
             val physicalInput = Channel<ByteArray>(1)
             val nativeInput = Channel<ByteArray>(1)
             val scope = CoroutineScope(currentCoroutineContext())
@@ -362,7 +381,37 @@ class CandidateRecordReaderTest {
                                 }
                                 override suspend fun openChannel(owner: PluginInstanceId, request: BusinessInstanceRequest,
                                     channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection,
-                                    resources: IResourceScope): IChannelLease = error("Test uses the native Channel fixture")
+                                    resources: IResourceScope): IChannelLease {
+                                    check(owner == businessOwner && request == businessRequest && channel == requestedChannel &&
+                                        purpose.value == "community.example" && direction == ChannelFlowDirection.SendOnly)
+                                    val open = a.io.command(12, packet(128) {
+                                        put(a.business); blob(purpose.value); blob("1"); blob("fixture")
+                                        put(3); put(1); putInt(512); putInt(0); putLong(2048); put(1); blob("community.test")
+                                        put(a.budget); putLong(1); putShort(0)
+                                    })
+                                    assertEquals(0, a.native.drive(open, tick, 1).status)
+                                    settleChannel { a.channel > 0 && a.channel == b.channel }
+                                    return object : IChannelLease {
+                                        override val ownerId = request.id
+                                        override val sessionId = finalUsage.binding.sessionId
+                                        override val channelId = channel
+                                        override val generation = request.generation
+                                        override fun receive() = error("Send-only lease")
+                                        override suspend fun send(payload: ByteArray) {
+                                            val send = a.io.command(4, packet(28 + payload.size) {
+                                                putInt(a.channel); put(a.business); putInt(0); putInt(payload.size); put(payload)
+                                            })
+                                            assertEquals(0, a.native.drive(send, tick, 1).status)
+                                        }
+                                        override suspend fun release() {
+                                            val close = a.io.command(6, packet(24) {
+                                                putInt(a.channel); put(a.business); put(2); put(0); putShort(0)
+                                            })
+                                            assertEquals(0, a.native.drive(close, tick, 1).status)
+                                            settleChannel { a.channelClosed }
+                                        }
+                                    }
+                                }
                                 override suspend fun close() {
                                     physicalReader?.cancelAndJoin()
                                     a.close()
@@ -375,38 +424,32 @@ class CandidateRecordReaderTest {
             val directory = SessionDirectoryPlugin(registry, ConnectionLeasePool(registry), profile, { protocolOwner })
             val host = PluginRuntimeHost(listOf(HostPluginDefinition(SessionDirectoryPlugin.declaration, { directory })))
             host.initialize()
+            var primaryFailure: Throwable? = null
             try {
                 val session = directory.admitConnection(wire, remote, ExecutionGeneration.from(2), false)
                 assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
                 assertEquals(0, provisionalCloses)
                 assertEquals(1, readerStarts)
                 for (now in 71L..75L) turn(now)
-                val open = a.io.command(12, packet(128) {
-                    put(a.business); blob("community.example"); blob("1"); blob("fixture")
-                    put(3); put(1); putInt(512); putInt(0); putLong(2048); put(1); blob("community.test")
-                    put(a.budget); putLong(1); putShort(0)
-                })
-                assertEquals(0, a.native.drive(open, 76, 1).status)
-                for (now in 76L..85L) turn(now)
-                assertTrue(a.channel > 0)
-                assertEquals(a.channel, b.channel)
-                val data = "scoped payload".encodeToByteArray()
-                val send = a.io.command(4, packet(64) {
-                    putInt(a.channel); put(a.business); putInt(0); putInt(data.size); put(data)
-                })
-                assertEquals(0, a.native.drive(send, 86, 1).status)
-                for (now in 86L..95L) turn(now)
+                val lease = session.openChannel(businessOwner, businessRequest, requestedChannel, purpose,
+                    ChannelFlowDirection.SendOnly, channelScope)
+                assertEquals(expectedBusiness, lease.ownerId)
+                assertEquals(session.getSnapshot().binding.sessionId, lease.sessionId)
+                lease.send("scoped payload".encodeToByteArray())
+                settleChannel { b.delivered == 1 && a.sendSettled }
                 assertEquals(1, b.delivered)
                 assertEquals(0, a.delivered)
                 if (sockets != null) {
                     assertTrue(a.receivedDatagrams > 0)
                     assertTrue(b.receivedDatagrams > 0)
                 }
-                val close = a.io.command(6, packet(24) {
-                    putInt(a.channel); put(a.business); put(2); put(0); putShort(0)
-                })
-                assertEquals(0, a.native.drive(close, 96, 1).status)
-                for (now in 96L..100L) turn(now)
+                lease.release()
+                channelScope.stop()
+                assertTrue(a.channelClosed)
+                assertTrue(runCatching { lease.send(byteArrayOf(1)) }.isFailure)
+                assertEquals(0, wireCloses)
+                assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
+                check(tick <= 101) { "Native Channel exceeded the test clock budget" }
                 val staleWithdrawal = a.io.command(21, packet(26) {
                     put(a.instance); putLong(1); putShort(0)
                 })
@@ -427,11 +470,20 @@ class CandidateRecordReaderTest {
                 assertEquals(1, finalCloses)
                 assertEquals(1, wireCloses)
                 assertEquals(1, readerStops)
+            } catch (error: Throwable) {
+                primaryFailure = error
+                throw error
             } finally {
-                host.shutdown()
-                physicalReader?.cancelAndJoin()
-                physicalInput.cancel()
-                nativeInput.cancel()
+                try {
+                    host.shutdown()
+                } catch (cleanup: Throwable) {
+                    if (primaryFailure == null) throw cleanup
+                    primaryFailure.addSuppressed(cleanup)
+                } finally {
+                    physicalReader?.cancelAndJoin()
+                    physicalInput.cancel()
+                    nativeInput.cancel()
+                }
             }
         }
         if (!accept) a.close()
