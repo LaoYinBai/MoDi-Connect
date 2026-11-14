@@ -1,6 +1,9 @@
 package com.modi.connect.protocoladapter
 
 import com.modi.connect.core.protocols.ProtocolSessionPhase
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -14,6 +17,8 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var withdrawn = false
     private var lastEvent = 0L
     private val paths = mutableMapOf<Int, Long>()
+    private val states = MutableStateFlow(ProtocolSessionPhase.Authenticating)
+    val phases: StateFlow<ProtocolSessionPhase> = states.asStateFlow()
 
     init { require(owner.size == 16) }
 
@@ -34,6 +39,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         require(id.size == 16 && id.any { it != 0.toByte() } && revision != 0L)
         authorization = id.copyOf()
         this.revision = revision
+        states.value = phase
     }
 
     @Synchronized
@@ -41,6 +47,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         if (withdrawn || authorization?.contentEquals(id) != true || this.revision != revision) return false
         withdrawn = true
         paths.clear()
+        states.value = phase
         return true
     }
 
@@ -87,5 +94,6 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             else -> throw IOException("Unexpected native state event")
         }
         lastEvent = sequence
+        states.value = phase
     }
 }

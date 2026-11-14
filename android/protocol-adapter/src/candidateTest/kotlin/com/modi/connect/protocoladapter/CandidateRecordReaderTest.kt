@@ -19,7 +19,7 @@ import com.modi.connect.sessions.ConnectionLeasePool
 import com.modi.connect.sessions.SessionDirectoryPlugin
 import com.modi.connect.sessions.SessionRegistry
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.channels.Channel
@@ -341,7 +341,9 @@ class CandidateRecordReaderTest {
                             }
                             object : IProtocolSessionLease {
                                 override fun getSnapshot() = ProtocolSessionSnapshot(finalUsage.binding, a.projection.phase, emptyList())
-                                override fun watch() = kotlinx.coroutines.flow.flow<ProtocolSessionSnapshot> { kotlinx.coroutines.awaitCancellation() }
+                                override fun watch() = a.projection.phases.map { nativePhase ->
+                                    ProtocolSessionSnapshot(finalUsage.binding, nativePhase, emptyList())
+                                }
                                 override suspend fun openChannel(owner: PluginInstanceId, request: BusinessInstanceRequest,
                                     channel: ChannelId, purpose: CapabilityId, direction: ChannelFlowDirection,
                                     resources: IResourceScope): IChannelLease = error("Test uses the native Channel fixture")
@@ -398,10 +400,12 @@ class CandidateRecordReaderTest {
                 val withdrawal = a.io.command(21, packet(26) {
                     put(a.instance); putLong(2); putShort(0)
                 })
-                assertTrue(a.projection.withdraw(a.instance, 2))
-                assertEquals(ProtocolSessionPhase.Revoked, a.projection.phase)
                 assertEquals(0, a.native.drive(withdrawal, 101, 1).status)
+                assertTrue(a.projection.withdraw(a.instance, 2))
                 assertFalse(a.projection.withdraw(a.instance, 2))
+                kotlinx.coroutines.withTimeout(5000) {
+                    while (session.getSnapshot().phase != ProtocolSessionPhase.Closed) kotlinx.coroutines.yield()
+                }
                 session.close()
                 assertEquals(1, finalCloses)
                 assertEquals(1, wireCloses)
