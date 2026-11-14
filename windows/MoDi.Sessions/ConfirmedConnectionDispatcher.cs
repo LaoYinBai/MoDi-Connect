@@ -60,7 +60,8 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
                         registered = pool.Register(peer, wire);
                         opened = await sessions.OpenRegisteredConnectionAsync(registered, peer, linked.Token).ConfigureAwait(false);
                     } else {
-                        opened = await sessions.AdmitConnectionAsync(wire, target.ExpectedPeer, attemptGeneration, false, linked.Token).ConfigureAwait(false);
+                        var admissionWire = wire; wire = null; // Admission now owns failed-attempt cleanup.
+                        opened = await sessions.AdmitConnectionAsync(admissionWire, target.ExpectedPeer, attemptGeneration, false, linked.Token).ConfigureAwait(false);
                     }
                     linked.Token.ThrowIfCancellationRequested();
                     if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);

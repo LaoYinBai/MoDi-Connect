@@ -27,15 +27,18 @@ public sealed partial class ConfirmedConnectionDispatcher
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(owned, token);
                 await foreach (var wire in transports.AcceptAsync(provider, linked.Token).WithCancellation(linked.Token).ConfigureAwait(false)) {
                     ProtocolSessionOwner? session = null;
+                    bool transferredToAdmission = false;
                     try {
-                        if (!isCurrentCaller(caller)) { await wire.CloseAsync(default).ConfigureAwait(false); throw new ServiceAccessException(PluginFailureCode.Unauthorized); }
-                        session = await sessions.AdmitConnectionAsync(wire, null, ExecutionGeneration.From(Interlocked.Increment(ref _generation)), true, linked.Token).ConfigureAwait(false);
+                        if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                        var attempt = ExecutionGeneration.From(Interlocked.Increment(ref _generation));
+                        transferredToAdmission = true;
+                        session = await sessions.AdmitConnectionAsync(wire, null, attempt, true, linked.Token).ConfigureAwait(false);
                         linked.Token.ThrowIfCancellationRequested();
                         if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
                         await onSession(session, linked.Token).ConfigureAwait(false);
                     } catch (Exception error) {
                         if (session != null) await session.CloseAsync(default).ConfigureAwait(false);
-                        else await wire.CloseAsync(default).ConfigureAwait(false);
+                        else if (!transferredToAdmission) await wire.CloseAsync(default).ConfigureAwait(false);
                         if (error is AggregateException || linked.IsCancellationRequested || !isCurrentCaller(caller)) throw;
                         lock (_gate) {
                             if (_listenerFailures.Count == 32) _listenerFailures.Dequeue();

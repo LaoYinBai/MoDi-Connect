@@ -183,8 +183,23 @@ public sealed class ProtocolSessionOwnerTests
         public TransportProviderDescriptor Descriptor { get; } = new(TransportProviderId.Parse("test.wan"), TransportDeliveryMode.ByteStream, 4096);
         public TransportConnectionState State { get; private set; } = TransportConnectionState.Connected;
         public int Closes;
+        public TaskCompletionSource? WaitForReader, ReaderDrained;
         public Task<TransportSendReceipt> SendAsync(ReadOnlyMemory<byte> payload, CancellationToken token) => throw new NotSupportedException();
-        public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync([EnumeratorCancellation] CancellationToken token) { await Task.CompletedTask; yield break; }
-        public Task CloseAsync(CancellationToken token) { Closes++; State = TransportConnectionState.Closed; return Task.CompletedTask; }
+        public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync([EnumeratorCancellation] CancellationToken token)
+        {
+            if (WaitForReader is { } entered)
+            {
+                entered.TrySetResult();
+                try { await Task.Delay(Timeout.Infinite, token); }
+                finally { ReaderDrained!.TrySetResult(); }
+            }
+            yield break;
+        }
+        public Task CloseAsync(CancellationToken token)
+        {
+            if (ReaderDrained is { } drained) Assert.True(drained.Task.IsCompletedSuccessfully, "Physical close raced provisional reader");
+            Closes++; State = TransportConnectionState.Closed;
+            return Task.CompletedTask;
+        }
     }
 }

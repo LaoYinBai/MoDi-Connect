@@ -136,6 +136,30 @@ class ConfirmedConnectionTest {
         entered.await(); assertTrue(f.sessionControl.getProtocolSessions().isEmpty()); f.host.shutdown()
         assertTrue(connecting.await().isFailure); assertEquals(1, f.probe.wire.closes)
     } }
+    @Test fun `failed admission drains its provisional reader before physical close`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(false); f.host.initialize()
+        val entered = CompletableDeferred<Unit>()
+        val drained = CompletableDeferred<Unit>()
+        f.probe.wire.waitForReader = entered
+        f.probe.wire.readerDrained = drained
+        var reader: Job? = null
+        val observer = CoroutineScope(coroutineContext)
+        f.protocol.runAdmission = { usage ->
+            reader = observer.launch { usage.receive().collect { } }
+            entered.await()
+            error("Admission refused")
+        }
+        val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+        try {
+            val failure = runCatching { f.control.connect(f.caller, target) }.exceptionOrNull()
+            assertEquals("Admission refused", failure?.message)
+            assertEquals(1, f.probe.wire.closes)
+            assertTrue(drained.isCompleted)
+        } finally {
+            reader?.cancelAndJoin()
+            f.host.shutdown()
+        }
+    } }
     private class Fixture(knownPeer: Boolean = true) {
         val directory = PeerDirectory(); val caller = PluginInstanceId.new(); val protocol = Protocol(); val probe = Probe()
         lateinit var host: PluginRuntimeHost
@@ -155,11 +179,13 @@ class ConfirmedConnectionTest {
         var beforeAdmission: (suspend () -> Unit)? = null
         var lastAdmission: ProtocolAdmissionBinding? = null
         var admittedPeer = PeerId.parse("remote")
+        var runAdmission: (suspend (IProtocolAdmissionUsage) -> Unit)? = null
         var contractVersion = "0.1.0"; var available = true; var admissionAvailable = true; var foreignAdmission = false; var admissionCloses = 0; var invitations = false; var expired = false; var reads = 0; var issuerReleases = 0
         override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion), ProvidedService(CapabilityId.parse("protocol.admission"), contractVersion)).filter { admissionAvailable || it.capabilityId.value != "protocol.admission" } + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList())
         override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
             beforeAdmission?.invoke()
             lastAdmission = binding
+            runAdmission?.invoke(usage)
             return object : IProtocolAdmissionLease {
             override val binding = if (foreignAdmission) binding.copy(connectionId = ConnectionId.new()) else binding
             override val verifiedPeer = admittedPeer

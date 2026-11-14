@@ -49,7 +49,7 @@ internal sealed class ProtocolAdmissionUsage(ITransportConnection wire, Protocol
     internal async Task QuiesceAsync()
     {
         Task drain; lock (_gate) { _stopped = true; drain = _drained?.Task ?? Task.CompletedTask; }
-        await _stop.CancelAsync().ConfigureAwait(false);
-        await drain.ConfigureAwait(false);
+        try { await _stop.CancelAsync().ConfigureAwait(false); }
+        finally { await drain.ConfigureAwait(false); }
     }
 }

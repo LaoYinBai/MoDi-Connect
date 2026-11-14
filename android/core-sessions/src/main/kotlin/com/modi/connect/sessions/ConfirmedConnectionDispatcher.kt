@@ -54,7 +54,9 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
                         registered = pool.register(expectedPeer, wire)
                         opened = sessions.openRegisteredConnection(registered, expectedPeer)
                     } else {
-                        opened = sessions.admitConnection(wire, expectedPeer, attemptGeneration, false)
+                        val admissionWire = wire
+                        wire = null // Admission now owns failed-attempt cleanup.
+                        opened = sessions.admitConnection(admissionWire, expectedPeer, attemptGeneration, false)
                     }
                     currentCoroutineContext().ensureActive()
                     if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
@@ -149,14 +151,17 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
             val work = call.resources.launch {
                 transports.accept(provider).collect { wire ->
                     var session: ProtocolSessionOwner? = null
+                    var transferredToAdmission = false
                     try {
                         if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
-                        session = sessions.admitConnection(wire, null, ExecutionGeneration.from(generation.incrementAndGet()), true)
+                        val attempt = ExecutionGeneration.from(generation.incrementAndGet())
+                        transferredToAdmission = true
+                        session = sessions.admitConnection(wire, null, attempt, true)
                         currentCoroutineContext().ensureActive()
                         if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
                         onSession(session)
                     } catch (error: Throwable) {
-                        withContext(NonCancellable) { if (session != null) session.close() else wire.close() }
+                        withContext(NonCancellable) { if (session != null) session.close() else if (!transferredToAdmission) wire.close() }
                         currentCoroutineContext().ensureActive()
                         if (error is CoreSessionCleanupException || !isCurrentCaller(caller)) throw error
                         synchronized(gate) {

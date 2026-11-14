@@ -132,7 +132,17 @@ class ProtocolSessionOwnerTest {
         override val descriptor = TransportProviderDescriptor(TransportProviderId.parse("test.wan"), TransportDeliveryMode.ByteStream, 4096)
         override var state = TransportConnectionState.Connected; var closes = 0
         override suspend fun send(payload: ByteArray): TransportSendReceipt = error("Lifecycle fixture")
-        override fun receive(): Flow<ByteArray> = emptyFlow()
-        override suspend fun close() { closes++; state = TransportConnectionState.Closed }
+        var waitForReader: CompletableDeferred<Unit>? = null
+        var readerDrained: CompletableDeferred<Unit>? = null
+        override fun receive(): Flow<ByteArray> = flow {
+            waitForReader?.let {
+                it.complete(Unit)
+                try { awaitCancellation() } finally { readerDrained!!.complete(Unit) }
+            }
+        }
+        override suspend fun close() {
+            readerDrained?.let { assertTrue("Physical close raced provisional reader", it.isCompleted) }
+            closes++; state = TransportConnectionState.Closed
+        }
     }
 }

@@ -81,6 +81,42 @@ public sealed class ConfirmedConnectionTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connecting); Assert.Equal(1, f.Probe.Wire.Closes);
     }
     [Fact]
+    public async Task Failed_admission_drains_its_provisional_reader_before_closing_the_wire()
+    {
+        var f = new Fixture(false); await f.Host.InitializeAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var readerLifetime = new CancellationTokenSource();
+        Task? reader = null;
+        f.Probe.Wire.WaitForReader = entered;
+        f.Probe.Wire.ReaderDrained = drained;
+        f.Protocol.RunAdmission = async usage =>
+        {
+            reader = Task.Run(async () =>
+            {
+                try { await foreach (var _ in usage.ReceiveAsync(readerLifetime.Token)) { } }
+                catch (OperationCanceledException) { }
+            });
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            throw new InvalidDataException("Admission refused");
+        };
+        var target = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
+        try
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => f.Control.ConnectAsync(f.Caller, target, default)
+                .WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(1, f.Probe.Wire.Closes);
+            Assert.True(drained.Task.IsCompletedSuccessfully);
+        }
+        finally
+        {
+            await readerLifetime.CancelAsync();
+            if (reader is not null) await reader;
+            await f.Host.ShutdownAsync(default);
+        }
+    }
+
+    [Fact]
     public async Task Foreign_admission_is_not_released_and_failed_identity_never_allocates_a_session()
     {
         var f = new Fixture(false); await f.Host.InitializeAsync(); f.Protocol.ForeignAdmission = true;
@@ -205,9 +241,11 @@ public sealed class ConfirmedConnectionTests
         internal Func<CancellationToken, Task>? BeforeAdmission;
         internal ProtocolAdmissionBinding? LastAdmission;
         internal PeerId AdmittedPeer = PeerId.Parse("remote");
+        internal Func<IProtocolAdmissionUsage, Task>? RunAdmission;
         public async Task<IProtocolAdmissionLease> AdmitAsync(ProtocolAdmissionBinding binding, IProtocolAdmissionUsage usage, CancellationToken token) {
             if (BeforeAdmission != null) await BeforeAdmission(token);
             LastAdmission = binding;
+            if (RunAdmission is not null) await RunAdmission(usage);
             return new Admission(this, ForeignAdmission ? binding with { ConnectionId = ConnectionId.New() } : binding, usage);
         }
         private sealed class Admission(Protocol protocol, ProtocolAdmissionBinding binding, IProtocolAdmissionUsage provisional) : IProtocolAdmissionLease {

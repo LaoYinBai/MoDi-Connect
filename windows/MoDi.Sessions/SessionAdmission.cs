@@ -9,16 +9,16 @@ public sealed partial class SessionDirectoryPlugin
 {
     public PeerId LocalPeer => sessions.LocalPeer;
     /// <summary>Native authorized dispatcher only. Protocol proves identity before any two-party topology is allocated.
-    /// Caller owns wire cleanup until registration; cleanup failure is never reinterpreted as success.</summary>
+    /// Takes wire ownership on entry. Failed admission drains provisional I/O before releasing it.</summary>
     public async Task<ProtocolSessionOwner> AdmitConnectionAsync(ITransportConnection wire, PeerId? expectedPeer,
         ExecutionGeneration generation, bool incoming, CancellationToken token)
     {
-        var profile = RequireAdmission(); token.ThrowIfCancellationRequested();
         var binding = new ProtocolAdmissionBinding(LocalPeer, expectedPeer, wire.Id, generation, incoming);
         var usage = new ProtocolAdmissionUsage(wire, binding);
         IProtocolAdmissionLease? admission = null; ConnectionLeasePool.ConnectionOwner? registered = null;
         ProtocolSessionOwner? opened = null;
         try {
+            var profile = RequireAdmission(); token.ThrowIfCancellationRequested();
             var evidence = await profile.AdmitAsync(binding, usage, token).ConfigureAwait(false);
             if (evidence.Binding != binding) throw new InvalidDataException("Foreign admission handle grants no release authority");
             admission = evidence;
@@ -36,13 +36,13 @@ public sealed partial class SessionDirectoryPlugin
             return opened;
         } catch (Exception opening) {
             var failures = new List<Exception> { opening };
+            try { await usage.QuiesceAsync().ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
             if (admission != null) try { await admission.CloseAsync(default).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
             try {
                 if (opened != null) await opened.CloseAsync(default).ConfigureAwait(false);
                 else if (registered != null) await registered.RevokeAsync(new(PluginFailureCode.Unavailable, "Protocol admission failed"), default).ConfigureAwait(false);
                 else await wire.CloseAsync(default).ConfigureAwait(false);
             } catch (Exception error) { failures.Add(error); }
-            try { await usage.QuiesceAsync().ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
             if (failures.Count > 1) throw new AggregateException(failures);
             throw;
         }
