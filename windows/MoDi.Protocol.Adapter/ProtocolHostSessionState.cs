@@ -10,7 +10,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private readonly byte[] _instance = instance.Length == 16 ? instance.ToArray() :
         throw new ArgumentException("Invalid native owner", nameof(instance));
     private readonly object _gate = new();
-    private readonly Dictionary<uint, ulong> _paths = [];
+    private readonly Dictionary<uint, byte[]> _paths = [];
     private byte[]? _authorization;
     private PeerId? _peer;
     private ulong _revision;
@@ -99,15 +99,22 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                     uint alias = BinaryPrimitives.ReadUInt32LittleEndian(output[32..]);
                     ulong generation = BinaryPrimitives.ReadUInt64LittleEndian(output[68..]);
                     byte state = output[76];
-                    if (alias == 0 || generation == 0 || state is < 1 or > 5)
+                    ReadOnlySpan<byte> scope = output.Slice(36, 40); // Binding nonce, usage ID, generation.
+                    if (alias == 0 || generation == 0 || state is < 1 or > 5 ||
+                        scope[..16].IndexOfAnyExcept((byte)0) < 0 || scope.Slice(16, 16).IndexOfAnyExcept((byte)0) < 0)
                         throw new InvalidDataException("Invalid native Path scope");
+                    _paths.TryGetValue(alias, out var current);
                     if (state == 4 && !_withdrawn && _nativePhase < 8)
                     {
-                        if (_paths.Count >= 256 && !_paths.ContainsKey(alias))
-                            throw new InvalidDataException("Path capacity exceeded");
-                        _paths[alias] = generation;
+                        if (current is null)
+                        {
+                            if (_paths.Count >= 256) throw new InvalidDataException("Path capacity exceeded");
+                            _paths.Add(alias, scope.ToArray());
+                        }
+                        else if (!scope.SequenceEqual(current))
+                            throw new InvalidDataException("Native Path alias is already bound");
                     }
-                    else if (state == 5 && _paths.TryGetValue(alias, out var current) && current == generation)
+                    else if (state == 5 && current is not null && scope.SequenceEqual(current))
                         _paths.Remove(alias);
                     break;
                 default:

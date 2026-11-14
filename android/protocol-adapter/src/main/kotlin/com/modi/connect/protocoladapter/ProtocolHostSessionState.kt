@@ -18,7 +18,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var nativePhase = 0
     private var withdrawn = false
     private var lastEvent = 0L
-    private val paths = mutableMapOf<Int, Long>()
+    private val paths = mutableMapOf<Int, ByteArray>()
     private val states = MutableStateFlow(ProtocolSessionPhase.Authenticating)
     val phases: StateFlow<ProtocolSessionPhase> = states.asStateFlow()
 
@@ -96,12 +96,20 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
                 val alias = bytes.getInt(32)
                 val generation = bytes.getLong(68)
                 val state = output[76].toInt()
-                if (alias == 0 || generation == 0L || state !in 1..5)
-                    throw IOException("Invalid native Path scope")
+                val scope = output.copyOfRange(36, 76) // Binding nonce, usage ID, generation.
+                if (alias == 0 || generation == 0L || state !in 1..5 ||
+                    (0 until 16).all { scope[it] == 0.toByte() } ||
+                    (16 until 32).all { scope[it] == 0.toByte() }
+                ) throw IOException("Invalid native Path scope")
+                val current = paths[alias]
                 if (state == 4 && !withdrawn && nativePhase < 8) {
-                    if (paths.size >= 256 && alias !in paths) throw IOException("Path capacity exceeded")
-                    paths[alias] = generation
-                } else if (state == 5 && paths[alias] == generation) {
+                    if (current == null) {
+                        if (paths.size >= 256) throw IOException("Path capacity exceeded")
+                        paths[alias] = scope
+                    } else if (!scope.contentEquals(current)) {
+                        throw IOException("Native Path alias is already bound")
+                    }
+                } else if (state == 5 && current != null && scope.contentEquals(current)) {
                     paths.remove(alias)
                 }
             }

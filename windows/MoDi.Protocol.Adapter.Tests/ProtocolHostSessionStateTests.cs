@@ -18,6 +18,8 @@ public sealed class ProtocolHostSessionStateTests
         state.Observe(io.Command(7, [6, 0, 0]));
         byte[] path = new byte[45];
         BinaryPrimitives.WriteUInt32LittleEndian(path, 1);
+        path.AsSpan(4, 16).Fill(3);
+        path.AsSpan(20, 16).Fill(4);
         BinaryPrimitives.WriteUInt64LittleEndian(path.AsSpan(36), 2);
         path[44] = 4;
         state.Observe(io.Command(16, path));
@@ -47,6 +49,8 @@ public sealed class ProtocolHostSessionStateTests
         Assert.Null(state.VerifiedPeer);
         byte[] path = new byte[45];
         BinaryPrimitives.WriteUInt32LittleEndian(path, 1);
+        path.AsSpan(4, 16).Fill(3);
+        path.AsSpan(20, 16).Fill(4);
         BinaryPrimitives.WriteUInt64LittleEndian(path.AsSpan(36), 2);
         path[44] = 4;
         var ready = io.Command(16, path);
@@ -112,6 +116,34 @@ public sealed class ProtocolHostSessionStateTests
         Assert.Equal(1, commits);
         Assert.Equal(2, calls);
         Assert.Equal(4, submissions);
+    }
+
+    [Fact]
+    public void Path_revocation_requires_the_exact_nonce_usage_and_generation()
+    {
+        byte[] instance = Enumerable.Repeat((byte)5, 16).ToArray();
+        var io = new ProtocolHostIo(instance, 1, 2, (_, _) => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        var state = new ProtocolHostSessionState(instance);
+        state.Observe(io.Command(7, [5, 0, 0]));
+        state.AcceptHostCommit(Prepared(instance, io, instance, 1));
+        state.Observe(io.Command(7, [6, 0, 0]));
+        byte[] path = new byte[45];
+        BinaryPrimitives.WriteUInt32LittleEndian(path, 1);
+        path.AsSpan(4, 16).Fill(3);
+        path.AsSpan(20, 16).Fill(4);
+        BinaryPrimitives.WriteUInt64LittleEndian(path.AsSpan(36), 2);
+        path[44] = 4;
+        state.Observe(io.Command(16, path));
+        path[44] = 5;
+        foreach (int field in new[] { 4, 20, 36 })
+        {
+            path[field] ^= 1;
+            state.Observe(io.Command(16, path));
+            Assert.Equal(ProtocolSessionPhase.Authenticated, state.Phase);
+            path[field] ^= 1;
+        }
+        state.Observe(io.Command(16, path));
+        Assert.Equal(ProtocolSessionPhase.Authenticating, state.Phase);
     }
 
     private static ProtocolHostAdmission.Request Prepared(byte[] instance, ProtocolHostIo io, byte[] grant, ulong revision)
