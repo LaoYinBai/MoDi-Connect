@@ -34,7 +34,8 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
         var status = protocol.GetSnapshot();
         if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions" && item.ContractVersion == "0.1.0"))
             throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION");
-        if (target.ExpectedPeer == null) sessions.RequireAdmission();
+        bool needsAdmission = intent != ConnectionIntent.TrustedReconnect || target.ExpectedPeer == null;
+        if (needsAdmission) sessions.RequireAdmission();
         IChildResourceScope call;
         lock (_gate)
         {
@@ -55,11 +56,11 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
                         intent, attemptGeneration), linked.Token).ConfigureAwait(false);
                     linked.Token.ThrowIfCancellationRequested();
                     if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
-                    if (target.ExpectedPeer is { } peer) {
+                    if (!needsAdmission && target.ExpectedPeer is { } peer) {
                         registered = pool.Register(peer, wire);
                         opened = await sessions.OpenRegisteredConnectionAsync(registered, peer, linked.Token).ConfigureAwait(false);
                     } else {
-                        opened = await sessions.AdmitConnectionAsync(wire, null, attemptGeneration, false, linked.Token).ConfigureAwait(false);
+                        opened = await sessions.AdmitConnectionAsync(wire, target.ExpectedPeer, attemptGeneration, false, linked.Token).ConfigureAwait(false);
                     }
                     linked.Token.ThrowIfCancellationRequested();
                     if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);

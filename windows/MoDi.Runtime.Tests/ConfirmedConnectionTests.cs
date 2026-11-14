@@ -42,6 +42,22 @@ public sealed class ConfirmedConnectionTests
         await f.Host.ShutdownAsync(default);
     }
     [Fact]
+    public async Task Claimed_peer_constrains_admission_and_cannot_skip_the_proof()
+    {
+        var f = new Fixture(); await f.Host.InitializeAsync();
+        var target = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
+        f.Protocol.AdmissionAvailable = false;
+        await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => f.Control.ConnectAsync(f.Caller, target, default));
+        Assert.Equal(0, f.Probe.Connects);
+
+        f.Protocol.AdmissionAvailable = true;
+        f.Protocol.AdmittedPeer = PeerId.Parse("another");
+        await Assert.ThrowsAsync<InvalidDataException>(() => f.Control.ConnectAsync(f.Caller, target, default));
+        Assert.Equal(PeerId.Parse("remote"), f.Protocol.LastAdmission?.ExpectedPeer);
+        Assert.Empty(f.SessionControl.GetProtocolSessions());
+        await f.Host.ShutdownAsync(default);
+    }
+    [Fact]
     public async Task Unknown_identity_or_missing_admission_never_creates_topology_or_probes_a_transport()
     {
         var f = new Fixture(false); await f.Host.InitializeAsync(); f.Protocol.AdmissionAvailable = false;
@@ -188,6 +204,7 @@ public sealed class ConfirmedConnectionTests
         { resources.Defer(() => { IssuerReleases++; return ValueTask.CompletedTask; }); return Task.FromResult(new ProtocolInvitationDocument("opaque", expiresAt)); }
         internal Func<CancellationToken, Task>? BeforeAdmission;
         internal ProtocolAdmissionBinding? LastAdmission;
+        internal PeerId AdmittedPeer = PeerId.Parse("remote");
         public async Task<IProtocolAdmissionLease> AdmitAsync(ProtocolAdmissionBinding binding, IProtocolAdmissionUsage usage, CancellationToken token) {
             if (BeforeAdmission != null) await BeforeAdmission(token);
             LastAdmission = binding;
@@ -195,7 +212,7 @@ public sealed class ConfirmedConnectionTests
         }
         private sealed class Admission(Protocol protocol, ProtocolAdmissionBinding binding, IProtocolAdmissionUsage provisional) : IProtocolAdmissionLease {
             public ProtocolAdmissionBinding Binding => binding;
-            public PeerId VerifiedPeer => PeerId.Parse("remote");
+            public PeerId VerifiedPeer => protocol.AdmittedPeer;
             public bool IsCurrent => true;
             public Task<IProtocolSessionLease> BindSessionAsync(ProtocolSessionBinding final, IProtocolConnectionUsage usage, CancellationToken token) {
                 Assert.False(provisional.IsActive); Assert.Equal(binding.ConnectionId, final.ConnectionId); Assert.Equal(VerifiedPeer, final.ExpectedPeer);

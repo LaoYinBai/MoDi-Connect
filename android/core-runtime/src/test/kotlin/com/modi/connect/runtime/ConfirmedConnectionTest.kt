@@ -38,6 +38,20 @@ class ConfirmedConnectionTest {
         assertEquals(f.probe.lastRequest!!.generation, f.protocol.lastAdmission!!.attemptGeneration)
         f.host.shutdown()
     } }
+    @Test fun `claimed peer constrains admission and cannot skip the proof`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(); f.host.initialize()
+        val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+        f.protocol.admissionAvailable = false
+        assertTrue(runCatching { f.control.connect(f.caller, target) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+        assertEquals(0, f.probe.connects)
+
+        f.protocol.admissionAvailable = true
+        f.protocol.admittedPeer = PeerId.parse("another")
+        assertTrue(runCatching { f.control.connect(f.caller, target) }.isFailure)
+        assertEquals(PeerId.parse("remote"), f.protocol.lastAdmission?.expectedPeer)
+        assertTrue(f.sessionControl.getProtocolSessions().isEmpty())
+        f.host.shutdown()
+    } }
     @Test fun `only live owner exact target connects and expired or foreign target never dispatches`() = runBlocking { withTimeout(5000) {
         val f = Fixture(); f.host.initialize()
         assertTrue(runCatching { f.control.connect(f.caller, UUID.randomUUID()) }.isFailure)
@@ -140,6 +154,7 @@ class ConfirmedConnectionTest {
     private class Protocol(private val inner: ProtocolSessionOwnerTest.Protocol = ProtocolSessionOwnerTest.Protocol()) : IProtocolControl by inner, IProtocolPairingControl, IProtocolAdmissionControl {
         var beforeAdmission: (suspend () -> Unit)? = null
         var lastAdmission: ProtocolAdmissionBinding? = null
+        var admittedPeer = PeerId.parse("remote")
         var contractVersion = "0.1.0"; var available = true; var admissionAvailable = true; var foreignAdmission = false; var admissionCloses = 0; var invitations = false; var expired = false; var reads = 0; var issuerReleases = 0
         override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion), ProvidedService(CapabilityId.parse("protocol.admission"), contractVersion)).filter { admissionAvailable || it.capabilityId.value != "protocol.admission" } + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList())
         override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
@@ -147,7 +162,7 @@ class ConfirmedConnectionTest {
             lastAdmission = binding
             return object : IProtocolAdmissionLease {
             override val binding = if (foreignAdmission) binding.copy(connectionId = ConnectionId.new()) else binding
-            override val verifiedPeer = PeerId.parse("remote")
+            override val verifiedPeer = admittedPeer
             override val isCurrent = true
             override suspend fun bindSession(binding: ProtocolSessionBinding, final: IProtocolConnectionUsage): IProtocolSessionLease {
                 assertFalse(usage.isActive); assertEquals(this.binding.connectionId, binding.connectionId); assertEquals(verifiedPeer, binding.expectedPeer)

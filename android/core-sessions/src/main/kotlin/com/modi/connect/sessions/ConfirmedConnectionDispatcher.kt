@@ -33,7 +33,8 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         currentCoroutineContext().ensureActive(); val target = authorize(); val confirmation = target.confirmationId; val expectedPeer = target.expectedPeer; val status = protocol.getSnapshot()
         if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
             throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
-        if (expectedPeer == null) sessions.requireAdmission()
+        val needsAdmission = intent != ConnectionIntent.TrustedReconnect || expectedPeer == null
+        if (needsAdmission) sessions.requireAdmission()
         val call = synchronized(gate) {
             if (closing || resources == null || pending.size >= 128 || confirmation in pending) throw ServiceAccessException(PluginFailureCode.Unavailable)
             resources!!.createChild().also { pending[confirmation] = it }
@@ -49,11 +50,11 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
                         intent, attemptGeneration))
                     currentCoroutineContext().ensureActive()
                     if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
-                    if (expectedPeer != null) {
+                    if (!needsAdmission) {
                         registered = pool.register(expectedPeer, wire)
                         opened = sessions.openRegisteredConnection(registered, expectedPeer)
                     } else {
-                        opened = sessions.admitConnection(wire, null, attemptGeneration, false)
+                        opened = sessions.admitConnection(wire, expectedPeer, attemptGeneration, false)
                     }
                     currentCoroutineContext().ensureActive()
                     if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
