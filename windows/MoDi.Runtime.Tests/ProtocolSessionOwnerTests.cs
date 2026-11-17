@@ -105,6 +105,7 @@ public sealed class ProtocolSessionOwnerTests
     }
     internal sealed class Protocol : IProtocolControl
     {
+        public ProtocolAuthorizationMode? AuthorizationMode = ProtocolAuthorizationMode.LongTerm;
         public bool Missing, WrongBinding, Companions; public bool Authority = true; public SessionLease? Lease; public TaskCompletionSource? Opening;
         private readonly System.Collections.Concurrent.ConcurrentDictionary<ProtocolSessionBinding, SessionLease> _sessions = new();
         public ProtocolAvailability GetSnapshot() => new("test-only", "test-only", "test-only", []);
@@ -114,10 +115,10 @@ public sealed class ProtocolSessionOwnerTests
         {
             if (Missing) throw new ProtocolCapabilityUnavailableException("TEST_MISSING");
             if (Opening != null) { Opening.TrySetResult(); await Task.Delay(Timeout.Infinite, token); }
-            Lease = new(WrongBinding ? binding with { ExpectedPeer = PeerId.Parse("wrong") } : binding, usage, Companions); _sessions[binding] = Lease; return Lease;
+            Lease = new(WrongBinding ? binding with { ExpectedPeer = PeerId.Parse("wrong") } : binding, usage, Companions, AuthorizationMode); _sessions[binding] = Lease; return Lease;
         }
     }
-    internal sealed class SessionLease(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, bool companions = false) : IProtocolSessionLease, IProtocolCompanionSession, IProtocolLocalCapabilities
+    internal sealed class SessionLease(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, bool companions = false, ProtocolAuthorizationMode? mode = null) : IProtocolSessionLease, IProtocolCompanionSession, IProtocolLocalCapabilities, IProtocolAuthorizationStatus
     {
         private ProtocolSessionSnapshot _snapshot = new(binding, ProtocolSessionPhase.Authenticated, companions ? [new(CapabilityId.Parse("plugin.install-coordination"), "0.1.0")] : []);
         private readonly Channel<ProtocolSessionSnapshot> _events = System.Threading.Channels.Channel.CreateUnbounded<ProtocolSessionSnapshot>();
@@ -137,6 +138,7 @@ public sealed class ProtocolSessionOwnerTests
         public readonly List<TestChannel> Channels = [];
         public bool WrongChannel;
         public ProtocolSessionSnapshot GetSnapshot() => _snapshot;
+        public ProtocolAuthorizationMode? GetCurrentAuthorizationMode(ProtocolSessionBinding expected) => expected == binding ? mode : null;
         internal TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async IAsyncEnumerable<ProtocolSessionSnapshot> WatchAsync([EnumeratorCancellation] CancellationToken token)
         {

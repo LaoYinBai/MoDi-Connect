@@ -31,6 +31,22 @@ public sealed class ConfirmedConnectionTests
     }
 
     [Fact]
+    public async Task Remembered_peer_does_not_make_temporary_or_unclassified_sessions_eligible_for_retained_recovery()
+    {
+        foreach (var mode in new ProtocolAuthorizationMode?[] { null, ProtocolAuthorizationMode.Temporary })
+        {
+            var f = new Fixture(false); await f.Host.InitializeAsync(); f.Protocol.Mode = mode;
+            var confirmation = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
+            var session = await f.Control.ConnectAsync(f.Caller, confirmation, default);
+            f.Directory.RememberPeer(session.GetSnapshot().Binding.ExpectedPeer, null);
+            Assert.Null(session.GetLongTermPeer());
+            Assert.Throws<ServiceAccessException>(() => f.Control.RetainAuthenticatedTarget(f.Caller, confirmation, session));
+            Assert.Equal(ProtocolSessionPhase.Authenticated, session.GetSnapshot().Phase);
+            await f.Host.ShutdownAsync(default);
+        }
+    }
+
+    [Fact]
     public async Task Explicit_unknown_peer_uses_protocol_identity_before_creating_two_party_session()
     {
         var f = new Fixture(false); await f.Host.InitializeAsync();
@@ -241,6 +257,7 @@ public sealed class ConfirmedConnectionTests
         internal Func<CancellationToken, Task>? BeforeAdmission;
         internal ProtocolAdmissionBinding? LastAdmission;
         internal PeerId AdmittedPeer = PeerId.Parse("remote");
+        internal ProtocolAuthorizationMode? Mode { set => _inner.AuthorizationMode = value; }
         internal Func<IProtocolAdmissionUsage, Task>? RunAdmission;
         public async Task<IProtocolAdmissionLease> AdmitAsync(ProtocolAdmissionBinding binding, IProtocolAdmissionUsage usage, CancellationToken token) {
             if (BeforeAdmission != null) await BeforeAdmission(token);

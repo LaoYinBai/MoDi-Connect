@@ -76,6 +76,19 @@ public sealed partial class ProtocolSessionOwner
             return snapshot with { PeerCapabilities = Array.AsReadOnly(snapshot.PeerCapabilities.ToArray()) };
         }
     }
+    public PeerId? GetLongTermPeer()
+    {
+        lock (_gate)
+        {
+            var snapshot = GetSnapshot();
+            return snapshot.Phase == ProtocolSessionPhase.Authenticated &&
+                _lease is IProtocolAuthorizationStatus authorization &&
+                authorization.GetCurrentAuthorizationMode(snapshot.Binding) == ProtocolAuthorizationMode.LongTerm
+                    ? snapshot.Binding.ExpectedPeer
+                    : null;
+        }
+    }
+
     public IProtocolCompanionSession? GetCompanionSession()
     {
         var snapshot = GetSnapshot();

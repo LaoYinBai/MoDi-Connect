@@ -50,14 +50,16 @@ internal sealed class PeerConnectionsPlugin(Func<NextCoreProductComposition> pro
         var core = product(); var confirmation = core.Peers.ConfirmTarget(_caller, observation);
         try {
             var session = await core.ConnectionControl.ConnectAsync(_caller, confirmation, owned).ConfigureAwait(false);
-            var state = session.GetSnapshot(); core.Peers.RememberPeer(state.Binding.ExpectedPeer, null); return state;
+            if (session.GetLongTermPeer() is { } peer) core.Peers.RememberPeer(peer, null);
+            return session.GetSnapshot();
         } finally { core.Peers.ClearTarget(_caller, confirmation); }
     }, token);
     public Task<ProtocolSessionSnapshot> ConnectInvitationAsync(string presentation, ProtocolInvitationEndpoint selected, CancellationToken token) => Owned(async owned => {
         var core = product(); var confirmation = await core.ConnectionControl.ConfirmInvitationAsync(_caller, presentation, selected, owned).ConfigureAwait(false);
         try {
             var session = await core.ConnectionControl.ConnectAsync(_caller, confirmation, owned).ConfigureAwait(false);
-            var state = session.GetSnapshot(); core.Peers.RememberPeer(state.Binding.ExpectedPeer, null); return state;
+            if (session.GetLongTermPeer() is { } peer) core.Peers.RememberPeer(peer, null);
+            return session.GetSnapshot();
         } finally { core.Peers.ClearTarget(_caller, confirmation); }
     }, token);
     public Task<IPeerInvitationLease> CreateInvitationAsync(IReadOnlyList<TransportProviderId> providers, CancellationToken token) => Owned<IPeerInvitationLease>(async owned => {
@@ -71,7 +73,8 @@ internal sealed class PeerConnectionsPlugin(Func<NextCoreProductComposition> pro
     public async Task ListenAsync(TransportProviderId provider, CancellationToken token) {
         await Owned(async owned => {
             await product().ConnectionControl.ListenAsync(_caller, provider, (session, _) => {
-                product().Peers.RememberPeer(session.GetSnapshot().Binding.ExpectedPeer, null); return Task.CompletedTask;
+                if (session.GetLongTermPeer() is { } peer) product().Peers.RememberPeer(peer, null);
+                return Task.CompletedTask;
             }, owned).ConfigureAwait(false); return true;
         }, token).ConfigureAwait(false);
     }

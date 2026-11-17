@@ -73,7 +73,11 @@ class CandidateRecordReaderTest {
         }
     }
 
-    private suspend fun handshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>? = null) {
+    @Test fun temporaryNativeAdmissionDoesNotExposeALongTermPeer() = runBlocking {
+        handshake(accept = true, temporary = true)
+    }
+
+    private suspend fun handshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>? = null, temporary: Boolean = false) {
         class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?) {
             val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
             val keyReference = byteArrayOf(id, 1)
@@ -116,7 +120,7 @@ class CandidateRecordReaderTest {
             val admission = ProtocolHostAdmission(io, instance)
             val projection = ProtocolHostSessionState(instance)
             val native = ProtocolSession.create(ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).apply {
-                putShort(1); put(role); put(2); put(1); put(identity); put(0)
+                putShort(1); put(role); put(2); put(if (temporary) 2 else 1); put(identity); put(0)
                 put(ByteArray(16) { 9 }); put(instance)
                 putShort(keyReference.size.toShort()); put(keyReference)
                 putShort(32); put(public); putShort(0)
@@ -367,7 +371,9 @@ class CandidateRecordReaderTest {
                                 physicalInput.send(it)
                                 a.incoming.add(nativeInput.receive())
                             }
-                            object : IProtocolSessionLease {
+                            object : IProtocolSessionLease, IProtocolAuthorizationStatus {
+                                override fun getCurrentAuthorizationMode(binding: ProtocolSessionBinding) =
+                                    if (binding == finalUsage.binding) a.projection.authorizationMode() else null
                                 override fun getSnapshot() = ProtocolSessionSnapshot(finalUsage.binding, a.projection.phase, emptyList())
                                 override fun watch() = a.projection.phases.map { nativePhase ->
                                     ProtocolSessionSnapshot(finalUsage.binding, nativePhase, emptyList())
@@ -422,6 +428,7 @@ class CandidateRecordReaderTest {
             try {
                 val session = directory.admitConnection(wire, remote, ExecutionGeneration.from(2), false)
                 assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
+                assertEquals(if (temporary) null else remote, session.getLongTermPeer())
                 assertEquals(0, provisionalCloses)
                 assertEquals(1, readerStarts)
                 for (now in 71L..75L) turn(now)

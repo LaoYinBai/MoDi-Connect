@@ -84,7 +84,10 @@ internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposit
             }
             finally { core.Peers.ClearTarget(_owner, confirmation); }
             BusinessInstanceRequest? accepted = null;
-            try { accepted = await AcceptSession(session, token).ConfigureAwait(false); ArmRecovery(confirmation, session, accepted); }
+            try {
+                accepted = await AcceptSession(session, token).ConfigureAwait(false);
+                if (session.GetLongTermPeer() != null) ArmRecovery(confirmation, session, accepted);
+            }
             catch { if (accepted != null) await core.AudioClient.StopPreparedAsync(accepted, default).ConfigureAwait(false); throw; }
             return OperationResult.Success();
         } catch (OperationCanceledException) { throw; }
@@ -97,7 +100,7 @@ internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposit
         try {
             await core.AudioClient.StartPreparedAsync(request, token).ConfigureAwait(false);
             lock (_gate) { if (_closing) throw new OperationCanceledException(); _session = session; }
-            core.Peers.RememberPeer(session.GetSnapshot().Binding.ExpectedPeer, null);
+            if (session.GetLongTermPeer() is { } peer) core.Peers.RememberPeer(peer, null);
             return request;
         } catch { await core.AudioClient.StopPreparedAsync(request, default).ConfigureAwait(false); throw; }
     }

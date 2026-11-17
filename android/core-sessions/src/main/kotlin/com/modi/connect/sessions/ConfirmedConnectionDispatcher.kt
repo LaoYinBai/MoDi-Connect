@@ -97,6 +97,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     }
     fun retainAuthenticatedTarget(caller: PluginInstanceId, confirmation: UUID, session: ProtocolSessionOwner): RetainedTarget {
         val state = session.getSnapshot()
+        if (session.getLongTermPeer() != state.binding.expectedPeer) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         return synchronized(gate) {
             val completed = connected[state.binding.connectionId]
             if (closing || retainedTargets.size >= 128 || state.phase != ProtocolSessionPhase.Authenticated || !protocol.isCurrentAuthenticated(state.binding) ||

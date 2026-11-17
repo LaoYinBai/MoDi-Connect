@@ -91,6 +91,13 @@ class ProtocolSessionOwner private constructor(private val session: SessionRegis
             return@synchronized ProtocolSessionSnapshot(use.binding, ProtocolSessionPhase.Revoked, emptyList(), PluginFailure(PluginFailureCode.Unauthorized, "Protocol authority revoked"))
         ProtocolSessionSnapshot(snapshot.binding, snapshot.phase, snapshot.peerCapabilities, snapshot.failure)
     }
+    fun getLongTermPeer(): PeerId? = synchronized(gate) {
+        val snapshot = getSnapshot()
+        if (snapshot.phase == ProtocolSessionPhase.Authenticated &&
+            (lease as? IProtocolAuthorizationStatus)?.getCurrentAuthorizationMode(snapshot.binding) == ProtocolAuthorizationMode.LongTerm
+        ) snapshot.binding.expectedPeer else null
+    }
+
     /** Native product callback; initial publication is joined before business admission. */
     suspend fun publishLocalCapabilities(read: () -> List<ProvidedService>, resources: IResourceScope) {
         val task = synchronized(gate) {

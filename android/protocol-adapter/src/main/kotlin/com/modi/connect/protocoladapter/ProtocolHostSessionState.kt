@@ -1,6 +1,7 @@
 package com.modi.connect.protocoladapter
 
 import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.protocols.ProtocolAuthorizationMode
 import com.modi.connect.core.protocols.ProtocolSessionPhase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +15,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private val owner = instance.copyOf()
     private var authorization: ByteArray? = null
     private var peer: PeerId? = null
+    private var mode: ProtocolAuthorizationMode? = null
     private var revision = 0L
     private var nativePhase = 0
     private var withdrawn = false
@@ -50,12 +52,16 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             }
         })
         authorization = grant.authorization.copyOf()
+        mode = if (request.mode == 1) ProtocolAuthorizationMode.LongTerm else ProtocolAuthorizationMode.Temporary
         revision = grant.revision
         states.value = phase
     }
 
     @Synchronized
     fun verifiedPeer(): PeerId? = peer.takeIf { phase == ProtocolSessionPhase.Authenticated }
+
+    @Synchronized
+    fun authorizationMode(): ProtocolAuthorizationMode? = mode.takeIf { phase == ProtocolSessionPhase.Authenticated }
 
     /** Local authority is revoked before native cleanup; keep the exact command for backpressure. */
     @Synchronized

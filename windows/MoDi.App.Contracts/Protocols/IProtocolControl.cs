@@ -15,6 +15,14 @@ public sealed record ProtocolAvailability(string ArtifactVersion, string SourceC
     IReadOnlyList<ProvidedService> SupportedFeatures, PluginFailure? Failure = null);
 public interface IProtocolStatus { ProtocolAvailability GetSnapshot(); }
 
+public enum ProtocolAuthorizationMode { LongTerm, Temporary }
+
+/// <summary>Host-only view of the current admission on this exact Session binding.</summary>
+public interface IProtocolAuthorizationStatus : IHostControl
+{
+    ProtocolAuthorizationMode? GetCurrentAuthorizationMode(ProtocolSessionBinding binding);
+}
+
 /// <summary>A caller-owned byte usage, not a physical connection. Release must affect only this usage;
 /// framing/delivery behavior is described by Descriptor, not guessed from a LAN/P2P enum.</summary>
 public interface IProtocolConnectionUsage : IHostControl

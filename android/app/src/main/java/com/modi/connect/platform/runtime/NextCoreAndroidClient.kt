@@ -157,10 +157,12 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
                 finally { core().peers.clearTarget(checkNotNull(owner), target); if (confirmation == target) confirmation = null }
             } else retained?.let { core().connectionControl.connectRetained(checkNotNull(owner), it) }
                 ?: error("请明确选择目标设备或扫描连接邀请")
-            session = current; core().peers.rememberPeer(current.getSnapshot().binding.expectedPeer, null)
+            session = current
+            val longTermPeer = current.getLongTermPeer()
+            longTermPeer?.let { core().peers.rememberPeer(it, null) }
             if (target != null) {
                 retained?.let { core().connectionControl.releaseRetainedTarget(checkNotNull(owner), it) }
-                retained = core().connectionControl.retainAuthenticatedTarget(checkNotNull(owner), target, current)
+                retained = if (longTermPeer == null) null else core().connectionControl.retainAuthenticatedTarget(checkNotNull(owner), target, current)
             }
         }
         prepared = core().audioClient.prepare(current); permissionAccepted = false; failure = null; publish(); true

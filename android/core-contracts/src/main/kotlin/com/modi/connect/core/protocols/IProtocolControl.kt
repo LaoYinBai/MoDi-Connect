@@ -22,6 +22,13 @@ class ProtocolAvailability(val artifactVersion: String, val sourceCommit: String
 }
 interface IProtocolStatus { fun getSnapshot(): ProtocolAvailability }
 
+enum class ProtocolAuthorizationMode { LongTerm, Temporary }
+
+/** Host-only view of the current admission on this exact Session binding. */
+interface IProtocolAuthorizationStatus : IHostControl {
+    fun getCurrentAuthorizationMode(binding: ProtocolSessionBinding): ProtocolAuthorizationMode?
+}
+
 /** Own byte usage only; release cannot close a physical connection still used by others. */
 interface IProtocolConnectionUsage : IHostControl {
     val ownerId: PluginInstanceId

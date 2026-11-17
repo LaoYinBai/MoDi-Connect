@@ -30,6 +30,19 @@ class ConfirmedConnectionTest {
         assertEquals(2, f.probe.connects); f.host.shutdown()
     } }
 
+    @Test fun `remembered peer cannot grant retained recovery to a temporary or unclassified Session`() = runBlocking { withTimeout(5000) {
+        for (mode in listOf(null, ProtocolAuthorizationMode.Temporary)) {
+            val f = Fixture(false); f.host.initialize(); f.protocol.setMode(mode)
+            val confirmation = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+            val session = f.control.connect(f.caller, confirmation)
+            f.directory.rememberPeer(session.getSnapshot().binding.expectedPeer, null)
+            assertNull(session.getLongTermPeer())
+            assertTrue(runCatching { f.control.retainAuthenticatedTarget(f.caller, confirmation, session) }.exceptionOrNull() is ServiceAccessException)
+            assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
+            f.host.shutdown()
+        }
+    } }
+
     @Test fun `explicit unknown peer authenticates before allocating real two-party Session`() = runBlocking { withTimeout(5000) {
         val f = Fixture(false); f.host.initialize()
         val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
@@ -176,6 +189,7 @@ class ConfirmedConnectionTest {
         }
     }
     private class Protocol(private val inner: ProtocolSessionOwnerTest.Protocol = ProtocolSessionOwnerTest.Protocol()) : IProtocolControl by inner, IProtocolPairingControl, IProtocolAdmissionControl {
+        fun setMode(mode: ProtocolAuthorizationMode?) { inner.authorizationMode = mode }
         var beforeAdmission: (suspend () -> Unit)? = null
         var lastAdmission: ProtocolAdmissionBinding? = null
         var admittedPeer = PeerId.parse("remote")

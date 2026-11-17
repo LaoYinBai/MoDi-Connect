@@ -31,6 +31,8 @@ public sealed partial class ConfirmedConnectionDispatcher
     public RetainedTarget RetainAuthenticatedTarget(PluginInstanceId caller, Guid confirmation, ProtocolSessionOwner session)
     {
         var state = session.GetSnapshot();
+        if (session.GetLongTermPeer() != state.Binding.ExpectedPeer)
+            throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         lock (_gate) {
             if (_closing || _retained.Count >= 128 || state.Phase != ProtocolSessionPhase.Authenticated || !protocol.IsCurrentAuthenticated(state.Binding) ||
                 !isCurrentCaller(caller) || !_connected.TryGetValue(state.Binding.ConnectionId, out var completed) || completed.Caller != caller || completed.Target.ConfirmationId != confirmation || !ReferenceEquals(completed.Session, session) ||

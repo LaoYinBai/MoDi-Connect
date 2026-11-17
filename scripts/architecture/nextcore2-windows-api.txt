@@ -762,6 +762,8 @@ MoDi.App.Contracts.Protocols.IProtocolAdmissionUsage
   Property Boolean IsActive
   Property MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding Binding
   Property MoDi.App.Contracts.Transports.TransportProviderDescriptor Descriptor
+MoDi.App.Contracts.Protocols.IProtocolAuthorizationStatus
+  Method System.Nullable`1[MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode] GetCurrentAuthorizationMode(MoDi.App.Contracts.Protocols.ProtocolSessionBinding)
 MoDi.App.Contracts.Protocols.IProtocolCompanionSession
   Method MoDi.App.Contracts.Protocols.ProtocolSessionBinding get_Binding()
   Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Protocols.ProtocolCompanionEvent] ReceiveEventsAsync(System.Threading.CancellationToken)
@@ -823,6 +825,10 @@ MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding
   Property MoDi.App.Contracts.Plugins.ConnectionId ConnectionId
   Property MoDi.App.Contracts.Plugins.ExecutionGeneration AttemptGeneration
   Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ExpectedPeer
+MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode
+  Field Int32 value__
+  Field MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode LongTerm
+  Field MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode Temporary
 MoDi.App.Contracts.Protocols.ProtocolAvailability
   Constructor Void .ctor(System.String, System.String, System.String, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService], MoDi.App.Contracts.Plugins.PluginFailure)
   Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolAvailability)
@@ -987,6 +993,7 @@ MoDi.App.Contracts.Protocols.ProtocolSessionPhase
   Field MoDi.App.Contracts.Protocols.ProtocolSessionPhase Closed
   Field MoDi.App.Contracts.Protocols.ProtocolSessionPhase Closing
   Field MoDi.App.Contracts.Protocols.ProtocolSessionPhase Failed
+  Field MoDi.App.Contracts.Protocols.ProtocolSessionPhase Recovering
   Field MoDi.App.Contracts.Protocols.ProtocolSessionPhase Revoked
 MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot
   Constructor Void .ctor(MoDi.App.Contracts.Protocols.ProtocolSessionBinding, MoDi.App.Contracts.Protocols.ProtocolSessionPhase, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService], MoDi.App.Contracts.Plugins.PluginFailure)

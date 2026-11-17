@@ -614,6 +614,8 @@ com.modi.connect.core.protocols.IProtocolAdmissionUsage
   public abstract com.modi.connect.core.transports.TransportProviderDescriptor com.modi.connect.core.protocols.IProtocolAdmissionUsage.getDescriptor()
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolAdmissionUsage.send(byte[],kotlin.coroutines.Continuation<? super com.modi.connect.core.transports.TransportSendReceipt>)
   public abstract kotlinx.coroutines.flow.Flow<byte[]> com.modi.connect.core.protocols.IProtocolAdmissionUsage.receive()
+com.modi.connect.core.protocols.IProtocolAuthorizationStatus
+  public abstract com.modi.connect.core.protocols.ProtocolAuthorizationMode com.modi.connect.core.protocols.IProtocolAuthorizationStatus.getCurrentAuthorizationMode(com.modi.connect.core.protocols.ProtocolSessionBinding)
 com.modi.connect.core.protocols.IProtocolCompanionSession
   public abstract com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.IProtocolCompanionSession.getBinding()
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolCompanionSession.sendDecision(com.modi.connect.core.protocols.ProtocolCompanionDecision,kotlin.coroutines.Continuation<? super kotlin.Unit>)
@@ -659,6 +661,12 @@ com.modi.connect.core.protocols.ProtocolAdmissionBinding
   public final long com.modi.connect.core.protocols.ProtocolAdmissionBinding.getAttemptGeneration-YaKnq-g()
   public int com.modi.connect.core.protocols.ProtocolAdmissionBinding.hashCode()
   public java.lang.String com.modi.connect.core.protocols.ProtocolAdmissionBinding.toString()
+com.modi.connect.core.protocols.ProtocolAuthorizationMode
+  public static com.modi.connect.core.protocols.ProtocolAuthorizationMode com.modi.connect.core.protocols.ProtocolAuthorizationMode.valueOf(java.lang.String)
+  public static com.modi.connect.core.protocols.ProtocolAuthorizationMode[] com.modi.connect.core.protocols.ProtocolAuthorizationMode.values()
+  public static final com.modi.connect.core.protocols.ProtocolAuthorizationMode com.modi.connect.core.protocols.ProtocolAuthorizationMode.LongTerm
+  public static final com.modi.connect.core.protocols.ProtocolAuthorizationMode com.modi.connect.core.protocols.ProtocolAuthorizationMode.Temporary
+  public static kotlin.enums.EnumEntries<com.modi.connect.core.protocols.ProtocolAuthorizationMode> com.modi.connect.core.protocols.ProtocolAuthorizationMode.getEntries()
 com.modi.connect.core.protocols.ProtocolAvailability
   public com.modi.connect.core.protocols.ProtocolAvailability(java.lang.String,java.lang.String,java.lang.String,java.util.List<com.modi.connect.core.plugins.ProvidedService>,com.modi.connect.core.plugins.PluginFailure)
   public final com.modi.connect.core.plugins.PluginFailure com.modi.connect.core.protocols.ProtocolAvailability.getFailure()
@@ -735,6 +743,7 @@ com.modi.connect.core.protocols.ProtocolSessionPhase
   public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Closed
   public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Closing
   public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Failed
+  public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Recovering
   public static final com.modi.connect.core.protocols.ProtocolSessionPhase com.modi.connect.core.protocols.ProtocolSessionPhase.Revoked
   public static kotlin.enums.EnumEntries<com.modi.connect.core.protocols.ProtocolSessionPhase> com.modi.connect.core.protocols.ProtocolSessionPhase.getEntries()
 com.modi.connect.core.protocols.ProtocolSessionSnapshot

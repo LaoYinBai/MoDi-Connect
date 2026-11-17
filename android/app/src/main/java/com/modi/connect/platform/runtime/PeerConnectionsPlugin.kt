@@ -37,12 +37,20 @@ internal class PeerConnectionsPlugin(private val product: () -> NextCoreProductC
     override suspend fun readInvitation(presentation: String) = owned { product().connectionControl.readInvitation(it, presentation) }
     override suspend fun connectObservation(observation: UUID) = owned { owner ->
         val core = product(); val confirmation = core.peers.confirmTarget(owner, observation)
-        try { val session = core.connectionControl.connect(owner, confirmation); session.getSnapshot().also { core.peers.rememberPeer(it.binding.expectedPeer, null) } }
+        try {
+            val session = core.connectionControl.connect(owner, confirmation)
+            session.getLongTermPeer()?.let { core.peers.rememberPeer(it, null) }
+            session.getSnapshot()
+        }
         finally { core.peers.clearTarget(owner, confirmation) }
     }
     override suspend fun connectInvitation(presentation: String, selected: ProtocolInvitationEndpoint) = owned { owner ->
         val core = product(); val confirmation = core.connectionControl.confirmInvitation(owner, presentation, selected)
-        try { val session = core.connectionControl.connect(owner, confirmation); session.getSnapshot().also { core.peers.rememberPeer(it.binding.expectedPeer, null) } }
+        try {
+            val session = core.connectionControl.connect(owner, confirmation)
+            session.getLongTermPeer()?.let { core.peers.rememberPeer(it, null) }
+            session.getSnapshot()
+        }
         finally { core.peers.clearTarget(owner, confirmation) }
     }
     override suspend fun createInvitation(providers: List<TransportProviderId>): IPeerInvitationLease = owned { owner ->
@@ -54,7 +62,10 @@ internal class PeerConnectionsPlugin(private val product: () -> NextCoreProductC
         } catch (error: Throwable) { withContext(NonCancellable) { invitation.release() }; throw error }
     }
     override suspend fun listen(provider: TransportProviderId) { owned { owner ->
-        product().connectionControl.listen(owner, provider) { session -> product().peers.rememberPeer(session.getSnapshot().binding.expectedPeer, null) }; Unit
+        product().connectionControl.listen(owner, provider) { session ->
+            session.getLongTermPeer()?.let { product().peers.rememberPeer(it, null) }
+        }
+        Unit
     } }
     override suspend fun forgetPeer(peer: PeerId) { owned { product().peers.revokePeer(peer) } }
     override suspend fun release() {

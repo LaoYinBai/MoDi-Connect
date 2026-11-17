@@ -13,6 +13,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private readonly Dictionary<uint, byte[]> _paths = [];
     private byte[]? _authorization;
     private PeerId? _peer;
+    private ProtocolAuthorizationMode _mode;
     private ulong _revision;
     private ulong _lastEvent;
     private int _nativePhase;
@@ -46,6 +47,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             if (!request.Owner.Owns(_instance) || grant is null)
                 throw new ArgumentException("Commit belongs to another native instance or was never prepared");
             _peer = PeerId.Parse(Convert.ToHexStringLower(request.RemotePeer.Span));
+            _mode = request.Mode == 1 ? ProtocolAuthorizationMode.LongTerm : ProtocolAuthorizationMode.Temporary;
             _authorization = grant.Authorization;
             _revision = grant.Revision;
         }
@@ -54,6 +56,11 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     internal PeerId? VerifiedPeer
     {
         get { lock (_gate) return Phase == ProtocolSessionPhase.Authenticated ? _peer : null; }
+    }
+
+    internal ProtocolAuthorizationMode? AuthorizationMode
+    {
+        get { lock (_gate) return Phase == ProtocolSessionPhase.Authenticated ? _mode : null; }
     }
 
     // Local authority is revoked before native cleanup; keep the exact command for backpressure.
