@@ -14,7 +14,8 @@ enum class RecoveryPhase { Allowed, Attempting, Exhausted, Stopped, Revoked, Suc
 data class StoredPeer(val id: String, val alias: String?, val policy: RememberedPeerPolicy)
 data class StoredRecovery(val scope: String, val peer: String, val provider: String, val cycle: UUID, val attempts: Int,
     val phase: RecoveryPhase, val notificationClaimed: Boolean)
-data class NextCoreStateSnapshot(val schemaVersion: Int, val revision: Long, val localPeer: String, val peers: List<StoredPeer>, val recoveries: List<StoredRecovery>)
+data class NextCoreStateSnapshot(val schemaVersion: Int, val revision: Long, val localPeer: String, val peers: List<StoredPeer>,
+    val recoveries: List<StoredRecovery>, val admissions: List<StoredAdmission>? = null)
 class RecoveryAttempt internal constructor(internal val owner: NextCoreStateStore, internal val record: StoredRecovery)
 
 /** Host-only metadata, no automatic connection authority, credentials or serialized live activity.
@@ -24,6 +25,7 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
     private val path: File
     private val writer: FileChannel
     private val writerLock: FileLock
+    private val liveAdmissions = mutableMapOf<String, AdmissionJournalEntry>()
     private var state: NextCoreStateSnapshot
     private var closed = false
     private var poisoned = false
@@ -54,7 +56,46 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
         } catch (error: Throwable) { writer.close(); throw error }
     }
     fun getSnapshot(): NextCoreStateSnapshot = synchronized(gate) {
-        ensureActive(); state.copy(peers = Collections.unmodifiableList(state.peers.toList()), recoveries = Collections.unmodifiableList(state.recoveries.toList()))
+        ensureActive()
+        state.copy(
+            peers = Collections.unmodifiableList(state.peers.toList()),
+            recoveries = Collections.unmodifiableList(state.recoveries.toList()),
+            admissions = state.admissions?.let { Collections.unmodifiableList(it.toList()) },
+        )
+    }
+
+    /** Trusted local policy calls this after consent and an exact prepared admission. */
+    fun stageLongTermAdmission(admission: StoredAdmission): AdmissionJournalEntry = synchronized(gate) {
+        ensureActive()
+        require(!admission.confirmed && admission.isValid()) { "Invalid prepared admission" }
+        check(state.peers.none { it.id == admission.remotePeer && it.policy == RememberedPeerPolicy.Revoked }) {
+            "Peer authorization was withdrawn"
+        }
+        val existing = state.admissions.orEmpty()
+        liveAdmissions[admission.instance]?.takeIf { it.admission == admission }?.let { return@synchronized it }
+        check(existing.none { it.instance == admission.instance || it.authorization == admission.authorization }) {
+            "Admission association was already used"
+        }
+        check(existing.none {
+            it.localPeer == admission.localPeer && it.remotePeer == admission.remotePeer &&
+                (it.identityAlgorithm != admission.identityAlgorithm || it.publicKey != admission.publicKey)
+        }) { "Identity rotation requires separate authority" }
+        commit(state.copy(schemaVersion = 2, admissions = existing + admission))
+        AdmissionJournalEntry(this, admission).also { liveAdmissions[admission.instance] = it }
+    }
+
+    /** Called after the exact native owner reports joint committed Ready. */
+    fun confirmLongTermAdmission(entry: AdmissionJournalEntry): Unit = synchronized(gate) {
+        ensureActive()
+        val admission = entry.admission
+        check(entry.owner === this && liveAdmissions[admission.instance] === entry) {
+            "Admission confirmation has no live authority"
+        }
+        val records = checkNotNull(state.admissions)
+        val current = records.singleOrNull { it.instance == admission.instance }
+        check(current?.copy(confirmed = false) == admission) { "Admission confirmation does not match the stored grant" }
+        if (!checkNotNull(current).confirmed)
+            commit(state.copy(admissions = records.map { if (it == current) it.copy(confirmed = true) else it }))
     }
     fun remember(peer: PeerId, alias: String?): Unit = synchronized(gate) {
         ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
@@ -65,7 +106,9 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
     fun revoke(peer: PeerId): Unit = synchronized(gate) {
         ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
         commit(state.copy(peers = state.peers.filter { it.id != peer.value } + StoredPeer(peer.value, state.peers.singleOrNull { it.id == peer.value }?.alias, RememberedPeerPolicy.Revoked),
-            recoveries = state.recoveries.map { if (it.peer == peer.value && it.phase != RecoveryPhase.CleanupBlocked) it.copy(phase = RecoveryPhase.Revoked) else it }))
+            recoveries = state.recoveries.map { if (it.peer == peer.value && it.phase != RecoveryPhase.CleanupBlocked) it.copy(phase = RecoveryPhase.Revoked) else it },
+            admissions = state.admissions?.filter { it.remotePeer != peer.value }))
+        liveAdmissions.entries.removeAll { it.value.admission.remotePeer == peer.value }
     }
     /** Only an independently authorized manual connection may reset a cycle; never a discovery callback. */
     fun beginManualRecovery(scope: String, peer: PeerId, provider: TransportProviderId): UUID = synchronized(gate) {
@@ -132,7 +175,8 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
 
 internal fun validatePeer(value: String) { require(PeerId.tryParse(value) != null && value.none(Char::isISOControl)) { "Invalid peer identity" } }
 internal fun validate(state: NextCoreStateSnapshot) {
-    require(state.schemaVersion == 1 && state.revision > 0 && state.peers.size <= 256 && state.recoveries.size <= 256) { "Unknown schema or invalid budget" }
+    require(state.schemaVersion in 1..2 && (state.schemaVersion == 2) == (state.admissions != null) &&
+        state.revision > 0 && state.peers.size <= 256 && state.recoveries.size <= 256) { "Unknown schema or invalid budget" }
     validatePeer(state.localPeer)
     require(state.peers.map { it.id }.distinct().size == state.peers.size && state.recoveries.map { it.scope }.distinct().size == state.recoveries.size)
     state.peers.forEach { peer -> validatePeer(peer.id); require(peer.id != state.localPeer && (peer.alias == null || peer.alias.length <= 128 && peer.alias.none(Char::isISOControl))) }
@@ -140,5 +184,15 @@ internal fun validate(state: NextCoreStateSnapshot) {
         require(CapabilityId.tryParse(record.scope) != null && TransportProviderId.tryParse(record.provider) != null && record.cycle != UUID(0, 0) && record.attempts in 0..5)
         require(state.peers.any { it.id == record.peer } && (record.phase != RecoveryPhase.Exhausted || record.attempts == 5) && (record.phase != RecoveryPhase.Attempting || record.attempts > 0))
         if (record.phase in listOf(RecoveryPhase.Allowed, RecoveryPhase.Attempting)) require(state.peers.single { it.id == record.peer }.policy == RememberedPeerPolicy.Remembered)
+    }
+    state.admissions?.let { admissions ->
+        require(admissions.size <= 128 && admissions.all { item ->
+            item.isValid() && state.peers.none { it.id == item.remotePeer && it.policy == RememberedPeerPolicy.Revoked }
+        })
+        require(admissions.map { it.instance }.toSet().size == admissions.size)
+        require(admissions.map { it.authorization }.toSet().size == admissions.size)
+        require(admissions.groupBy { it.localPeer to it.remotePeer }.values.all { group ->
+            group.map { it.identityAlgorithm to it.publicKey }.distinct().size == 1
+        })
     }
 }

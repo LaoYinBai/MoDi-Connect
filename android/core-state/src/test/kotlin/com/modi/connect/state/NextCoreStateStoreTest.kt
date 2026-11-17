@@ -133,6 +133,66 @@ class NextCoreStateStoreTest {
         check(File(root, "nextcore2/state.json.new").delete())
         NextCoreStateStore.open(root).use { assertEquals(revision, it.getSnapshot().revision); assertTrue(it.getSnapshot().peers.isEmpty()) }
     }
+    @Test fun `pending admission survives restart and only its live owner can confirm`() = withRoot { root ->
+        val admission = sampleAdmission()
+        val pending = NextCoreStateStore.open(root).use { store ->
+            assertEquals(1, store.getSnapshot().schemaVersion)
+            val entry = store.stageLongTermAdmission(admission)
+            assertEquals(2, store.getSnapshot().schemaVersion)
+            assertFalse(store.getSnapshot().admissions!!.single().confirmed)
+            val revision = store.getSnapshot().revision
+            store.stageLongTermAdmission(admission)
+            assertEquals(revision, store.getSnapshot().revision)
+            assertTrue(store.getSnapshot().peers.isEmpty())
+            assertThrows(IllegalStateException::class.java) {
+                store.stageLongTermAdmission(admission.copy(permissionDigest = hex('8')))
+            }
+            entry
+        }
+        NextCoreStateStore.open(root).use { reopened ->
+            assertFalse(reopened.getSnapshot().admissions!!.single().confirmed)
+            assertThrows(IllegalStateException::class.java) { reopened.confirmLongTermAdmission(pending) }
+            assertThrows(IllegalStateException::class.java) { reopened.stageLongTermAdmission(admission) }
+            val next = admission.copy(instance = hex('8', 32), logicalSession = hex('9', 32), authorization = hex('a', 32))
+            reopened.confirmLongTermAdmission(reopened.stageLongTermAdmission(next))
+            assertTrue(reopened.getSnapshot().admissions!!.single { it.instance == next.instance }.confirmed)
+            assertTrue(reopened.getSnapshot().peers.isEmpty())
+            assertThrows(IllegalStateException::class.java) {
+                reopened.stageLongTermAdmission(next.copy(instance = hex('b', 32), authorization = hex('c', 32), publicKey = hex('d')))
+            }
+        }
+    }
+
+    @Test fun `revoking peer removes journal authority and refuses late confirmation`() = withRoot { root ->
+        val staged = sampleAdmission()
+        NextCoreStateStore.open(root).use { store ->
+            val pending = store.stageLongTermAdmission(staged)
+            store.revoke(PeerId.parse(staged.remotePeer))
+            assertThrows(IllegalStateException::class.java) { store.confirmLongTermAdmission(pending) }
+            assertTrue(store.getSnapshot().admissions!!.isEmpty())
+        }
+        NextCoreStateStore.open(root).use { reopened ->
+            assertThrows(IllegalStateException::class.java) { reopened.stageLongTermAdmission(staged) }
+            assertTrue(reopened.getSnapshot().admissions!!.isEmpty())
+        }
+    }
+
+    @Test fun `failed confirmation keeps only the last committed pending record`() = withRoot { root ->
+        val staging = File(root, "nextcore2/state.json.new")
+        NextCoreStateStore.open(root).use { store ->
+            val pending = store.stageLongTermAdmission(sampleAdmission())
+            check(staging.mkdir())
+            assertTrue(runCatching { store.confirmLongTermAdmission(pending) }.isFailure)
+            assertThrows(IllegalStateException::class.java) { store.getSnapshot() }
+        }
+        check(staging.delete())
+        NextCoreStateStore.open(root).use { assertFalse(it.getSnapshot().admissions!!.single().confirmed) }
+    }
+
+    private fun hex(value: Char, count: Int = 64) = value.toString().repeat(count)
+    private fun sampleAdmission() = StoredAdmission(hex('1', 32), hex('2', 32), hex('3'), hex('4'), 1,
+        hex('5'), hex('6'), hex('7'), hex('8', 32), 1, hex('f', 16), hex('9'), false)
+
     private fun withRoot(block: (File) -> Unit) {
         val root = Files.createTempDirectory("modi-nc2-state-").toFile()
         try { block(root) } finally { root.deleteRecursively() }

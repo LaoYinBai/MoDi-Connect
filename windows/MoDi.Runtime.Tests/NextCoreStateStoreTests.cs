@@ -10,6 +10,79 @@ namespace MoDi.Runtime.Tests;
 public sealed class NextCoreStateStoreTests
 {
     [Fact]
+    public void Pending_admission_survives_restart_and_only_its_live_owner_can_confirm()
+    {
+        using var root = new TestRoot();
+        StoredAdmission admission = SampleAdmission();
+        AdmissionJournalEntry pending;
+        using (var store = NextCoreStateStore.Open(root.Path))
+        {
+            Assert.Equal(1, store.GetSnapshot().SchemaVersion);
+            pending = store.StageLongTermAdmission(admission);
+            Assert.Equal(2, store.GetSnapshot().SchemaVersion);
+            Assert.False(Assert.Single(store.GetSnapshot().Admissions!).Confirmed);
+            long revision = store.GetSnapshot().Revision;
+            store.StageLongTermAdmission(admission);
+            Assert.Equal(revision, store.GetSnapshot().Revision);
+            Assert.Empty(store.GetSnapshot().Peers);
+            Assert.Throws<InvalidOperationException>(() => store.StageLongTermAdmission(admission with { PermissionDigest = Hex('8') }));
+        }
+        using (var reopened = NextCoreStateStore.Open(root.Path))
+        {
+            Assert.False(Assert.Single(reopened.GetSnapshot().Admissions!).Confirmed);
+            Assert.Throws<InvalidOperationException>(() => reopened.ConfirmLongTermAdmission(pending));
+            Assert.Throws<InvalidOperationException>(() => reopened.StageLongTermAdmission(admission));
+            var next = admission with { Instance = Hex('8', 32), LogicalSession = Hex('9', 32), Authorization = Hex('a', 32) };
+            var live = reopened.StageLongTermAdmission(next);
+            reopened.ConfirmLongTermAdmission(live);
+            Assert.True(reopened.GetSnapshot().Admissions!.Single(x => x.Instance == next.Instance).Confirmed);
+            Assert.Empty(reopened.GetSnapshot().Peers);
+            Assert.Throws<InvalidOperationException>(() => reopened.StageLongTermAdmission(next with
+            {
+                Instance = Hex('b', 32), Authorization = Hex('c', 32), PublicKey = Hex('d')
+            }));
+        }
+    }
+
+    [Fact]
+    public void Revoking_peer_removes_journal_authority_and_refuses_late_confirmation()
+    {
+        using var root = new TestRoot();
+        var staged = SampleAdmission();
+        using (var store = NextCoreStateStore.Open(root.Path))
+        {
+            var pending = store.StageLongTermAdmission(staged);
+            store.Revoke(PeerId.Parse(staged.RemotePeer));
+            Assert.Throws<InvalidOperationException>(() => store.ConfirmLongTermAdmission(pending));
+            Assert.Empty(store.GetSnapshot().Admissions!);
+        }
+        using var reopened = NextCoreStateStore.Open(root.Path);
+        Assert.Throws<InvalidOperationException>(() => reopened.StageLongTermAdmission(staged));
+        Assert.Empty(reopened.GetSnapshot().Admissions!);
+    }
+
+    [Fact]
+    public void Failed_confirmation_keeps_only_the_last_committed_pending_record()
+    {
+        using var root = new TestRoot();
+        string staging = Path.Combine(root.Path, "nextcore2", "state.json.new");
+        using (var store = NextCoreStateStore.Open(root.Path))
+        {
+            var pending = store.StageLongTermAdmission(SampleAdmission());
+            Directory.CreateDirectory(staging);
+            Assert.Throws<UnauthorizedAccessException>(() => store.ConfirmLongTermAdmission(pending));
+            Assert.Throws<InvalidOperationException>(() => store.GetSnapshot());
+        }
+        Directory.Delete(staging);
+        using var reopened = NextCoreStateStore.Open(root.Path);
+        Assert.False(Assert.Single(reopened.GetSnapshot().Admissions!).Confirmed);
+    }
+
+    private static string Hex(char value, int count = 64) => new(value, count);
+    private static StoredAdmission SampleAdmission() => new(Hex('1', 32), Hex('2', 32), Hex('3'), Hex('4'), 1,
+        Hex('5'), Hex('6'), Hex('7'), Hex('8', 32), 1, Hex('f', 16), Hex('9'), false);
+
+    [Fact]
     public void Cleanup_block_survives_restart_and_does_not_consume_or_reset_another_scope()
     {
         using var root = new TestRoot(); var peer = PeerId.Parse("remote"); var provider = TransportProviderId.Parse("transport.lan");

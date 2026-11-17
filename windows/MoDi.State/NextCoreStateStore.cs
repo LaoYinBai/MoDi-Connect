@@ -11,7 +11,8 @@ public sealed record StoredPeer([property: JsonRequired] string Id, [property: J
 public sealed record StoredRecovery([property: JsonRequired] string Scope, [property: JsonRequired] string Peer, [property: JsonRequired] string Provider,
     [property: JsonRequired] Guid Cycle, [property: JsonRequired] int Attempts, [property: JsonRequired] RecoveryPhase Phase, [property: JsonRequired] bool NotificationClaimed);
 public sealed record NextCoreStateSnapshot([property: JsonRequired] int SchemaVersion, [property: JsonRequired] long Revision,
-    [property: JsonRequired] string LocalPeer, [property: JsonRequired] IReadOnlyList<StoredPeer> Peers, [property: JsonRequired] IReadOnlyList<StoredRecovery> Recoveries);
+    [property: JsonRequired] string LocalPeer, [property: JsonRequired] IReadOnlyList<StoredPeer> Peers, [property: JsonRequired] IReadOnlyList<StoredRecovery> Recoveries,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<StoredAdmission>? Admissions = null);
 public sealed class RecoveryAttempt
 {
     internal RecoveryAttempt(NextCoreStateStore owner, StoredRecovery record) { Owner = owner; Record = record; }
@@ -26,6 +27,7 @@ public sealed class NextCoreStateStore : IDisposable
     private readonly object _gate = new();
     private readonly string _path;
     private readonly FileStream _writer;
+    private readonly Dictionary<string, AdmissionJournalEntry> _liveAdmissions = new(StringComparer.Ordinal);
     private NextCoreStateSnapshot _state;
     private bool _closed, _poisoned;
     private const int MaximumBytes = 262144;
@@ -68,7 +70,57 @@ public sealed class NextCoreStateStore : IDisposable
     }
     public NextCoreStateSnapshot GetSnapshot()
     {
-        lock (_gate) { EnsureActive(); return _state with { Peers = Array.AsReadOnly(_state.Peers.ToArray()), Recoveries = Array.AsReadOnly(_state.Recoveries.ToArray()) }; }
+        lock (_gate)
+        {
+            EnsureActive();
+            return _state with {
+                Peers = Array.AsReadOnly(_state.Peers.ToArray()),
+                Recoveries = Array.AsReadOnly(_state.Recoveries.ToArray()),
+                Admissions = _state.Admissions is { } admissions ? Array.AsReadOnly(admissions.ToArray()) : null
+            };
+        }
+    }
+
+    /// <summary>Called by trusted local policy only after consent and an exact prepared admission.</summary>
+    public AdmissionJournalEntry StageLongTermAdmission(StoredAdmission admission)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            if (admission.Confirmed || !admission.IsValid()) throw new ArgumentException("Invalid prepared admission");
+            if (_state.Peers.Any(peer => peer.Id == admission.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked))
+                throw new InvalidOperationException("Peer authorization was withdrawn");
+            var existing = _state.Admissions ?? [];
+            if (_liveAdmissions.TryGetValue(admission.Instance, out var live) && live.Admission == admission)
+                return live;
+            if (existing.Any(item => item.Instance == admission.Instance || item.Authorization == admission.Authorization))
+                throw new InvalidOperationException("Admission association was already used");
+            if (existing.Any(item => item.LocalPeer == admission.LocalPeer && item.RemotePeer == admission.RemotePeer &&
+                (item.IdentityAlgorithm != admission.IdentityAlgorithm || item.PublicKey != admission.PublicKey)))
+                throw new InvalidOperationException("Identity rotation requires separate authority");
+            Commit(_state with { SchemaVersion = 2, Admissions = existing.Append(admission).ToArray() });
+            var entry = new AdmissionJournalEntry(this, admission);
+            _liveAdmissions.Add(admission.Instance, entry);
+            return entry;
+        }
+    }
+
+    /// <summary>Called after the exact native owner reports joint committed Ready.</summary>
+    public void ConfirmLongTermAdmission(AdmissionJournalEntry entry)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            var admission = entry.Admission;
+            if (entry.Owner != this || !_liveAdmissions.TryGetValue(admission.Instance, out var live) || live != entry ||
+                _state.Admissions is not { } records)
+                throw new InvalidOperationException("Admission confirmation has no live authority");
+            var current = records.SingleOrDefault(item => item.Instance == admission.Instance);
+            if (current is null || (current with { Confirmed = false }) != admission)
+                throw new InvalidOperationException("Admission confirmation does not match the stored grant");
+            if (!current.Confirmed)
+                Commit(_state with { Admissions = records.Select(item => item == current ? item with { Confirmed = true } : item).ToArray() });
+        }
     }
     public void Remember(PeerId peer, string? alias)
     {
@@ -89,7 +141,11 @@ public sealed class NextCoreStateStore : IDisposable
             Commit(_state with {
                 Peers = _state.Peers.Where(item => item.Id != peer.Value).Append(new(peer.Value,
                     _state.Peers.SingleOrDefault(item => item.Id == peer.Value)?.Alias, RememberedPeerPolicy.Revoked)).ToArray(),
-                Recoveries = _state.Recoveries.Select(item => item.Peer == peer.Value && item.Phase != RecoveryPhase.CleanupBlocked ? item with { Phase = RecoveryPhase.Revoked } : item).ToArray() });
+                Recoveries = _state.Recoveries.Select(item => item.Peer == peer.Value && item.Phase != RecoveryPhase.CleanupBlocked ? item with { Phase = RecoveryPhase.Revoked } : item).ToArray(),
+                Admissions = _state.Admissions?.Where(item => item.RemotePeer != peer.Value).ToArray() });
+            foreach (var instance in _liveAdmissions.Values.Where(entry => entry.Admission.RemotePeer == peer.Value)
+                .Select(entry => entry.Admission.Instance).ToArray())
+                _liveAdmissions.Remove(instance);
         }
     }
     /// <summary>Only an independently authorized manual connection command may create/reset a cycle. Discovery must not call this.</summary>
@@ -178,7 +234,10 @@ public sealed class NextCoreStateStore : IDisposable
             using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (input.Length > MaximumBytes) throw new InvalidDataException("State budget exceeded");
             using var document = JsonDocument.Parse(input, new() { MaxDepth = 8 }); RejectDuplicateProperties(document.RootElement);
-            var state = document.RootElement.Deserialize<NextCoreStateSnapshot>(Json) ?? throw new InvalidDataException("Missing state"); Validate(state); return state;
+            var state = document.RootElement.Deserialize<NextCoreStateSnapshot>(Json) ?? throw new InvalidDataException("Missing state");
+            if (document.RootElement.TryGetProperty("admissions", out _) != (state.SchemaVersion == 2))
+                throw new InvalidDataException("Admission journal does not match its schema");
+            Validate(state); return state;
         }
         catch (JsonException error) { throw new InvalidDataException("NextCore state is corrupt; data retained", error); }
     }
@@ -193,7 +252,8 @@ public sealed class NextCoreStateStore : IDisposable
     }
     private static void Validate(NextCoreStateSnapshot state)
     {
-        if (state.SchemaVersion != 1 || state.Revision <= 0 || state.Peers == null || state.Recoveries == null || state.Peers.Count > 256 || state.Recoveries.Count > 256 ||
+        if (state.SchemaVersion is not (1 or 2) || (state.SchemaVersion == 2) != (state.Admissions is not null) ||
+            state.Revision <= 0 || state.Peers == null || state.Recoveries == null || state.Peers.Count > 256 || state.Recoveries.Count > 256 ||
             state.Peers.Any(item => item == null) || state.Recoveries.Any(item => item == null))
             throw new InvalidDataException("Unknown schema or invalid state budget");
         ValidatePeer(state.LocalPeer);
@@ -211,6 +271,14 @@ public sealed class NextCoreStateStore : IDisposable
                 record.Phase == RecoveryPhase.Attempting && record.Attempts == 0 || record.Phase is RecoveryPhase.Allowed or RecoveryPhase.Attempting && state.Peers.Single(peer => peer.Id == record.Peer).Policy != RememberedPeerPolicy.Remembered)
                 throw new InvalidDataException("Invalid recovery policy");
         }
+        if (state.Admissions is { } admissions &&
+            (admissions.Count > 128 || admissions.Any(item => item is null || !item.IsValid() ||
+                state.Peers.Any(peer => peer.Id == item.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked)) ||
+                admissions.Select(item => item.Instance).Distinct(StringComparer.Ordinal).Count() != admissions.Count ||
+                admissions.Select(item => item.Authorization).Distinct(StringComparer.Ordinal).Count() != admissions.Count ||
+                admissions.GroupBy(item => (item.LocalPeer, item.RemotePeer)).Any(group =>
+                    group.Select(item => (item.IdentityAlgorithm, item.PublicKey)).Distinct().Skip(1).Any())))
+            throw new InvalidDataException("Invalid admission journal");
     }
     private static void ValidatePeer(string value)
     { if (!PeerId.TryParse(value, out _) || value.Any(char.IsControl)) throw new InvalidDataException("Invalid peer identity"); }

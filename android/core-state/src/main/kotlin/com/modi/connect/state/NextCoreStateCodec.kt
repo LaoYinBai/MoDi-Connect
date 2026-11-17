@@ -20,6 +20,27 @@ internal object NextCoreStateCodec {
                 addProperty("scope", item.scope); addProperty("peer", item.peer); addProperty("provider", item.provider); addProperty("cycle", item.cycle.toString())
                 addProperty("attempts", item.attempts); addProperty("phase", item.phase.name); addProperty("notificationClaimed", item.notificationClaimed)
             }) } })
+            state.admissions?.let { admissions ->
+                add("admissions", JsonArray().also { array ->
+                    admissions.forEach { item ->
+                        array.add(JsonObject().apply {
+                            addProperty("instance", item.instance)
+                            addProperty("logicalSession", item.logicalSession)
+                            addProperty("localPeer", item.localPeer)
+                            addProperty("remotePeer", item.remotePeer)
+                            addProperty("identityAlgorithm", item.identityAlgorithm)
+                            addProperty("publicKey", item.publicKey)
+                            addProperty("bindingDigest", item.bindingDigest)
+                            addProperty("mechanismDigest", item.mechanismDigest)
+                            addProperty("authorization", item.authorization)
+                            addProperty("grantRevision", item.grantRevision)
+                            addProperty("grantDeadline", item.grantDeadline)
+                            addProperty("permissionDigest", item.permissionDigest)
+                            addProperty("confirmed", item.confirmed)
+                        })
+                    }
+                })
+            }
         }
         return gson.toJson(root).toByteArray(Charsets.UTF_8)
     }
@@ -34,7 +55,13 @@ internal object NextCoreStateCodec {
             reader.strictness = Strictness.STRICT
             val value = readValue(reader, 0); require(reader.peek() == JsonToken.END_DOCUMENT); value.asJsonObject
         }
-        root.keys("schemaVersion", "revision", "localPeer", "peers", "recoveries")
+        val schema = root.number("schemaVersion").toInt()
+        val common = arrayOf("schemaVersion", "revision", "localPeer", "peers", "recoveries")
+        when (schema) {
+            1 -> root.keys(*common)
+            2 -> root.keys(*common, "admissions")
+            else -> error("Unknown state schema")
+        }
         val peers = root.getAsJsonArray("peers").map { value -> value.asJsonObject.let { peer ->
             peer.keys("id", "alias", "policy")
             StoredPeer(peer.string("id"), if (peer["alias"].isJsonNull) null else peer.string("alias"), RememberedPeerPolicy.valueOf(peer.string("policy")))
@@ -45,7 +72,18 @@ internal object NextCoreStateCodec {
             StoredRecovery(item.string("scope"), item.string("peer"), item.string("provider"), UUID.fromString(item.string("cycle")),
                 item.number("attempts").toInt(), RecoveryPhase.valueOf(item.string("phase")), item["notificationClaimed"].asBoolean)
         } }
-        return NextCoreStateSnapshot(root.number("schemaVersion").toInt(), root.number("revision").toLong(), root.string("localPeer"), peers, recoveries).also(::validate)
+        val admissions = root.getAsJsonArray("admissions")?.map { value ->
+            val item = value.asJsonObject
+            item.keys("instance", "logicalSession", "localPeer", "remotePeer", "identityAlgorithm", "publicKey",
+                "bindingDigest", "mechanismDigest", "authorization", "grantRevision", "grantDeadline", "permissionDigest", "confirmed")
+            require(item["confirmed"].asJsonPrimitive.isBoolean)
+            StoredAdmission(item.string("instance"), item.string("logicalSession"), item.string("localPeer"),
+                item.string("remotePeer"), item.number("identityAlgorithm").toInt(), item.string("publicKey"),
+                item.string("bindingDigest"), item.string("mechanismDigest"), item.string("authorization"),
+                item.number("grantRevision").toLong(), item.string("grantDeadline"), item.string("permissionDigest"),
+                item["confirmed"].asBoolean)
+        }
+        return NextCoreStateSnapshot(schema, root.number("revision").toLong(), root.string("localPeer"), peers, recoveries, admissions).also(::validate)
     }
     private fun JsonObject.keys(vararg names: String) { require(keySet() == names.toSet()) { "Missing or unknown state fields" } }
     private fun JsonObject.string(name: String): String { val value = getAsJsonPrimitive(name); require(value.isString); return value.asString }
