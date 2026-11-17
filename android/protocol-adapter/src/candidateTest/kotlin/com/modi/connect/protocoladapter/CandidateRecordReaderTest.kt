@@ -21,7 +21,7 @@ import com.modi.connect.sessions.SessionDirectoryPlugin
 import com.modi.connect.sessions.SessionRegistry
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
@@ -89,7 +89,8 @@ class CandidateRecordReaderTest {
             val instance = ByteArray(16) { id }
             val incoming = ArrayDeque<ByteArray>()
             val outgoing = ArrayDeque<ByteArray>()
-            var finalIngress: (suspend (ByteArray) -> Unit)? = null
+            var managedIngress: (suspend (ByteArray) -> Unit)? = null
+            var provisionalWriter: (suspend (ByteArray) -> TransportSendReceipt)? = null
             private var expectedDatagrams = 0
             var receivedDatagrams = 0
                 private set
@@ -111,7 +112,7 @@ class CandidateRecordReaderTest {
                 outgoing.add(bytes)
                 return TransportSendReceipt(bytes.size)
             }
-            val ownership = ProtocolUsageHandoff(::write)
+            val ownership = ProtocolUsageHandoff { bytes -> (provisionalWriter ?: ::write)(bytes) }
             val io = ProtocolHostIo(instance, 1, 2, send = ownership::send, release = ownership::release)
             val signer = ProtocolHostSignature(io, instance, keyReference) { bytes ->
                 signed++
@@ -133,7 +134,7 @@ class CandidateRecordReaderTest {
             fun receive(bytes: ByteArray, now: Long): Int = native.drive(io.receive(bytes), now, 1).status
             suspend fun transferFrom(other: Peer) {
                 suspend fun deliver(record: ByteArray) {
-                    val ingress = finalIngress
+                    val ingress = managedIngress
                     if (ingress == null) incoming.add(record) else ingress(record)
                 }
                 if (socket == null) {
@@ -270,39 +271,44 @@ class CandidateRecordReaderTest {
                 peer.outputs(now)
             }
         }
-        for (now in 1L..30L) {
-            turn(now)
-            if (a.confirmations == 1 && b.confirmations == 1) break
-        }
-        for (peer in listOf(a, b)) {
-            assertEquals(1, peer.signed)
-            assertEquals(1, peer.confirmations)
-            assertEquals(4, peer.native.getSnapshot().phase)
-            assertEquals(ProtocolSessionPhase.Authenticating, peer.projection.phase)
-            assertNull(peer.projection.verifiedPeer())
-            peer.admitAllowed = accept
-            val answer = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
-                .putLong(peer.confirmationOperation).put(if (accept) 1 else 0).array()
-            assertEquals(ProtocolSession.OK, peer.native.drive(peer.io.command(10, answer), 31, 1).status)
-        }
-        if (accept) {
-            for (now in 32L..70L) {
+        suspend fun advancePairing() {
+            for (now in 1L..30L) {
                 turn(now)
-                if (a.native.getSnapshot().phase == 6 && b.native.getSnapshot().phase == 6) break
+                if (a.confirmations == 1 && b.confirmations == 1) break
             }
             for (peer in listOf(a, b)) {
-                assertEquals(1, peer.evaluation)
-                assertEquals(1, peer.commits)
-                assertEquals(6, peer.native.getSnapshot().phase)
-                assertEquals(ProtocolSessionPhase.Authenticated, peer.projection.phase)
-                peer.channelAllowed = true
-                val catalog = packet(64) {
-                    putShort(1); blob("community.example"); blob("1"); put(3); put(7); putInt(512)
+                assertEquals(1, peer.signed)
+                assertEquals(1, peer.confirmations)
+                assertEquals(4, peer.native.getSnapshot().phase)
+                assertEquals(ProtocolSessionPhase.Authenticating, peer.projection.phase)
+                assertNull(peer.projection.verifiedPeer())
+                peer.admitAllowed = accept
+                val answer = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                    .putLong(peer.confirmationOperation).put(if (accept) 1 else 0).array()
+                assertEquals(ProtocolSession.OK, peer.native.drive(peer.io.command(10, answer), 31, 1).status)
+            }
+        }
+        if (accept) {
+            suspend fun finishAdmission() {
+                advancePairing()
+                for (now in 32L..70L) {
+                    turn(now)
+                    if (a.native.getSnapshot().phase == 6 && b.native.getSnapshot().phase == 6) break
                 }
-                val catalogCommand = peer.io.command(18, packet(80) {
-                    putLong(1); putShort(catalog.size.toShort()); put(catalog)
-                })
-                assertEquals(0, peer.native.drive(catalogCommand, 71, 1).status)
+                for (peer in listOf(a, b)) {
+                    assertEquals(1, peer.evaluation)
+                    assertEquals(1, peer.commits)
+                    assertEquals(6, peer.native.getSnapshot().phase)
+                    assertEquals(ProtocolSessionPhase.Authenticated, peer.projection.phase)
+                    peer.channelAllowed = true
+                    val catalog = packet(64) {
+                        putShort(1); blob("community.example"); blob("1"); put(3); put(7); putInt(512)
+                    }
+                    val catalogCommand = peer.io.command(18, packet(80) {
+                        putLong(1); putShort(catalog.size.toShort()); put(catalog)
+                    })
+                    assertEquals(0, peer.native.drive(catalogCommand, 71, 1).status)
+                }
             }
             val local = PeerId.parse(HexFormat.of().formatHex(a.identity))
             val remote = PeerId.parse(HexFormat.of().formatHex(b.identity))
@@ -313,6 +319,7 @@ class CandidateRecordReaderTest {
             var wireCloses = 0
             var readerStarts = 0
             var readerStops = 0
+            var managedSends = 0
             var bound: ProtocolSessionBinding? = null
             var withdrawalSubmitted: kotlinx.coroutines.CompletableDeferred<Unit>? = null
             val businessOwner = PluginInstanceId.new()
@@ -330,15 +337,28 @@ class CandidateRecordReaderTest {
             val nativeInput = Channel<ByteArray>(1)
             val scope = CoroutineScope(currentCoroutineContext())
             var physicalReader: Job? = null
+            fun routeOwnedRecords(input: kotlinx.coroutines.flow.Flow<ByteArray>): Job {
+                val reader = ProtocolRecordReader(a.descriptor.deliveryMode, a.descriptor.maximumSendBytes, ::inspect)
+                a.managedIngress = {
+                    physicalInput.send(it)
+                    a.incoming.add(nativeInput.receive())
+                }
+                return scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    reader.read(input).collect { nativeInput.send(it) }
+                }
+            }
             val wire = object : ITransportConnection {
                 override val id = a.connectionId
                 override val descriptor = a.descriptor
                 override var state = TransportConnectionState.Connected
                     private set
-                override suspend fun send(payload: ByteArray) = a.write(payload)
+                override suspend fun send(payload: ByteArray): TransportSendReceipt {
+                    managedSends++
+                    return a.write(payload)
+                }
                 override fun receive() = kotlinx.coroutines.flow.flow {
                     readerStarts++
-                    try { physicalInput.consumeAsFlow().collect { emit(it) } }
+                    try { physicalInput.receiveAsFlow().collect { emit(it) } }
                     finally { readerStops++ }
                 }
                 override suspend fun close() {
@@ -357,20 +377,26 @@ class CandidateRecordReaderTest {
                 override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
                     assertEquals(a.connectionId, binding.connectionId)
                     assertTrue(usage.isActive)
+                    assertEquals(ProtocolSessionPhase.Authenticating, a.projection.phase)
+                    a.provisionalWriter = usage::send
+                    val reader = routeOwnedRecords(usage.receive())
+                    try { finishAdmission() }
+                    finally {
+                        a.managedIngress = null
+                        reader.cancelAndJoin()
+                    }
+                    assertEquals(1, readerStarts)
+                    assertEquals(1, readerStops)
+                    assertTrue(managedSends > 0)
                     return ProtocolAdmissionHandoff.fromNative(usage, protocolOwner, a.projection,
                         { finalUsage ->
                             assertFalse(usage.isActive)
                             assertEquals(a.connectionId, finalUsage.binding.connectionId)
                             bound = finalUsage.binding
                             a.ownership.transfer(finalUsage::send, finalUsage::release)
-                            val reader = ProtocolRecordReader(a.descriptor.deliveryMode, a.descriptor.maximumSendBytes, ::inspect)
-                            physicalReader = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                reader.read(finalUsage.receive()).collect { nativeInput.send(it) }
-                            }
-                            a.finalIngress = {
-                                physicalInput.send(it)
-                                a.incoming.add(nativeInput.receive())
-                            }
+                            a.provisionalWriter = null
+                            assertEquals(readerStarts, readerStops)
+                            physicalReader = routeOwnedRecords(finalUsage.receive())
                             object : IProtocolSessionLease, IProtocolAuthorizationStatus {
                                 override fun getCurrentAuthorizationMode(binding: ProtocolSessionBinding) =
                                     if (binding == finalUsage.binding) a.projection.authorizationMode() else null
@@ -430,7 +456,7 @@ class CandidateRecordReaderTest {
                 assertEquals(ProtocolSessionPhase.Authenticated, session.getSnapshot().phase)
                 assertEquals(if (temporary) null else remote, session.getLongTermPeer())
                 assertEquals(0, provisionalCloses)
-                assertEquals(1, readerStarts)
+                assertEquals(2, readerStarts)
                 for (now in 71L..75L) turn(now)
                 val lease = session.openChannel(businessOwner, businessRequest, requestedChannel, purpose,
                     ChannelFlowDirection.SendOnly, channelScope)
@@ -474,7 +500,7 @@ class CandidateRecordReaderTest {
                 session.close()
                 assertEquals(1, finalCloses)
                 assertEquals(1, wireCloses)
-                assertEquals(1, readerStops)
+                assertEquals(2, readerStops)
             } catch (error: Throwable) {
                 primaryFailure = error
                 throw error
@@ -491,7 +517,10 @@ class CandidateRecordReaderTest {
                 }
             }
         }
-        if (!accept) a.close()
+        if (!accept) {
+            advancePairing()
+            a.close()
+        }
         b.close()
     }
 
