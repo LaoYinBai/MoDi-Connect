@@ -19,6 +19,8 @@ import com.modi.connect.runtime.PluginRuntimeHost
 import com.modi.connect.sessions.ConnectionLeasePool
 import com.modi.connect.sessions.SessionDirectoryPlugin
 import com.modi.connect.sessions.SessionRegistry
+import com.modi.connect.state.NextCoreStateStore
+import com.modi.connect.state.StoredAdmission
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -43,6 +45,8 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
+import java.io.File
+import java.nio.file.Files
 
 class CandidateRecordReaderTest {
     private fun packet(capacity: Int, write: ByteBuffer.() -> Unit): ByteArray =
@@ -78,7 +82,27 @@ class CandidateRecordReaderTest {
     }
 
     private suspend fun handshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>? = null, temporary: Boolean = false) {
-        class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?) {
+        val root = Files.createTempDirectory("modi-candidate-admission-").toFile()
+        try {
+            val left = File(root, "left")
+            val right = File(root, "right")
+            NextCoreStateStore.open(left).use { a ->
+                NextCoreStateStore.open(right).use { b -> runHandshake(accept, sockets, temporary, a, b) }
+            }
+            for (path in listOf(left, right)) {
+                NextCoreStateStore.open(path).use { reopened ->
+                    val state = reopened.getSnapshot()
+                    if (accept && !temporary) assertTrue(state.admissions!!.single().confirmed)
+                    else assertNull(state.admissions)
+                    assertTrue(state.peers.isEmpty())
+                }
+            }
+        } finally { check(root.deleteRecursively()) }
+    }
+
+    private suspend fun runHandshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>?, temporary: Boolean,
+        left: NextCoreStateStore, right: NextCoreStateStore) {
+        class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?, private val store: NextCoreStateStore) {
             val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
             val keyReference = byteArrayOf(id, 1)
             val public = pair.public.encoded.takeLast(32).toByteArray()
@@ -123,6 +147,22 @@ class CandidateRecordReaderTest {
             val admission = ProtocolHostAdmission(io, instance)
             val confirmation = ProtocolHostConfirmation(io)
             val projection = ProtocolHostSessionState(instance)
+            val admissionFlow = ProtocolHostAdmissionFlow(admission, projection, evaluate = { request ->
+                require(admitAllowed && request.entry == 2 && confirmationRequest?.peer == request.remotePeer.toProtocolPeerId())
+                ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 })
+            }, stage = ::stageAdmission)
+
+            private fun stageAdmission(request: ProtocolHostAdmission.Request): () -> Unit {
+                check(!temporary)
+                val grant = checkNotNull(request.prepared)
+                val hex = HexFormat.of()
+                val pending = store.stageLongTermAdmission(StoredAdmission(hex.formatHex(instance), hex.formatHex(request.logicalSession),
+                    hex.formatHex(identity), hex.formatHex(request.remotePeer), request.identityAlgorithm, hex.formatHex(request.publicKey),
+                    hex.formatHex(request.bindingDigest), hex.formatHex(request.mechanismDigest), hex.formatHex(grant.authorization),
+                    grant.revision, grant.deadlineUs.toULong().toString(16).padStart(16, '0'), hex.formatHex(grant.permissionDigest), false))
+                assertFalse(store.getSnapshot().admissions!!.single().confirmed)
+                return { store.confirmLongTermAdmission(pending) }
+            }
             val native = ProtocolSession.create(ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).apply {
                 putShort(1); put(role); put(2); put(if (temporary) 2 else 1); put(identity); put(0)
                 put(ByteArray(16) { 9 }); put(instance)
@@ -195,13 +235,13 @@ class CandidateRecordReaderTest {
                                 check(runCatching { admission.approve(request, changed, now) }.isFailure)
                                 check(runCatching { admission.approve(request, prepared, request.deadlineUs) }.isFailure)
                             }
-                            val receipt = admission.approve(request, prepared ?: ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 }), now)
-                            if (prepared == null) ProtocolHostReceipt(receipt) else {
-                                pendingCommitReceipt = receipt
-                                ProtocolHostReceipt(receipt) {
+                            val receipt = admissionFlow.complete(output, now)
+                            if (prepared == null) receipt else {
+                                pendingCommitReceipt = receipt.command
+                                ProtocolHostReceipt(receipt.command) {
                                     check(commitBackpressure >= 2)
                                     pendingCommitReceipt = null
-                                    projection.acceptHostCommit(request)
+                                    receipt.accepted?.invoke()
                                     commits++
                                 }
                             }
@@ -261,8 +301,8 @@ class CandidateRecordReaderTest {
                 native.close()
             }
         }
-        val a = Peer(41, 0, sockets?.first)
-        val b = Peer(42, 1, sockets?.second)
+        val a = Peer(41, 0, sockets?.first, left)
+        val b = Peer(42, 1, sockets?.second, right)
         for (peer in listOf(a, b)) assertEquals(ProtocolSession.OK, peer.native.drive(peer.path(), 0, 1).status)
         suspend fun turn(now: Long) {
             for ((peer, other) in listOf(a to b, b to a)) {

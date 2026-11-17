@@ -75,6 +75,7 @@ providers.gradleProperty("modiProtocolCandidateRoot").orNull?.let { path ->
     }
     dependencies.add("testImplementation", files(jar))
     dependencies.add("testImplementation", project(":core-sessions"))
+    dependencies.add("testImplementation", project(":core-state"))
     kotlin.sourceSets.test { kotlin.srcDir("src/candidateTest/kotlin") }
     tasks.named<Test>("test") {
         dependsOn(checkCandidate)

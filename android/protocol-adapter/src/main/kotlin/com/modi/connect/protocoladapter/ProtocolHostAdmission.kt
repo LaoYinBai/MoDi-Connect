@@ -24,13 +24,13 @@ internal class ProtocolHostAdmission(private val io: ProtocolHostIo, instance: B
     class Request internal constructor(
         internal val owner: ProtocolHostAdmission,
         internal val operation: Long,
-        val logicalSession: ByteArray,
+        private val logical: ByteArray,
         private val peer: ByteArray,
         val identityAlgorithm: Int,
-        val publicKey: ByteArray,
+        private val key: ByteArray,
         val entry: Int,
         val mode: Int,
-        val bindingDigest: ByteArray,
+        private val binding: ByteArray,
         private val proof: ByteArray,
         val deadlineUs: Long,
         private val grant: ProtocolHostGrant?,
@@ -39,6 +39,9 @@ internal class ProtocolHostAdmission(private val io: ProtocolHostIo, instance: B
             permissionDigest = grant.permissionDigest.copyOf())
         val mechanismDigest get() = proof.copyOf()
         val remotePeer get() = peer.copyOf()
+        val logicalSession get() = logical.copyOf()
+        val publicKey get() = key.copyOf()
+        val bindingDigest get() = binding.copyOf()
     }
 
     fun read(output: ByteArray): Request {

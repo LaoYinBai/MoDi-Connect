@@ -7,11 +7,13 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MoDi.App.Contracts/MoDi.App.Contracts.csproj" />
+    <ProjectReference Include="../MoDi.State/MoDi.State.csproj" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordReader.cs" Link="ProtocolRecordReader.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordRoutes.cs" Link="ProtocolRecordRoutes.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostIo.cs" Link="ProtocolHostIo.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostEntropy.cs" Link="ProtocolHostEntropy.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostAdmission.cs" Link="ProtocolHostAdmission.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostAdmissionFlow.cs" Link="ProtocolHostAdmissionFlow.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostConfirmation.cs" Link="ProtocolHostConfirmation.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSessionState.cs" Link="ProtocolHostSessionState.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSignature.cs" Link="ProtocolHostSignature.cs" />

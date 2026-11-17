@@ -4,6 +4,7 @@ using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
 using MoDi.App.Contracts.Transports;
+using MoDi.State;
 using Xunit;
 using Candidate = MoDi.Protocol;
 
@@ -15,8 +16,28 @@ public sealed partial class CandidateRecordReaderTests
     public async Task Candidate_host_drives_both_identities_through_local_confirmation_and_exact_admission()
     {
         Assert.True(Verified.Value);
-        var a = new AdmissionPeer(81, 0);
-        var b = new AdmissionPeer(82, 1);
+        DirectoryInfo root = Directory.CreateTempSubdirectory("modi-candidate-admission-");
+        try
+        {
+            string left = Path.Combine(root.FullName, "left");
+            string right = Path.Combine(root.FullName, "right");
+            using (var a = NextCoreStateStore.Open(left))
+            using (var b = NextCoreStateStore.Open(right))
+                await DriveAdmissionAsync(a, b);
+            foreach (string path in new[] { left, right })
+            {
+                using var reopened = NextCoreStateStore.Open(path);
+                Assert.True(Assert.Single(reopened.GetSnapshot().Admissions!).Confirmed);
+                Assert.Empty(reopened.GetSnapshot().Peers);
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private static async Task DriveAdmissionAsync(NextCoreStateStore left, NextCoreStateStore right)
+    {
+        var a = new AdmissionPeer(81, 0, left);
+        var b = new AdmissionPeer(82, 1, right);
         await a.StartAsync();
         await b.StartAsync();
         ulong now = 1;
@@ -53,7 +74,7 @@ public sealed partial class CandidateRecordReaderTests
         private readonly ProtocolHostIo _io;
         private readonly ProtocolHostDriver _driver;
         private readonly ProtocolHostConfirmation _confirmation;
-        private readonly ProtocolHostAdmission _admission;
+        private readonly ProtocolHostAdmissionFlow _admission;
         private readonly Candidate.ProtocolSession _native;
         private readonly byte[] _instance;
         private ulong _now;
@@ -62,8 +83,9 @@ public sealed partial class CandidateRecordReaderTests
         internal ProtocolHostConfirmation.Request? Consent { get; private set; }
         internal int Commits { get; private set; }
         private int _releases;
+        private bool _consented;
 
-        internal AdmissionPeer(byte id, byte role)
+        internal AdmissionPeer(byte id, byte role, NextCoreStateStore store)
         {
             _instance = Enumerable.Repeat(id, 16).ToArray();
             var publicKey = SignFixture(id, null);
@@ -94,7 +116,27 @@ public sealed partial class CandidateRecordReaderTests
                 return Task.FromResult(new TransportSendReceipt(bytes.Length));
             }, _ => { _releases++; return Task.CompletedTask; });
             State = new(_instance);
-            _admission = new(_io, _instance);
+            _admission = new(new(_io, _instance), State, request =>
+                _consented && request.Entry == 2 && Consent?.Peer.Value == Convert.ToHexStringLower(request.RemotePeer.Span)
+                    ? new(_instance, 2, ulong.MaxValue, new byte[32])
+                    : null,
+                request =>
+                {
+                    var prepared = request.Prepared!;
+                    var pending = store.StageLongTermAdmission(new(
+                        Convert.ToHexStringLower(_instance), Convert.ToHexStringLower(request.LogicalSession.Span),
+                        Peer.Value, Convert.ToHexStringLower(request.RemotePeer.Span), request.Algorithm,
+                        Convert.ToHexStringLower(request.PublicKey.Span), Convert.ToHexStringLower(request.BindingDigest.Span),
+                        Convert.ToHexStringLower(request.MechanismDigest.Span), Convert.ToHexStringLower(prepared.Authorization),
+                        checked((long)prepared.Revision), prepared.DeadlineUs.ToString("x16"),
+                        Convert.ToHexStringLower(prepared.PermissionDigest), false));
+                    Assert.False(Assert.Single(store.GetSnapshot().Admissions!).Confirmed);
+                    return () =>
+                    {
+                        store.ConfirmLongTermAdmission(pending);
+                        Commits++;
+                    };
+                });
             _confirmation = new(_io);
             var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(SignFixture(id, bytes)));
             _driver = new(_io, signer, _native.TryPoll, (bytes, now) => (int)_native.DriveAsync(bytes, now, 1).Result.Status,
@@ -106,17 +148,7 @@ public sealed partial class CandidateRecordReaderTests
             token.ThrowIfCancellationRequested();
             if (opcode == 4) Consent = _confirmation.Read(output);
             else if (opcode is 7 or 10 or 16) State.Observe(output);
-            else if (opcode == 3)
-            {
-                var request = _admission.Read(output);
-                var prepared = request.Prepared;
-                var bytes = _admission.Approve(request, prepared ?? new(_instance, 2, ulong.MaxValue, new byte[32]), now);
-                return Task.FromResult<ProtocolHostReceipt?>(new(bytes, prepared is null ? null : () =>
-                {
-                    State.AcceptHostCommit(request);
-                    Commits++;
-                }));
-            }
+            else if (opcode == 3) return Task.FromResult<ProtocolHostReceipt?>(_admission.Complete(output, now));
             else throw new InvalidDataException($"Unexpected candidate output {opcode}");
             return Task.FromResult<ProtocolHostReceipt?>(null);
         }
@@ -139,8 +171,11 @@ public sealed partial class CandidateRecordReaderTests
             Assert.False(await _driver.DrainAsync(32, default));
         }
 
-        internal async Task ConfirmAsync(ulong now) => Assert.Equal(Candidate.NativeStatus.Ok,
-            (await _native.DriveAsync(_confirmation.Respond(Consent!, true, now), now, 1)).Status);
+        internal async Task ConfirmAsync(ulong now)
+        {
+            Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(_confirmation.Respond(Consent!, true, now), now, 1)).Status);
+            _consented = true;
+        }
 
         internal async Task StopAsync(ulong now)
         {

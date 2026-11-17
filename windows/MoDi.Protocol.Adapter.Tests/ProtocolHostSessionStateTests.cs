@@ -7,6 +7,47 @@ namespace MoDi.Protocol.Adapter.Tests;
 
 public sealed class ProtocolHostSessionStateTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Joint_ready_waits_for_durable_confirmation(bool writeFails)
+    {
+        byte[] instance = Enumerable.Repeat((byte)5, 16).ToArray();
+        var io = new ProtocolHostIo(instance, 1, 2, (_, _) => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        var state = new ProtocolHostSessionState(instance);
+        int confirmations = 0;
+        state.Observe(io.Command(7, [5, 0, 0]));
+        state.AcceptHostCommit(Prepared(instance, io, instance, 1), () =>
+        {
+            confirmations++;
+            Assert.Null(state.VerifiedPeer);
+            if (writeFails) throw new IOException("Disk unavailable");
+        });
+        state.Observe(io.Command(7, [6, 0, 0]));
+        Assert.Null(state.VerifiedPeer);
+        Assert.Equal(0, confirmations);
+        byte[] path = new byte[45];
+        BinaryPrimitives.WriteUInt32LittleEndian(path, 1);
+        path.AsSpan(4, 16).Fill(3);
+        path.AsSpan(20, 16).Fill(4);
+        BinaryPrimitives.WriteUInt64LittleEndian(path.AsSpan(36), 2);
+        path[44] = 4;
+        if (writeFails)
+        {
+            Assert.Throws<IOException>(() => state.Observe(io.Command(16, path)));
+            Assert.Equal(ProtocolSessionPhase.Failed, state.Phase);
+            Assert.Null(state.VerifiedPeer);
+            Assert.NotNull(state.PrepareWithdrawal(io));
+        }
+        else
+        {
+            state.Observe(io.Command(16, path));
+            state.Observe(io.Command(16, path));
+            Assert.NotNull(state.VerifiedPeer);
+        }
+        Assert.Equal(1, confirmations);
+    }
+
     [Fact]
     public void Native_session_deadline_revokes_authentication_before_cleanup_completes()
     {

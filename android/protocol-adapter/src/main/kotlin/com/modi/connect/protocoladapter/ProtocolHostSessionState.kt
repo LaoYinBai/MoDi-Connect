@@ -21,6 +21,8 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var recovering = false
     private var withdrawn = false
     private var withdrawal: ProtocolHostReceipt? = null
+    private var confirmAdmission: (() -> Unit)? = null
+    private var confirmationFailed = false
     private var lastEvent = 0L
     private val paths = mutableMapOf<Int, ByteArray>()
     private val states = MutableStateFlow(ProtocolSessionPhase.Authenticating)
@@ -33,14 +35,14 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             nativePhase == 10 -> ProtocolSessionPhase.Closed
             withdrawn -> ProtocolSessionPhase.Revoked
             nativePhase == 8 -> ProtocolSessionPhase.Closing
-            nativePhase == 9 || nativePhase == 11 -> ProtocolSessionPhase.Failed
+            confirmationFailed || nativePhase == 9 || nativePhase == 11 -> ProtocolSessionPhase.Failed
             recovering && authorization != null -> ProtocolSessionPhase.Recovering
-            nativePhase == 6 && authorization != null && paths.isNotEmpty() -> ProtocolSessionPhase.Authenticated
+            nativePhase == 6 && authorization != null && paths.isNotEmpty() && confirmAdmission == null -> ProtocolSessionPhase.Authenticated
             else -> ProtocolSessionPhase.Authenticating
         }
 
     @Synchronized
-    fun acceptHostCommit(request: ProtocolHostAdmission.Request) {
+    fun acceptHostCommit(request: ProtocolHostAdmission.Request, confirm: (() -> Unit)? = null) {
         check(!withdrawn && nativePhase in 3..5 && authorization == null)
         require(request.owner.owns(owner)) { "Commit belongs to another native instance" }
         val grant = requireNotNull(request.prepared)
@@ -48,6 +50,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         authorization = grant.authorization.copyOf()
         mode = if (request.mode == 1) ProtocolAuthorizationMode.LongTerm else ProtocolAuthorizationMode.Temporary
         revision = grant.revision
+        confirmAdmission = confirm
         states.value = phase
     }
 
@@ -78,6 +81,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         if (withdrawn || authorization?.contentEquals(id) != true || this.revision != revision) return false
         withdrawn = true
         paths.clear()
+        confirmAdmission = null
         states.value = phase
         return true
     }
@@ -136,8 +140,20 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             }
             else -> throw IOException("Unexpected native state event")
         }
-        if (nativePhase == 6 && paths.isNotEmpty()) recovering = false
         lastEvent = sequence
+        if (nativePhase >= 8) confirmAdmission = null
+        if (nativePhase == 6 && paths.isNotEmpty()) {
+            recovering = false
+            confirmAdmission?.let {
+                try { it() }
+                catch (error: Exception) {
+                    confirmationFailed = true
+                    paths.clear()
+                    states.value = ProtocolSessionPhase.Failed
+                    throw error
+                } finally { confirmAdmission = null }
+            }
+        }
         states.value = phase
     }
 }

@@ -20,6 +20,8 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private bool _recovering;
     private bool _withdrawn;
     private ProtocolHostReceipt? _withdrawal;
+    private Action? _confirmAdmission;
+    private bool _confirmationFailed;
 
     internal ProtocolSessionPhase Phase
     {
@@ -30,15 +32,15 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                 if (_nativePhase == 10) return ProtocolSessionPhase.Closed;
                 if (_withdrawn) return ProtocolSessionPhase.Revoked;
                 if (_nativePhase == 8) return ProtocolSessionPhase.Closing;
-                if (_nativePhase is 9 or 11) return ProtocolSessionPhase.Failed;
+                if (_confirmationFailed || _nativePhase is 9 or 11) return ProtocolSessionPhase.Failed;
                 if (_recovering && _authorization is not null) return ProtocolSessionPhase.Recovering;
-                return _nativePhase == 6 && _authorization is not null && _paths.Count > 0
+                return _nativePhase == 6 && _authorization is not null && _paths.Count > 0 && _confirmAdmission is null
                     ? ProtocolSessionPhase.Authenticated : ProtocolSessionPhase.Authenticating;
             }
         }
     }
 
-    internal void AcceptHostCommit(ProtocolHostAdmission.Request request)
+    internal void AcceptHostCommit(ProtocolHostAdmission.Request request, Action? confirm = null)
     {
         lock (_gate)
         {
@@ -51,6 +53,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             _mode = request.Mode == 1 ? ProtocolAuthorizationMode.LongTerm : ProtocolAuthorizationMode.Temporary;
             _authorization = grant.Authorization;
             _revision = grant.Revision;
+            _confirmAdmission = confirm;
         }
     }
 
@@ -94,6 +97,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                 return false;
             _withdrawn = true;
             _paths.Clear();
+            _confirmAdmission = null;
             return true;
         }
     }
@@ -156,8 +160,21 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                 default:
                     throw new InvalidDataException("Unexpected native state output");
             }
-            if (_nativePhase == 6 && _paths.Count > 0) _recovering = false;
             _lastEvent = sequence;
+            if (_nativePhase >= 8) _confirmAdmission = null;
+            if (_nativePhase == 6 && _paths.Count > 0)
+            {
+                _recovering = false;
+                if (_confirmAdmission is not { } confirm) return;
+                try { confirm(); }
+                catch
+                {
+                    _confirmationFailed = true;
+                    _paths.Clear();
+                    throw;
+                }
+                finally { _confirmAdmission = null; }
+            }
         }
     }
 }
