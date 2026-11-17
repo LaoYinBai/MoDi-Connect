@@ -9,7 +9,7 @@ using Candidate = MoDi.Protocol;
 
 namespace MoDi.Protocol.Adapter.Tests;
 
-public sealed class CandidateRecordReaderTests
+public sealed partial class CandidateRecordReaderTests
 {
     private static readonly Lazy<bool> Verified = new(VerifyCandidate);
 
