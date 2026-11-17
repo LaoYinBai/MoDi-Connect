@@ -18,6 +18,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var mode: ProtocolAuthorizationMode? = null
     private var revision = 0L
     private var nativePhase = 0
+    private var recovering = false
     private var withdrawn = false
     private var withdrawal: ProtocolHostReceipt? = null
     private var lastEvent = 0L
@@ -33,7 +34,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             withdrawn -> ProtocolSessionPhase.Revoked
             nativePhase == 8 -> ProtocolSessionPhase.Closing
             nativePhase == 9 || nativePhase == 11 -> ProtocolSessionPhase.Failed
-            nativePhase == 7 && authorization != null -> ProtocolSessionPhase.Recovering
+            recovering && authorization != null -> ProtocolSessionPhase.Recovering
             nativePhase == 6 && authorization != null && paths.isNotEmpty() -> ProtocolSessionPhase.Authenticated
             else -> ProtocolSessionPhase.Authenticating
         }
@@ -102,6 +103,10 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
                 if (output.size != 35 || value !in 0..11 || nativePhase == 10 ||
                     nativePhase in listOf(8, 9, 11) && value in 0..7
                 ) throw IOException("Invalid native Session phase")
+                if (value == 7 && nativePhase != 7) {
+                    paths.clear()
+                    recovering = true
+                }
                 nativePhase = value
                 if (value >= 8) paths.clear()
             }
@@ -138,6 +143,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             }
             else -> throw IOException("Unexpected native state event")
         }
+        if (nativePhase == 6 && paths.isNotEmpty()) recovering = false
         lastEvent = sequence
         states.value = phase
     }

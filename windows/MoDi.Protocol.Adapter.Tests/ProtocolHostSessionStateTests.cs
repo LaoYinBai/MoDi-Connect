@@ -167,6 +167,34 @@ public sealed class ProtocolHostSessionStateTests
         Assert.Null(state.PrepareWithdrawal(io));
     }
 
+    [Fact]
+    public void Ready_after_recovery_requires_new_schedulable_path_evidence()
+    {
+        byte[] instance = Enumerable.Repeat((byte)5, 16).ToArray();
+        var io = new ProtocolHostIo(instance, 1, 2, (_, _) => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        var state = new ProtocolHostSessionState(instance);
+        state.Observe(io.Command(7, [5, 0, 0]));
+        state.AcceptHostCommit(Prepared(instance, io, instance, 1));
+        state.Observe(io.Command(7, [6, 0, 0]));
+        byte[] path = new byte[45];
+        BinaryPrimitives.WriteUInt32LittleEndian(path, 1);
+        path.AsSpan(4, 16).Fill(3);
+        path.AsSpan(20, 16).Fill(4);
+        BinaryPrimitives.WriteUInt64LittleEndian(path.AsSpan(36), 2);
+        path[44] = 4;
+        state.Observe(io.Command(16, path));
+        Assert.NotNull(state.VerifiedPeer);
+        state.Observe(io.Command(7, [7, 0, 0]));
+        Assert.Equal(ProtocolSessionPhase.Recovering, state.Phase);
+        state.Observe(io.Command(7, [6, 0, 0]));
+        Assert.Equal(ProtocolSessionPhase.Recovering, state.Phase);
+        Assert.Null(state.VerifiedPeer);
+        BinaryPrimitives.WriteUInt32LittleEndian(path, 2);
+        path.AsSpan(4, 16).Fill(8);
+        state.Observe(io.Command(16, path));
+        Assert.NotNull(state.VerifiedPeer);
+    }
+
     private static ProtocolHostAdmission.Request Prepared(byte[] instance, ProtocolHostIo io, byte[] grant, ulong revision)
     {
         byte[] body = new byte[231];

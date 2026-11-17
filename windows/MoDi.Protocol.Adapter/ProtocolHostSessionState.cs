@@ -17,6 +17,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private ulong _revision;
     private ulong _lastEvent;
     private int _nativePhase;
+    private bool _recovering;
     private bool _withdrawn;
     private ProtocolHostReceipt? _withdrawal;
 
@@ -30,7 +31,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                 if (_withdrawn) return ProtocolSessionPhase.Revoked;
                 if (_nativePhase == 8) return ProtocolSessionPhase.Closing;
                 if (_nativePhase is 9 or 11) return ProtocolSessionPhase.Failed;
-                if (_nativePhase == 7 && _authorization is not null) return ProtocolSessionPhase.Recovering;
+                if (_recovering && _authorization is not null) return ProtocolSessionPhase.Recovering;
                 return _nativePhase == 6 && _authorization is not null && _paths.Count > 0
                     ? ProtocolSessionPhase.Authenticated : ProtocolSessionPhase.Authenticating;
             }
@@ -113,6 +114,11 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                     int value = output[32];
                     if (value > 11 || _nativePhase == 10 || (_nativePhase is 8 or 9 or 11 && value < 8))
                         throw new InvalidDataException("Invalid native Session phase");
+                    if (value == 7 && _nativePhase != 7)
+                    {
+                        _paths.Clear();
+                        _recovering = true;
+                    }
                     _nativePhase = value;
                     if (value >= 8) _paths.Clear();
                     break;
@@ -150,6 +156,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                 default:
                     throw new InvalidDataException("Unexpected native state output");
             }
+            if (_nativePhase == 6 && _paths.Count > 0) _recovering = false;
             _lastEvent = sequence;
         }
     }
