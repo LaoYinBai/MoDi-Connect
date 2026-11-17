@@ -102,8 +102,10 @@ class CandidateRecordReaderTest {
             var admitAllowed = false
             var channelAllowed = false
             var channel = 0
+            var channelClosing = false
             var channelClosed = false
-            var sendSettled = false
+            var peerReceived = false
+            var heldRelease: ByteArray? = null
             var delivered = 0
             val business = ByteArray(16) { (id + 10).toByte() }
             val budget = ByteArray(16) { (id + 20).toByte() }
@@ -221,12 +223,13 @@ class CandidateRecordReaderTest {
                         8 -> {
                             val alias = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getInt(32)
                             if (output[36].toInt() == 3) channel = alias
+                            if (output[36].toInt() == 5 && alias == channel) channelClosing = true
                             if (output[36].toInt() == 6 && alias == channel) channelClosed = true
                             null
                         }
                         12 -> {
                             val alias = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getInt(32)
-                            if (alias == channel && output[44].toInt() == 3) sendSettled = true
+                            if (alias == channel && output[44].toInt() == 2) peerReceived = true
                             null
                         }
                         6 -> {
@@ -235,8 +238,10 @@ class CandidateRecordReaderTest {
                             val delivery = reader.read(output)
                             assertArrayEquals("scoped payload".encodeToByteArray(), delivery.message.payload)
                             assertEquals(com.modi.connect.core.channels.ChannelSequence.from(1uL, 64), delivery.message.sequence)
+                            check(heldRelease == null)
+                            heldRelease = reader.release(delivery)
                             delivered++
-                            ProtocolHostReceipt(reader.release(delivery))
+                            null
                         }
                         else -> null
                     }
@@ -433,6 +438,12 @@ class CandidateRecordReaderTest {
                                                 putInt(a.channel); put(a.business); put(2); put(0); putShort(0)
                                             })
                                             assertEquals(0, a.native.drive(close, tick, 1).status)
+                                            settleChannel { a.channelClosing && b.channelClosing }
+                                            assertFalse(a.channelClosed)
+                                            assertFalse(b.channelClosed)
+                                            val receipt = checkNotNull(b.heldRelease)
+                                            assertEquals(0, b.native.drive(receipt, tick, 1).status)
+                                            b.heldRelease = null
                                             settleChannel { a.channelClosed }
                                         }
                                     }
@@ -463,7 +474,7 @@ class CandidateRecordReaderTest {
                 assertEquals(expectedBusiness, lease.ownerId)
                 assertEquals(session.getSnapshot().binding.sessionId, lease.sessionId)
                 lease.send("scoped payload".encodeToByteArray())
-                settleChannel { b.delivered == 1 && a.sendSettled }
+                settleChannel { b.delivered == 1 && a.peerReceived }
                 assertEquals(1, b.delivered)
                 assertEquals(0, a.delivered)
                 if (sockets != null) {
