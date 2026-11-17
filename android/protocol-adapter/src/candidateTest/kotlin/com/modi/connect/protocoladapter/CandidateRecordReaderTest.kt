@@ -102,7 +102,6 @@ class CandidateRecordReaderTest {
             var delivered = 0
             val business = ByteArray(16) { (id + 10).toByte() }
             val budget = ByteArray(16) { (id + 20).toByte() }
-            val opening = ByteArray(16) { 80 }
             suspend fun write(bytes: ByteArray): TransportSendReceipt {
                 if (socket != null) socket.send(DatagramPacket(bytes, bytes.size))
                 outgoing.add(bytes)
@@ -203,20 +202,13 @@ class CandidateRecordReaderTest {
                             projection.observe(output)
                             null
                         }
-                        13 -> {
-                            check(channelAllowed)
-                            val request = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
-                            assertEquals(3, request.getShort(40).toInt())
-                            ProtocolHostReceipt(io.command(20, packet(28) {
-                                putLong(request.getLong(32)); putShort(3); putShort(16); put(opening)
-                            }))
-                        }
                         5 -> {
                             check(channelAllowed)
                             val request = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
                             channel = request.getInt(40)
                             ProtocolHostReceipt(io.command(5, packet(128) {
-                                putLong(request.getLong(32)); putInt(channel); put(opening); put(business); put(1)
+                                // The counted proposal starts at 46, then control ID and channel take 12 bytes.
+                                putLong(request.getLong(32)); putInt(channel); put(output.copyOfRange(58, 74)); put(business); put(1)
                                 put(budget); putLong(1); put(3); put(1); blob("community.test")
                                 putLong(1024); putLong(2048); putShort(0)
                             }))

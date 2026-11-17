@@ -16,6 +16,7 @@ internal class ProtocolHostDriver(
     private val host: suspend (Int, ByteArray, Long) -> ProtocolHostReceipt?,
 ) {
     private val reader = Mutex()
+    private val entropy = ProtocolHostEntropy(io)
     private var pending: ProtocolHostReceipt? = null
 
     suspend fun drain(budget: Int): Boolean = reader.withLock {
@@ -28,6 +29,7 @@ internal class ProtocolHostDriver(
                 pending = when (opcode) {
                     1, 9 -> ProtocolHostReceipt(io.complete(output))
                     2 -> ProtocolHostReceipt(signer.complete(output, now))
+                    13 -> ProtocolHostReceipt(entropy.complete(output, now()))
                     else -> host(opcode, output, now())
                 }
             }

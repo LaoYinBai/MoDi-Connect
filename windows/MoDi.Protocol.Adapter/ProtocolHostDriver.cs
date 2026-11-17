@@ -14,6 +14,7 @@ internal sealed class ProtocolHostDriver(
     Func<ushort, byte[], ulong, CancellationToken, Task<ProtocolHostReceipt?>> host)
 {
     private readonly SemaphoreSlim _reader = new(1, 1);
+    private readonly ProtocolHostEntropy _entropy = new(io);
     private ProtocolHostReceipt? _pending;
 
     internal async Task<bool> DrainAsync(int budget, CancellationToken token)
@@ -34,6 +35,7 @@ internal sealed class ProtocolHostDriver(
                     {
                         1 or 9 => new(await io.CompleteAsync(output, token).ConfigureAwait(false)),
                         2 => new(await signer.CompleteAsync(output, now, token).ConfigureAwait(false)),
+                        13 => new(_entropy.Complete(output, now())),
                         _ => await host(opcode, output, now(), token).ConfigureAwait(false)
                     };
                 }
