@@ -95,7 +95,7 @@ class CandidateRecordReaderTest {
             var receivedDatagrams = 0
                 private set
             var confirmations = 0
-            var confirmationOperation = 0L
+            var confirmationRequest: ProtocolHostConfirmation.Request? = null
             var signed = 0
             var evaluation = 0
             var commits = 0
@@ -121,6 +121,7 @@ class CandidateRecordReaderTest {
                 Signature.getInstance("Ed25519").run { initSign(pair.private); update(bytes); sign() }
             }
             val admission = ProtocolHostAdmission(io, instance)
+            val confirmation = ProtocolHostConfirmation(io)
             val projection = ProtocolHostSessionState(instance)
             val native = ProtocolSession.create(ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).apply {
                 putShort(1); put(role); put(2); put(if (temporary) 2 else 1); put(identity); put(0)
@@ -177,7 +178,7 @@ class CandidateRecordReaderTest {
                     when (opcode) {
                         4 -> {
                             confirmations++
-                            confirmationOperation = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getLong(32)
+                            confirmationRequest = confirmation.read(output)
                             null
                         }
                         3 -> {
@@ -288,10 +289,12 @@ class CandidateRecordReaderTest {
                 assertEquals(ProtocolSessionPhase.Authenticating, peer.projection.phase)
                 assertNull(peer.projection.verifiedPeer())
                 peer.admitAllowed = accept
-                val answer = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
-                    .putLong(peer.confirmationOperation).put(if (accept) 1 else 0).array()
-                assertEquals(ProtocolSession.OK, peer.native.drive(peer.io.command(10, answer), 31, 1).status)
+                val request = checkNotNull(peer.confirmationRequest)
+                assertEquals((if (peer === a) b else a).identity.toProtocolPeerId(), request.peer)
+                val answer = peer.confirmation.respond(request, accept, 31)
+                assertEquals(ProtocolSession.OK, peer.native.drive(answer, 31, 1).status)
             }
+            assertEquals(a.confirmationRequest?.digits, b.confirmationRequest?.digits)
         }
         if (accept) {
             suspend fun finishAdmission() {

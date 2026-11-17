@@ -44,14 +44,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         check(!withdrawn && nativePhase in 3..5 && authorization == null)
         require(request.owner.owns(owner)) { "Commit belongs to another native instance" }
         val grant = requireNotNull(request.prepared)
-        val digits = "0123456789abcdef"
-        peer = PeerId.parse(buildString(64) {
-            for (byte in request.remotePeer) {
-                val value = byte.toInt() and 255
-                append(digits[value ushr 4])
-                append(digits[value and 15])
-            }
-        })
+        peer = request.remotePeer.toProtocolPeerId()
         authorization = grant.authorization.copyOf()
         mode = if (request.mode == 1) ProtocolAuthorizationMode.LongTerm else ProtocolAuthorizationMode.Temporary
         revision = grant.revision
@@ -147,4 +140,16 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         lastEvent = sequence
         states.value = phase
     }
+}
+
+internal fun ByteArray.toProtocolPeerId(): PeerId {
+    require(size == 32)
+    val digits = "0123456789abcdef"
+    return PeerId.parse(buildString(64) {
+        for (byte in this@toProtocolPeerId) {
+            val value = byte.toInt() and 255
+            append(digits[value ushr 4])
+            append(digits[value and 15])
+        }
+    })
 }
