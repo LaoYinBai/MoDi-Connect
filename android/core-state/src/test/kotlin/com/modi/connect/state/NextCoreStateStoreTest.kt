@@ -11,6 +11,51 @@ import java.io.File
 import java.nio.file.Files
 
 class NextCoreStateStoreTest {
+    @Test fun pakeVerifierIsProtectedBoundToTheProfileAndWipedAfterUse() = withRoot { root ->
+        val key = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        fun seal(input: ByteArray): ByteArray {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply { init(javax.crypto.Cipher.ENCRYPT_MODE, key) }
+            return cipher.iv + cipher.doFinal(input)
+        }
+        fun unseal(input: ByteArray): ByteArray = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, input, 0, 12))
+            doFinal(input, 12, input.size - 12)
+        }
+        val registration = "1".repeat(32)
+        val parameters = "5".repeat(64)
+        val attempt = "2".repeat(32)
+        val record = ByteArray(97) { 0x67 }
+        val sourceRoot = File(root, "source")
+        val path = File(sourceRoot, "nextcore2/verifier-$registration.bin")
+        NextCoreStateStore.open(sourceRoot).use { source ->
+            source.storePakeVerifierRecord(registration, parameters, record, ::seal)
+            assertThrows(java.io.IOException::class.java) { source.storePakeVerifierRecord(registration, parameters, record, ::seal) }
+            val ciphertext = path.readBytes()
+            assertTrue((0..ciphertext.size - record.size).none { ciphertext.copyOfRange(it, it + record.size).contentEquals(record) })
+            assertFalse(source.withPakeVerifierRecord(registration, parameters, "3".repeat(32), attempt, 1_001, ::unseal) { error("Unexpected material") })
+            val window = source.beginPakeVerification(registration, 1_000, 1_100, 1)
+            var borrowed = ByteArray(0)
+            assertTrue(source.withPakeVerifierRecord(registration, parameters, window, attempt, 1_001, ::unseal) {
+                assertArrayEquals(record, it)
+                borrowed = it
+            })
+            assertArrayEquals(ByteArray(97), borrowed)
+            assertFalse(source.withPakeVerifierRecord(registration, parameters, window, "4".repeat(32), 1_002, ::unseal) { error("Unexpected material") })
+            val renewed = source.beginPakeVerification(registration, 1_100, 1_200, 1)
+            assertThrows(java.io.IOException::class.java) {
+                source.withPakeVerifierRecord(registration, "6".repeat(64), renewed, "4".repeat(32), 1_101, ::unseal) { error("Unexpected material") }
+            }
+        }
+        val destination = File(root, "other")
+        NextCoreStateStore.open(destination).use { target ->
+            path.copyTo(File(destination, "nextcore2/${path.name}"))
+            val foreign = target.beginPakeVerification(registration, 1_000, 1_100, 1)
+            assertThrows(java.io.IOException::class.java) {
+                target.withPakeVerifierRecord(registration, parameters, foreign, attempt, 1_001, ::unseal) { error("Unexpected material") }
+            }
+        }
+    }
+
     @Test fun pakeBudgetIsScopedToRegistrationAndSurvivesRestart() = withRoot { root ->
         fun id(digit: String) = digit.repeat(32)
         val registration = id("1")

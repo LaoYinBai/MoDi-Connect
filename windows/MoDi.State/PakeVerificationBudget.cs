@@ -40,7 +40,7 @@ internal static class PakeVerificationBudget
         return true;
     }
 
-    private static bool IsId(string? value) => value is { Length: 32 } &&
+    internal static bool IsId(string? value) => value is { Length: 32 } &&
         value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') && value.Any(c => c != '0');
 
     private static Window? Read(string path)

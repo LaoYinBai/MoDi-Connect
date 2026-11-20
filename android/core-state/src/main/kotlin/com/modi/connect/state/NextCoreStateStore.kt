@@ -183,6 +183,31 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
             PakeVerificationBudget.tryReserve(path.parentFile, registration, window, attempt, nowUnixSeconds)
         }
 
+    /** Trusted provisioning only. The verifier comes from the approved PAKE registration provider. */
+    fun storePakeVerifierRecord(registration: String, parametersDigest: String, record: ByteArray,
+        protect: (ByteArray) -> ByteArray): Unit =
+        synchronized(gate) {
+            ensureActive()
+            require(PakeVerificationBudget.isId(registration) && StoredTrustDomain.isFingerprint(parametersDigest)) {
+                "Invalid PAKE registration scope"
+            }
+            ProtectedPakeVerifier.store(pakeVerifierPath(registration), registration, state.localPeer, parametersDigest, record, protect)
+        }
+
+    /** Exposes a borrowed verifier to the trusted native setup caller only after consuming its exact reservation. */
+    fun withPakeVerifierRecord(registration: String, parametersDigest: String, window: String, attempt: String, nowUnixSeconds: Long,
+        unprotect: (ByteArray) -> ByteArray, use: (ByteArray) -> Unit): Boolean = synchronized(gate) {
+        ensureActive()
+        if (!PakeVerificationBudget.isId(registration) || !StoredTrustDomain.isFingerprint(parametersDigest)) return@synchronized false
+        val verifier = pakeVerifierPath(registration)
+        checkNoLinks(verifier)
+        if (!verifier.exists() || !tryReservePakeAttempt(registration, window, attempt, nowUnixSeconds)) return@synchronized false
+        ProtectedPakeVerifier.read(verifier, registration, state.localPeer, parametersDigest, unprotect, use)
+        true
+    }
+
+    private fun pakeVerifierPath(registration: String) = File(path.parentFile, "verifier-$registration.bin")
+
     /** Trusted host only, after authorizing the user's request. A distribution container must protect this snapshot. */
     fun captureTrustConfiguration(): TrustConfigurationSnapshot = synchronized(gate) {
         ensureActive()

@@ -51,7 +51,7 @@ internal object PakeVerificationBudget {
         return true
     }
 
-    private fun isId(value: String) =
+    fun isId(value: String) =
         value.length == 32 && value.all { it in '0'..'9' || it in 'a'..'f' } && value.any { it != '0' }
 
     private fun read(path: File): Window? {

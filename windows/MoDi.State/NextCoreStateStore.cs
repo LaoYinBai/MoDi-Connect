@@ -216,6 +216,40 @@ public sealed class NextCoreStateStore : IDisposable
         }
     }
 
+    /// <summary>Trusted provisioning only. The verifier comes from the approved PAKE registration provider.</summary>
+    public void StorePakeVerifierRecord(string registration, string parametersDigest, ReadOnlySpan<byte> record, Func<byte[], byte[]> protect)
+    {
+        ArgumentNullException.ThrowIfNull(protect);
+        if (!PakeVerificationBudget.IsId(registration) || !StoredTrustDomain.IsFingerprint(parametersDigest))
+            throw new ArgumentException("Invalid PAKE registration scope");
+        lock (_gate)
+        {
+            EnsureActive();
+            ProtectedPakeVerifier.Store(PakeVerifierPath(registration), registration, _state.LocalPeer, parametersDigest, record, protect);
+        }
+    }
+
+    /// <summary>Exposes a borrowed verifier to the trusted native setup caller only after consuming its exact reservation.</summary>
+    public bool WithPakeVerifierRecord(string registration, string parametersDigest, string window, string attempt, long nowUnixSeconds,
+        Func<byte[], byte[]> unprotect, Action<ReadOnlyMemory<byte>> use)
+    {
+        ArgumentNullException.ThrowIfNull(unprotect);
+        ArgumentNullException.ThrowIfNull(use);
+        lock (_gate)
+        {
+            EnsureActive();
+            if (!PakeVerificationBudget.IsId(registration) || !StoredTrustDomain.IsFingerprint(parametersDigest)) return false;
+            string path = PakeVerifierPath(registration);
+            CheckNoLinks(path);
+            if (!File.Exists(path) || !TryReservePakeAttempt(registration, window, attempt, nowUnixSeconds)) return false;
+            ProtectedPakeVerifier.Read(path, registration, _state.LocalPeer, parametersDigest, unprotect, use);
+            return true;
+        }
+    }
+
+    private string PakeVerifierPath(string registration) =>
+        Path.Combine(Path.GetDirectoryName(_path)!, $"verifier-{registration}.bin");
+
     /// <summary>Trusted host only, after authorizing the user's request. A distribution container must protect this snapshot.</summary>
     public TrustConfigurationSnapshot CaptureTrustConfiguration()
     {

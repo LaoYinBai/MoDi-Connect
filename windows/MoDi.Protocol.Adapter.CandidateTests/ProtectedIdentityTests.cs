@@ -11,6 +11,48 @@ namespace MoDi.Protocol.Adapter.Tests;
 public sealed partial class CandidateRecordReaderTests
 {
     [Fact]
+    public void Pake_verifier_is_protected_bound_to_the_profile_and_wiped_after_use()
+    {
+        DirectoryInfo test = Directory.CreateTempSubdirectory("modi-pake-verifier-");
+        try
+        {
+            var directory = Path.Combine(test.FullName, "source");
+            string registration = new('1', 32);
+            string parameters = new('5', 64);
+            string attempt = new('2', 32);
+            byte[] record = Enumerable.Repeat((byte)0x67, 97).ToArray();
+            using var source = NextCoreStateStore.Open(directory);
+            source.StorePakeVerifierRecord(registration, parameters, record, WindowsIdentityProtection.Protect);
+            Assert.Throws<IOException>(() => source.StorePakeVerifierRecord(registration, parameters, record, WindowsIdentityProtection.Protect));
+            string path = Path.Combine(directory, "nextcore2", $"verifier-{registration}.bin");
+            Assert.Equal(-1, File.ReadAllBytes(path).AsSpan().IndexOf(record));
+            Assert.False(source.WithPakeVerifierRecord(registration, parameters, new('3', 32), attempt, 1_001,
+                WindowsIdentityProtection.Unprotect, _ => throw new InvalidOperationException()));
+            string window = source.BeginPakeVerification(registration, 1_000, 1_100, 1);
+            ReadOnlyMemory<byte> borrowed = default;
+            Assert.True(source.WithPakeVerifierRecord(registration, parameters, window, attempt, 1_001, WindowsIdentityProtection.Unprotect, value =>
+            {
+                Assert.True(value.Span.SequenceEqual(record));
+                borrowed = value;
+            }));
+            Assert.Equal(97, borrowed.Length);
+            Assert.Equal(-1, borrowed.Span.IndexOfAnyExcept((byte)0));
+            Assert.False(source.WithPakeVerifierRecord(registration, parameters, window, new('4', 32), 1_002,
+                WindowsIdentityProtection.Unprotect, _ => throw new InvalidOperationException()));
+            string renewed = source.BeginPakeVerification(registration, 1_100, 1_200, 1);
+            Assert.Throws<InvalidDataException>(() => source.WithPakeVerifierRecord(registration, new('6', 64), renewed,
+                new('4', 32), 1_101, WindowsIdentityProtection.Unprotect, _ => throw new InvalidOperationException()));
+            var other = Path.Combine(test.FullName, "other");
+            using var destination = NextCoreStateStore.Open(other);
+            File.Copy(path, Path.Combine(other, "nextcore2", Path.GetFileName(path)));
+            string foreign = destination.BeginPakeVerification(registration, 1_000, 1_100, 1);
+            Assert.Throws<InvalidDataException>(() => destination.WithPakeVerifierRecord(registration, parameters, foreign, attempt, 1_001,
+                WindowsIdentityProtection.Unprotect, _ => throw new InvalidOperationException()));
+        }
+        finally { test.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void Recovery_key_registration_is_separate_revocable_and_never_clones_the_device()
     {
         Assert.True(Verified.Value);
