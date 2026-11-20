@@ -1,12 +1,36 @@
 package com.modi.connect.state
 
 import com.google.gson.JsonParser
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.HexFormat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class TrustEnrollmentVectorTest {
+    @Test fun trustBackupMatchesAnIndependentlySealedFileAndRejectsAnInvalidSignature() {
+        val vector = checkNotNull(javaClass.getResourceAsStream("/nextcore2-trust-backup-vector.json"))
+            .bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
+        val hex = HexFormat.of()
+        fun field(name: String) = vector.get(name).asString
+        fun bytes(name: String) = hex.parseHex(field(name))
+        val root = StoredTrustDomain(field("domain"), field("authority"), field("publicKey"), 1)
+        fun verify(key: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
+            assertArrayEquals(bytes("publicKey"), key)
+            assertEquals(field("signatureMessageHash"), hex.formatHex(MessageDigest.getInstance("SHA-256").digest(message)))
+            return signature.contentEquals(bytes("signature"))
+        }
+
+        val snapshot = TrustConfigurationBackup.open(bytes("valid"), bytes("key"), root, ::verify)
+        assertEquals(4L, snapshot.sourceRevision)
+        assertEquals("备份 ✓", snapshot.peers.single().alias)
+        assertEquals(3L, snapshot.grants.single().revision)
+        assertEquals("33".repeat(32), snapshot.revokedPeers.single())
+        assertThrows(IOException::class.java) { TrustConfigurationBackup.open(bytes("invalidSignature"), bytes("key"), root, ::verify) }
+    }
+
     @Test fun domainAndDelegatedEnrollmentMatchSharedTranscripts() {
         val vector = checkNotNull(javaClass.getResourceAsStream("/nextcore2-trust-enrollment-vector.json"))
             .bufferedReader().use { JsonParser.parseReader(it).asJsonObject }

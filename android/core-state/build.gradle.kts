@@ -10,4 +10,5 @@ dependencies {
 
 tasks.processTestResources {
     from(rootProject.file("../scripts/architecture/nextcore2-trust-enrollment-vector.json"))
+    from(rootProject.file("../scripts/architecture/nextcore2-trust-backup-vector.json"))
 }

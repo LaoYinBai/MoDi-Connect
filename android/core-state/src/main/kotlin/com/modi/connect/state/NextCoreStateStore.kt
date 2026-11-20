@@ -105,6 +105,9 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         fun verifySignature(key: ByteArray, message: ByteArray, signature: ByteArray): Boolean =
             signature.size == 64 && verifyTrustSignature?.invoke(key, message, signature.copyOf()) == true
 
+        fun signBackup(domain: StoredTrustDomain, message: ByteArray): ByteArray =
+            checkNotNull(trustRoot) { "Protected domain authority is unavailable" }.sign(domain.authorityKey(), message)
+
         fun derivePeer(key: ByteArray): String {
             val peer = initialPeerId(key)
             if (peer.size != 32 || peer.all { it == 0.toByte() }) throw IOException("Invalid cryptographic peer identity")
@@ -151,6 +154,17 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         val revocations = state.peers.filter { it.policy == RememberedPeerPolicy.Revoked }.map { it.id }.sorted()
         TrustConfigurationSnapshot(1, state.localPeer, state.revision, domain, Collections.unmodifiableList(peers),
             Collections.unmodifiableList(grants), Collections.unmodifiableList(revocations))
+    }
+
+    fun sealTrustConfigurationBackup(backupKey: ByteArray): ByteArray = synchronized(gate) {
+        val snapshot = captureTrustConfiguration()
+        TrustConfigurationBackup.seal(snapshot, backupKey) { checkNotNull(identity).signBackup(snapshot.domain, it) }
+    }
+
+    fun openTrustConfigurationBackup(file: ByteArray, backupKey: ByteArray): TrustConfigurationSnapshot = synchronized(gate) {
+        ensureActive()
+        val domain = checkNotNull(state.trustDomain) { "No active trust domain to verify" }
+        TrustConfigurationBackup.open(file, backupKey, domain) { key, message, proof -> identity?.verifySignature(key, message, proof) == true }
     }
 
     /** Shows a possible configuration import without granting authority or modifying the profile. */

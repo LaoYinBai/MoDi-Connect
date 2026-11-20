@@ -126,6 +126,10 @@ public sealed class NextCoreStateStore : IDisposable
         internal bool VerifySignature(byte[] key, byte[] message, ReadOnlySpan<byte> signature) =>
             signature.Length == 64 && verifyTrustSignature?.Invoke(key, message, signature.ToArray()) == true;
 
+        internal byte[] SignBackup(StoredTrustDomain domain, byte[] message) =>
+            (trustRoot ?? throw new InvalidOperationException("Protected domain authority is unavailable"))
+                .Sign(Convert.FromHexString(domain.PublicKey), message);
+
         internal string DerivePeer(byte[] key)
         {
             byte[] peer = initialPeerId(key);
@@ -192,6 +196,26 @@ public sealed class NextCoreStateStore : IDisposable
             string[] revocations = _state.Peers.Where(item => item.Policy == RememberedPeerPolicy.Revoked)
                 .Select(item => item.Id).Order(StringComparer.Ordinal).ToArray();
             return new(1, _state.LocalPeer, _state.Revision, domain, Array.AsReadOnly(peers), Array.AsReadOnly(grants), Array.AsReadOnly(revocations));
+        }
+    }
+
+    public byte[] SealTrustConfigurationBackup(ReadOnlySpan<byte> backupKey)
+    {
+        lock (_gate)
+        {
+            var snapshot = CaptureTrustConfiguration();
+            return TrustConfigurationBackup.Seal(snapshot, backupKey, message => _identity!.SignBackup(snapshot.Domain, message));
+        }
+    }
+
+    public TrustConfigurationSnapshot OpenTrustConfigurationBackup(ReadOnlySpan<byte> file, ReadOnlySpan<byte> backupKey)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            var domain = _state.TrustDomain ?? throw new InvalidOperationException("No active trust domain to verify");
+            return TrustConfigurationBackup.Open(file, backupKey, domain,
+                (key, message, proof) => _identity?.VerifySignature(key, message, proof) == true);
         }
     }
 

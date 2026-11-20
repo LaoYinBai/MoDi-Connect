@@ -96,6 +96,36 @@ class CandidateRecordReaderTest {
         handshake(accept = true, revokeLocal = true)
     }
 
+    @Test fun protectedConfigurationBackupChecksKeyBytesAndCurrentDomainBeforePreview() {
+        val test = Files.createTempDirectory("modi-config-backup-").toFile()
+        try {
+            fun open(name: String): NextCoreStateStore {
+                val dir = File(test, name)
+                return NextCoreStateStore.openBound(dir, protectedIdentity(dir), HostIdentityCrypto::initialPeerId,
+                    protectedIdentity(dir, trustDomainRoot = true), HostIdentityCrypto::verify)
+            }
+            open("source").use { source -> open("other").use { other ->
+                val domain = source.createFirstTrustDomain()
+                other.createFirstTrustDomain()
+                val before = source.getSnapshot()
+                val key = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
+                val backup = source.sealTrustConfigurationBackup(key)
+                assertFalse(backup.contentEquals(source.sealTrustConfigurationBackup(key)))
+                val opened = source.openTrustConfigurationBackup(backup, key)
+                assertEquals(domain, opened.domain)
+                assertEquals(before.revision, opened.sourceRevision)
+                assertEquals(TrustImportDisposition.PendingVerification, source.previewTrustConfiguration(opened).disposition)
+                assertThrows(IOException::class.java) { other.openTrustConfigurationBackup(backup, key) }
+                val wrongKey = key.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
+                assertThrows(java.security.GeneralSecurityException::class.java) { source.openTrustConfigurationBackup(backup, wrongKey) }
+                val tampered = backup.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+                assertThrows(java.security.GeneralSecurityException::class.java) { source.openTrustConfigurationBackup(tampered, key) }
+                assertThrows(IOException::class.java) { source.openTrustConfigurationBackup(backup.copyOf(backup.size - 1), key) }
+                assertEquals(before.revision, source.getSnapshot().revision)
+            } }
+        } finally { check(test.deleteRecursively()) }
+    }
+
     @Test fun firstDomainsHaveSeparateAuthorityAndRejectRawEnrollment() {
         val test = Files.createTempDirectory("modi-first-domains-").toFile()
         try {
@@ -204,6 +234,11 @@ class CandidateRecordReaderTest {
                     assertEquals(TrustImportDisposition.ForeignDomain,
                         stateA.previewTrustConfiguration(beforeRevocation.copy(domain = domainB)).disposition)
                     assertEquals(evidence.sourceRevision, stateA.getSnapshot().revision)
+                    val exportKey = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
+                    try {
+                        val restored = stateA.openTrustConfigurationBackup(stateA.sealTrustConfigurationBackup(exportKey), exportKey)
+                        assertEquals(evidence, restored)
+                    } finally { exportKey.fill(0) }
                     stateA.close()
                     NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA, HostIdentityCrypto::verify).use { reopened ->
                         assertEquals(3, reopened.getSnapshot().schemaVersion)

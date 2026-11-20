@@ -9,6 +9,30 @@ namespace MoDi.Runtime.Tests;
 public sealed class TrustEnrollmentVectorTests
 {
     [Fact]
+    public void Trust_backup_matches_an_independently_sealed_file_and_rejects_an_invalid_signature()
+    {
+        using var input = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "nextcore2-trust-backup-vector.json"));
+        using var document = JsonDocument.Parse(input);
+        var vector = document.RootElement;
+        string Field(string name) => vector.GetProperty(name).GetString()!;
+        byte[] Bytes(string name) => Convert.FromHexString(Field(name));
+        var root = new StoredTrustDomain(Field("domain"), Field("authority"), Field("publicKey"), 1);
+        bool Verify(byte[] key, byte[] message, byte[] signature)
+        {
+            Assert.Equal(Bytes("publicKey"), key);
+            Assert.Equal(Field("signatureMessageHash"), Convert.ToHexStringLower(SHA256.HashData(message)));
+            return signature.AsSpan().SequenceEqual(Bytes("signature"));
+        }
+
+        var snapshot = TrustConfigurationBackup.Open(Bytes("valid"), Bytes("key"), root, Verify);
+        Assert.Equal(4, snapshot.SourceRevision);
+        Assert.Equal("备份 ✓", Assert.Single(snapshot.Peers).Alias);
+        Assert.Equal(3, Assert.Single(snapshot.Grants).Revision);
+        Assert.Equal(string.Concat(Enumerable.Repeat("33", 32)), Assert.Single(snapshot.RevokedPeers));
+        Assert.Throws<InvalidDataException>(() => TrustConfigurationBackup.Open(Bytes("invalidSignature"), Bytes("key"), root, Verify));
+    }
+
+    [Fact]
     public void Domain_and_delegated_enrollment_match_the_shared_transcripts()
     {
         using var input = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "nextcore2-trust-enrollment-vector.json"));

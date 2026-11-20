@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="../../scripts/architecture/nextcore2-trust-enrollment-vector.json" Link="nextcore2-trust-enrollment-vector.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../scripts/architecture/nextcore2-trust-backup-vector.json" Link="nextcore2-trust-backup-vector.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../examples/plugins/windows/SamplePlugins.cs" Link="SdkConsumer/SamplePlugins.cs" />
     <ProjectReference Include="../MoDi.Runtime/MoDi.Runtime.csproj" />
     <ProjectReference Include="../MoDi.Peers/MoDi.Peers.csproj" />

@@ -11,6 +11,43 @@ namespace MoDi.Protocol.Adapter.Tests;
 public sealed partial class CandidateRecordReaderTests
 {
     [Fact]
+    public void Protected_configuration_backup_checks_key_bytes_and_current_domain_before_preview()
+    {
+        Assert.True(Verified.Value);
+        DirectoryInfo test = Directory.CreateTempSubdirectory("modi-config-backup-");
+        try
+        {
+            NextCoreStateStore Open(string name)
+            {
+                string path = Path.Combine(test.FullName, name);
+                return NextCoreStateStore.OpenBound(path, OpenIdentity(path),
+                    key => Candidate.HostIdentityCrypto.InitialPeerId(key), OpenIdentity(path, trustDomainRoot: true),
+                    (key, message, signature) => Candidate.HostIdentityCrypto.Verify(key, message, signature));
+            }
+            using var source = Open("source");
+            using var other = Open("other");
+            var domain = source.CreateFirstTrustDomain();
+            other.CreateFirstTrustDomain();
+            var before = source.GetSnapshot();
+            byte[] key = RandomNumberGenerator.GetBytes(32);
+            byte[] backup = source.SealTrustConfigurationBackup(key);
+            Assert.False(backup.AsSpan().SequenceEqual(source.SealTrustConfigurationBackup(key)));
+            var opened = source.OpenTrustConfigurationBackup(backup, key);
+            Assert.Equal(domain, opened.Domain);
+            Assert.Equal(before.Revision, opened.SourceRevision);
+            Assert.Equal(TrustImportDisposition.PendingVerification, source.PreviewTrustConfiguration(opened).Disposition);
+            Assert.Throws<InvalidDataException>(() => other.OpenTrustConfigurationBackup(backup, key));
+            byte[] wrongKey = key.ToArray(); wrongKey[0] ^= 1;
+            Assert.ThrowsAny<CryptographicException>(() => source.OpenTrustConfigurationBackup(backup, wrongKey));
+            byte[] tampered = backup.ToArray(); tampered[^1] ^= 1;
+            Assert.ThrowsAny<CryptographicException>(() => source.OpenTrustConfigurationBackup(tampered, key));
+            Assert.Throws<InvalidDataException>(() => source.OpenTrustConfigurationBackup(backup[..^1], key));
+            Assert.Equal(before.Revision, source.GetSnapshot().Revision);
+        }
+        finally { test.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void Windows_identity_survives_reopen_and_corruption_cannot_reinitialize_it()
     {
         Assert.True(Verified.Value);
@@ -152,6 +189,15 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Equal(remembered.Value, Assert.Single(unverified.BlockedRevokedPeers));
             Assert.Equal(TrustImportDisposition.ForeignDomain, stateA.PreviewTrustConfiguration(beforeRevocation with { Domain = domainB }).Disposition);
             Assert.Equal(evidence.SourceRevision, stateA.GetSnapshot().Revision);
+            byte[] exportKey = RandomNumberGenerator.GetBytes(32);
+            try
+            {
+                var restored = stateA.OpenTrustConfigurationBackup(stateA.SealTrustConfigurationBackup(exportKey), exportKey);
+                Assert.Equal(evidence.Peers.ToArray(), restored.Peers.ToArray());
+                Assert.Equal(evidence.Grants.ToArray(), restored.Grants.ToArray());
+                Assert.Equal(evidence.RevokedPeers.ToArray(), restored.RevokedPeers.ToArray());
+            }
+            finally { CryptographicOperations.ZeroMemory(exportKey); }
             stateA.Dispose();
             using var reopened = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA, Verify);
             Assert.Equal(3, reopened.GetSnapshot().SchemaVersion);
