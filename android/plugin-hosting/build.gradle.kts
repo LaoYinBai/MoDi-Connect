@@ -17,6 +17,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     testOptions { targetSdk = 36 }
     sourceSets.getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/probe-assets"))
+    // The existing device suite exercises the same Keystore wrapper as the application.
+    sourceSets.getByName("androidTest").java.srcDir(rootProject.file("app/src/main/java/com/modi/connect/platform/storage"))
 }
 
 dependencies {
