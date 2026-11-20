@@ -11,6 +11,59 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProtocolHostSessionStateTest {
+    @Test fun pakeVerifierSetupKeepsOneReservedReceiptAcrossBackpressureThenWipesIt() = kotlinx.coroutines.runBlocking {
+        val instance = ByteArray(16) { 5 }
+        val io = ProtocolHostIo(instance, 1, 2, { error("Unexpected send") }, {})
+        val parameters = ByteArray(46).apply { fill(8, 0, 16) }
+        val material = ByteArray(97) { 7 }
+        assertEquals("ProtocolHostReceipt", ProtocolHostReceipt(material, sensitive = true).toString())
+        val request = io.command(14, buffer(114).putLong(21).put(3).put(1)
+            .put(ByteArray(32) { 2 }).put(ByteArray(16) { 8 }).put(ByteArray(32) { 4 }).put(ByteArray(16) { 5 })
+            .putLong(30).array())
+        var reservations = 0
+        val verifier = ProtocolHostPakeVerifier(io, parameters) { scope, digest, use ->
+            reservations++
+            assertEquals("08".repeat(16), scope.registrationId)
+            assertEquals(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(parameters)), digest)
+            use(material)
+            true
+        }
+        assertEquals(43, verifier.complete(request, 30).command.size)
+        assertEquals(0, reservations)
+        val queue = ArrayDeque(listOf(request))
+        val signer = ProtocolHostSignature(io, instance, byteArrayOf(1)) { error("Unexpected sign") }
+        var submissions = 0
+        var borrowed = ByteArray(0)
+        val driver = ProtocolHostDriver(io, signer, { queue.removeFirstOrNull() }, { command, _ ->
+            borrowed = command
+            val frame = ByteBuffer.wrap(command).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(19, frame.getShort(2).toInt())
+            assertEquals(21L, frame.getLong(32))
+            assertArrayEquals(byteArrayOf(3, 148.toByte(), 0, 2, 46, 0), command.copyOfRange(40, 46))
+            assertArrayEquals(material, command.copyOfRange(command.size - material.size, command.size))
+            if (++submissions == 1) 5 else 0
+        }, { 29 }, pakeVerifier = verifier) { _, _, _ -> error("Unexpected host callback") }
+        try {
+            assertTrue(driver.drain(4))
+            assertEquals(1, reservations)
+            assertTrue(7.toByte() in borrowed)
+            assertEquals(false, driver.drain(4))
+            assertEquals(2, submissions)
+            assertEquals(1, reservations)
+            assertTrue(borrowed.all { it == 0.toByte() })
+        } finally { driver.close() }
+        val abandoned = ArrayDeque(listOf(request))
+        val stopped = ProtocolHostDriver(io, signer, { abandoned.removeFirstOrNull() }, { command, _ ->
+            borrowed = command
+            5
+        }, { 29 }, pakeVerifier = verifier) { _, _, _ -> error("Unexpected host callback") }
+        assertTrue(stopped.drain(1))
+        assertTrue(7.toByte() in borrowed)
+        stopped.close()
+        assertTrue(borrowed.all { it == 0.toByte() })
+        assertTrue(runCatching { stopped.drain(1) }.exceptionOrNull() is IllegalStateException)
+    }
+
     @Test fun qrConsumptionReceiptRunsOnlyForTheExactActiveNativeOwner() = kotlinx.coroutines.runBlocking {
         val instance = ByteArray(16) { 5 }
         val io = ProtocolHostIo(instance, 1, 2, { error("Unexpected send") }, {})
@@ -21,7 +74,7 @@ class ProtocolHostSessionStateTest {
         val consent = ProtocolHostQrConsumption(io) { proposal ->
             calls++
             assertEquals("02".repeat(32), proposal.peer.value)
-            assertEquals("03".repeat(16), proposal.invitationId)
+            assertEquals("03".repeat(16), proposal.registrationId)
             assertEquals("04".repeat(32), proposal.bindingDigest)
             assertEquals("05".repeat(16), proposal.attempt)
             true

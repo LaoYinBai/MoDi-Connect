@@ -1,12 +1,22 @@
 package com.modi.connect.protocoladapter
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-internal data class ProtocolHostReceipt(val command: ByteArray, val accepted: (() -> Unit)? = null)
+internal data class ProtocolHostReceipt(val command: ByteArray, val sensitive: Boolean = false, val accepted: (() -> Unit)? = null) {
+    override fun toString() = "ProtocolHostReceipt"
+
+    fun clearSensitiveCommand() {
+        if (sensitive) command.fill(0)
+    }
+}
 
 /** Drains one owner's native output. The caller owns input scheduling, lifecycle and policy. */
 internal class ProtocolHostDriver(
@@ -18,14 +28,17 @@ internal class ProtocolHostDriver(
     private val resolveUsage: (Int, Long) -> ProtocolHostIo? = { _, _ -> null },
     private val beforePoll: () -> ProtocolHostReceipt? = { null },
     private val qrConsumption: ProtocolHostQrConsumption? = null,
+    private val pakeVerifier: ProtocolHostPakeVerifier? = null,
     private val host: suspend (Int, ByteArray, Long) -> ProtocolHostReceipt?,
 ) {
     private val reader = Mutex()
     private val entropy = ProtocolHostEntropy(io)
     private var pending: ProtocolHostReceipt? = null
+    private var closed = false
 
     suspend fun drain(budget: Int): Boolean = reader.withLock {
         require(budget > 0)
+        check(!closed) { "Protocol host driver is closed" }
         for (step in 0 until budget) {
             if (pending == null) pending = beforePoll()
             if (pending == null) {
@@ -36,19 +49,40 @@ internal class ProtocolHostDriver(
                     1, 9 -> ProtocolHostReceipt(completeIo(output))
                     2 -> ProtocolHostReceipt(signer.complete(output, now))
                     13 -> ProtocolHostReceipt(entropy.complete(output, now()))
-                    14 -> if (qrConsumption != null && ProtocolHostQrConsumption.isConsume(output))
-                        qrConsumption.complete(output, now()) else host(opcode, output, now())
+                    14 -> when {
+                        qrConsumption != null && ProtocolHostQrConsumption.isConsume(output) -> qrConsumption.complete(output, now())
+                        pakeVerifier != null && ProtocolHostPakeVerifier.isSetup(output) -> pakeVerifier.complete(output, now())
+                        else -> host(opcode, output, now())
+                    }
                     else -> host(opcode, output, now())
                 }
             }
             val receipt = pending ?: continue
-            val status = submit(receipt.command, now())
+            val status = try {
+                if (receipt.sensitive) currentCoroutineContext().ensureActive()
+                submit(receipt.command, now())
+            } catch (error: Throwable) {
+                if (receipt.sensitive) {
+                    pending = null
+                    receipt.clearSensitiveCommand()
+                }
+                throw error
+            }
             if (status == 5) return@withLock true
             pending = null
+            receipt.clearSensitiveCommand()
             if (status != 0) throw IOException("Native host receipt rejected: status $status")
             receipt.accepted?.invoke()
         }
         true
+    }
+
+    suspend fun close() = withContext(NonCancellable) {
+        reader.withLock {
+            closed = true
+            pending?.clearSensitiveCommand()
+            pending = null
+        }
     }
 
     private suspend fun completeIo(output: ByteArray): ByteArray {

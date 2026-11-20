@@ -6,6 +6,68 @@ namespace MoDi.Protocol.Adapter.Tests;
 public sealed class ProtocolHostConfirmationTests
 {
     [Fact]
+    public async Task Pake_verifier_setup_keeps_one_reserved_receipt_across_backpressure_then_wipes_it()
+    {
+        byte[] instance = Enumerable.Repeat((byte)5, 16).ToArray();
+        var io = new ProtocolHostIo(instance, 1, 2, (_, _) => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        byte[] parameters = new byte[46];
+        parameters.AsSpan(0, 16).Fill(8);
+        byte[] body = new byte[114];
+        BinaryPrimitives.WriteUInt64LittleEndian(body, 21);
+        body[8] = 3; body[9] = 1;
+        body.AsSpan(10, 32).Fill(2);
+        body.AsSpan(42, 16).Fill(8);
+        body.AsSpan(58, 32).Fill(4);
+        body.AsSpan(90, 16).Fill(5);
+        BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(106), 30);
+        byte[] request = io.Command(14, body);
+        byte[] material = Enumerable.Repeat((byte)7, 97).ToArray();
+        Assert.Equal(nameof(ProtocolHostReceipt), new ProtocolHostReceipt(material, Sensitive: true).ToString());
+        int reservations = 0;
+        var verifier = new ProtocolHostPakeVerifier(io, parameters, (scope, digest, use) =>
+        {
+            reservations++;
+            Assert.Equal(string.Concat(Enumerable.Repeat("08", 16)), scope.RegistrationId);
+            Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(parameters)), digest);
+            use(material);
+            return true;
+        });
+        Assert.Equal(43, verifier.Complete(request, 30).Command.Length);
+        Assert.Equal(0, reservations);
+        var queue = new Queue<byte[]>([request]);
+        int submissions = 0;
+        byte[]? borrowed = null;
+        var signer = new ProtocolHostSignature(io, instance, [1], (_, _) => throw new InvalidOperationException());
+        await using var driver = new ProtocolHostDriver(io, signer, () => queue.TryDequeue(out var next) ? next : null,
+            (command, _) =>
+            {
+                borrowed = command;
+                Assert.Equal(19, BinaryPrimitives.ReadUInt16LittleEndian(command.AsSpan(2)));
+                Assert.Equal(21UL, BinaryPrimitives.ReadUInt64LittleEndian(command.AsSpan(32)));
+                Assert.Equal(new byte[] { 3, 148, 0, 2, 46, 0 }, command[40..46]);
+                Assert.Equal(material, command[^material.Length..]);
+                return ++submissions == 1 ? 5 : 0;
+            }, () => 29, (_, _, _, _) => throw new InvalidOperationException(), pakeVerifier: verifier);
+        Assert.True(await driver.DrainAsync(4, default));
+        Assert.Equal(1, reservations);
+        Assert.Contains((byte)7, borrowed!);
+        Assert.False(await driver.DrainAsync(4, default));
+        Assert.Equal(2, submissions);
+        Assert.Equal(1, reservations);
+        Assert.All(borrowed!, value => Assert.Equal(0, value));
+
+        var abandoned = new Queue<byte[]>([request]);
+        await using var stopped = new ProtocolHostDriver(io, signer, () => abandoned.TryDequeue(out var next) ? next : null,
+            (command, _) => { borrowed = command; return 5; }, () => 29, (_, _, _, _) => throw new InvalidOperationException(),
+            pakeVerifier: verifier);
+        Assert.True(await stopped.DrainAsync(1, default));
+        Assert.Contains((byte)7, borrowed!);
+        await stopped.DisposeAsync();
+        Assert.All(borrowed!, value => Assert.Equal(0, value));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => stopped.DrainAsync(1, default));
+    }
+
+    [Fact]
     public async Task Qr_consumption_receipt_runs_only_for_the_exact_active_native_owner()
     {
         byte[] instance = Enumerable.Repeat((byte)5, 16).ToArray();
@@ -25,7 +87,7 @@ public sealed class ProtocolHostConfirmationTests
         {
             calls++;
             Assert.Equal(string.Concat(Enumerable.Repeat("02", 32)), proposal.Peer.Value);
-            Assert.Equal(string.Concat(Enumerable.Repeat("03", 16)), proposal.InvitationId);
+            Assert.Equal(string.Concat(Enumerable.Repeat("03", 16)), proposal.RegistrationId);
             Assert.Equal(string.Concat(Enumerable.Repeat("04", 32)), proposal.BindingDigest);
             Assert.Equal(string.Concat(Enumerable.Repeat("05", 16)), proposal.Attempt);
             return Task.FromResult(true);

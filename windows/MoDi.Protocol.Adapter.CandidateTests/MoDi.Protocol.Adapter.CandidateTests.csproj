@@ -16,6 +16,8 @@
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostAdmissionFlow.cs" Link="ProtocolHostAdmissionFlow.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostConfirmation.cs" Link="ProtocolHostConfirmation.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostQrConsumption.cs" Link="ProtocolHostQrConsumption.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostPairingMaterial.cs" Link="ProtocolHostPairingMaterial.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostPakeVerifier.cs" Link="ProtocolHostPakeVerifier.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSessionState.cs" Link="ProtocolHostSessionState.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSignature.cs" Link="ProtocolHostSignature.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostDriver.cs" Link="ProtocolHostDriver.cs" />
@@ -24,6 +26,7 @@
     <None Include="$(MoDiProtocolCandidateRoot)/nuget-extracted/runtimes/win-x64/native/modi_protocol.dll"
         Link="modi_protocol.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(MoDiProtocolCandidateRoot)/lifecycle.json" Link="lifecycle.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../scripts/architecture/nextcore2-pake-verifier-vector.json" Link="pake-verifier-vector.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(MoDiProtocolCandidateRoot)/candidate/manifest.json" Link="candidate-manifest.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(MoDiProtocolCandidateRoot)/candidate/MoDi.Protocol.0.2.0-alpha.1.nupkg"
         Link="MoDi.Protocol.0.2.0-alpha.1.nupkg" CopyToOutputDirectory="PreserveNewest" />

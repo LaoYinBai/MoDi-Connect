@@ -54,6 +54,7 @@ tasks.named("compileKotlin") { dependsOn(generateApprovedMetadata) }
 providers.gradleProperty("modiProtocolCandidateRoot").orNull?.let { path ->
     val candidate = file(path)
     val vector = candidate.resolve("lifecycle.json")
+    val pakeVector = rootProject.file("../scripts/architecture/nextcore2-pake-verifier-vector.json")
     val jvm = candidate.resolve("jvm")
     val jar = jvm.resolve("modi-protocol-jvm-0.2.0-alpha.1.jar")
     val native = listOf(jvm.resolve("modi_protocol.dll"), jvm.resolve("modi_protocol_jni.dll"))
@@ -79,12 +80,17 @@ providers.gradleProperty("modiProtocolCandidateRoot").orNull?.let { path ->
     kotlin.sourceSets.test { kotlin.srcDir("src/candidateTest/kotlin") }
     tasks.named<Test>("test") {
         dependsOn(checkCandidate)
-        inputs.files(vector, jar, native, manifest)
+        inputs.files(vector, jar, native, manifest, pakeVector)
         systemProperty("java.library.path", jvm.absolutePath)
         doFirst {
             val vectors = groovy.json.JsonSlurper().parse(vector) as Map<*, *>
             listOf("framingRecordHex", "createHex", "stopHex").forEach {
                 systemProperty("modi.protocol.candidate.$it", vectors[it] as String)
+            }
+            val pake = groovy.json.JsonSlurper().parse(pakeVector) as Map<*, *>
+            check(pake["schemaVersion"] == 1 && pake["synthetic"] == true)
+            listOf("parametersHex", "verifierHex", "passwordHex").forEach {
+                systemProperty("modi.protocol.candidate.$it", pake[it] as String)
             }
         }
     }
