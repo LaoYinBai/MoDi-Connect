@@ -16,6 +16,7 @@ data class StoredAdmission(
     val permissionDigest: String,
     val confirmed: Boolean,
     val issuerPeer: String? = null,
+    val recoveryRevision: Long? = null,
 ) {
     internal fun isValid() = instance.isHex(32) && logicalSession.isHex(32) &&
         localPeer.isHex(64) && remotePeer.isHex(64) && localPeer != remotePeer &&
@@ -24,7 +25,8 @@ data class StoredAdmission(
         bindingDigest.isHex(64) && mechanismDigest.isHex(64) &&
         authorization.isHex(32) && grantRevision > 0 && grantDeadline.isHex(16) &&
         permissionDigest.isHex(64, allowZero = true) &&
-        (issuerPeer == null || issuerPeer != localPeer && issuerPeer != remotePeer && issuerPeer.isHex(64))
+        (issuerPeer == null || issuerPeer != localPeer && issuerPeer != remotePeer && issuerPeer.isHex(64)) &&
+        (recoveryRevision == null || recoveryRevision > 0 && issuerPeer == null)
 
     private fun String.isHex(count: Int, allowZero: Boolean = false) =
         length == count && all { it in '0'..'9' || it in 'a'..'f' } && (allowZero || any { it != '0' })

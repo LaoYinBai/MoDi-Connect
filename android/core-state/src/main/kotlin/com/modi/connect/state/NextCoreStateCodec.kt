@@ -38,6 +38,7 @@ internal object NextCoreStateCodec {
                             addProperty("permissionDigest", item.permissionDigest)
                             addProperty("confirmed", item.confirmed)
                             item.issuerPeer?.let { addProperty("issuerPeer", it) }
+                            item.recoveryRevision?.let { addProperty("recoveryRevision", it) }
                         })
                     }
                 })
@@ -102,7 +103,7 @@ internal object NextCoreStateCodec {
         } }
         val admissions = root.getAsJsonArray("admissions")?.map { value ->
             val item = value.asJsonObject
-            val optional = if (item.has("issuerPeer")) arrayOf("issuerPeer") else emptyArray()
+            val optional = listOf("issuerPeer", "recoveryRevision").filter(item::has).toTypedArray()
             item.keys("instance", "logicalSession", "localPeer", "remotePeer", "identityAlgorithm", "publicKey",
                 "bindingDigest", "mechanismDigest", "authorization", "grantRevision", "grantDeadline", "permissionDigest", "confirmed", *optional)
             require(item["confirmed"].asJsonPrimitive.isBoolean)
@@ -110,7 +111,8 @@ internal object NextCoreStateCodec {
                 item.string("remotePeer"), item.number("identityAlgorithm").toInt(), item.string("publicKey"),
                 item.string("bindingDigest"), item.string("mechanismDigest"), item.string("authorization"),
                 item.number("grantRevision").toLong(), item.string("grantDeadline"), item.string("permissionDigest"),
-                item["confirmed"].asBoolean, if (item.has("issuerPeer")) item.string("issuerPeer") else null)
+                item["confirmed"].asBoolean, if (item.has("issuerPeer")) item.string("issuerPeer") else null,
+                if (item.has("recoveryRevision")) item.number("recoveryRevision").toLong() else null)
         }
         val domain = root.getAsJsonObject("trustDomain")?.let { item ->
             item.keys("id", "authorityPeer", "publicKey", "rootRevision")

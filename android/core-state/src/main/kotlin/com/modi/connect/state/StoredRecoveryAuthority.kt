@@ -26,5 +26,10 @@ data class StoredRecoveryAuthority(val revision: Long, val publicKey: String?, v
         fun decode(hex: String) = ByteArray(hex.length / 2) { index ->
             hex.substring(index * 2, index * 2 + 2).toInt(16).toByte()
         }
+
+        fun enrollmentMessage(domain: StoredTrustDomain, admission: StoredAdmission, revision: Long): ByteArray =
+            "MoDi.NextCore2.RecoveryEnrollment.1".encodeToByteArray() +
+                ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(revision).array() +
+                domain.enrollmentMessage(admission)
     }
 }

@@ -21,5 +21,6 @@
   "recoveryKeyByte": "ce",
   "recoveryPossessionSha256": "5a802554fbf7586beda68e202699c0c9e72b53230794aa9161ba58ef1be24e50",
   "recoveryRegistrationSha256": "c9be6197e50aca5426e879fbd789cc392439c29f61daf9b22bb73906bdc819b5",
-  "recoveryRevocationSha256": "5c5ce28c2b7afa7888b41ccdb0c5bfb9a41f7881b590f97297a624852f8aae45"
+  "recoveryRevocationSha256": "5c5ce28c2b7afa7888b41ccdb0c5bfb9a41f7881b590f97297a624852f8aae45",
+  "recoveryEnrollmentSha256": "66b351c97efa64fa0207f130a21a0430e78c0e6d4ac955b37706681b8c343692"
 }

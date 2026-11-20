@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json.Serialization;
 
 namespace MoDi.State;
@@ -24,5 +25,12 @@ public sealed record StoredRecoveryAuthority(
         if (publicKey is not null) writer.Write(Convert.FromHexString(publicKey));
         if (stateRevision is { } current) writer.Write(current);
         return output.ToArray();
+    }
+
+    internal static byte[] EnrollmentMessage(StoredTrustDomain domain, StoredAdmission admission, long revision)
+    {
+        Span<byte> epoch = stackalloc byte[8];
+        BinaryPrimitives.WriteInt64LittleEndian(epoch, revision);
+        return [.. "MoDi.NextCore2.RecoveryEnrollment.1"u8, .. epoch, .. domain.EnrollmentMessage(admission)];
     }
 }

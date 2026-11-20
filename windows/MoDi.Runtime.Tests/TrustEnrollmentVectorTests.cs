@@ -57,5 +57,6 @@ public sealed class TrustEnrollmentVectorTests
         Expect("recoveryPossessionSha256", StoredRecoveryAuthority.Message(domain, admission.LocalPeer, 1, recovery, 19));
         Expect("recoveryRegistrationSha256", StoredRecoveryAuthority.Message(domain, admission.LocalPeer, 1, recovery));
         Expect("recoveryRevocationSha256", StoredRecoveryAuthority.Message(domain, admission.LocalPeer, 2, null));
+        Expect("recoveryEnrollmentSha256", StoredRecoveryAuthority.EnrollmentMessage(domain, admission, 3));
     }
 }

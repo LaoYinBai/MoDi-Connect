@@ -173,7 +173,28 @@ class CandidateRecordReaderTest {
                 assertThrows(IllegalStateException::class.java) { owner.registerRecoveryKey(key, invalid) }
                 assertEquals(1L, owner.registerRecoveryKey(key, proof).revision)
                 assertThrows(IllegalStateException::class.java) { owner.registerRecoveryKey(key, proof) }
+                val hex = HexFormat.of()
+                val localPeer = owner.getSnapshot().localPeer
+                val peerKey = protectedIdentity(File(profile, "new-device")).initialize()
+                val admission = StoredAdmission("01".repeat(16), "02".repeat(16), localPeer,
+                    hex.formatHex(HostIdentityCrypto.initialPeerId(peerKey)), 1, hex.formatHex(peerKey),
+                    "03".repeat(32), "04".repeat(32), "05".repeat(16), 1, "f".repeat(16), "06".repeat(32), false)
+                val recoveryProof = HostIdentityCrypto.sign(seed, owner.getRecoveryEnrollmentMessage(admission))
+                assertThrows(IllegalStateException::class.java) {
+                    owner.stageRecoveredDomainAdmission(admission.copy(permissionDigest = "07".repeat(32)), recoveryProof)
+                }
+                val staged = owner.stageRecoveredDomainAdmission(admission, recoveryProof)
+                assertTrue(staged === owner.stageRecoveredDomainAdmission(admission, recoveryProof))
+                assertFalse(owner.isCurrentConfirmedAdmission(staged))
+                val next = admission.copy(instance = "07".repeat(16), authorization = "08".repeat(16), grantRevision = 2)
+                val accepted = owner.stageRecoveredDomainAdmission(next,
+                    HostIdentityCrypto.sign(seed, owner.getRecoveryEnrollmentMessage(next)))
+                owner.confirmLongTermAdmission(accepted)
+                assertTrue(owner.isCurrentConfirmedAdmission(accepted))
                 owner.revokeRecoveryKey(1)
+                assertThrows(IllegalStateException::class.java) { owner.confirmLongTermAdmission(staged) }
+                assertThrows(IllegalStateException::class.java) { owner.stageRecoveredDomainAdmission(admission, recoveryProof) }
+                assertTrue(owner.isCurrentConfirmedAdmission(accepted))
                 assertThrows(IllegalStateException::class.java) { owner.registerRecoveryKey(key, proof) }
                 assertThrows(IllegalStateException::class.java) { owner.revokeRecoveryKey(1) }
                 owner.getSnapshot().localPeer
@@ -182,7 +203,7 @@ class CandidateRecordReaderTest {
                 assertEquals(originalPeer, reopened.getSnapshot().localPeer)
                 assertNull(reopened.getSnapshot().recoveryAuthority!!.publicKey)
                 assertEquals(2L, reopened.getSnapshot().recoveryAuthority!!.revision)
-                assertTrue(reopened.getSnapshot().admissions!!.isEmpty())
+                assertEquals("07".repeat(16), reopened.getSnapshot().admissions!!.single().instance)
             }
             val file = File(profile, "nextcore2/state.json")
             val original = file.readText()

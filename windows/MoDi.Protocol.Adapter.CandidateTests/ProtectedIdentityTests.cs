@@ -36,7 +36,26 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Throws<InvalidOperationException>(() => owner.RegisterRecoveryKey(key, invalid));
             Assert.Equal(1, owner.RegisterRecoveryKey(key, proof).Revision);
             Assert.Throws<InvalidOperationException>(() => owner.RegisterRecoveryKey(key, proof));
+
+            byte[] peerKey = OpenIdentity(Path.Combine(profile.FullName, "new-device")).Initialize();
+            string Hex(byte value, int count) => Convert.ToHexStringLower(Enumerable.Repeat(value, count).ToArray());
+            var admission = new StoredAdmission(Hex(1, 16), Hex(2, 16), originalPeer,
+                Convert.ToHexStringLower(Candidate.HostIdentityCrypto.InitialPeerId(peerKey)), 1,
+                Convert.ToHexStringLower(peerKey), Hex(3, 32), Hex(4, 32), Hex(5, 16), 1, new('f', 16), Hex(6, 32), false);
+            var recoveryProof = Candidate.HostIdentityCrypto.Sign(seed, owner.GetRecoveryEnrollmentMessage(admission));
+            Assert.Throws<InvalidOperationException>(() => owner.StageRecoveredDomainAdmission(
+                admission with { PermissionDigest = Hex(7, 32) }, recoveryProof));
+            var staged = owner.StageRecoveredDomainAdmission(admission, recoveryProof);
+            Assert.Same(staged, owner.StageRecoveredDomainAdmission(admission, recoveryProof));
+            Assert.False(owner.IsCurrentConfirmedAdmission(staged));
+            var next = admission with { Instance = Hex(7, 16), Authorization = Hex(8, 16), GrantRevision = 2 };
+            var accepted = owner.StageRecoveredDomainAdmission(next, Candidate.HostIdentityCrypto.Sign(seed, owner.GetRecoveryEnrollmentMessage(next)));
+            owner.ConfirmLongTermAdmission(accepted);
+            Assert.True(owner.IsCurrentConfirmedAdmission(accepted));
             owner.RevokeRecoveryKey(1);
+            Assert.Throws<InvalidOperationException>(() => owner.ConfirmLongTermAdmission(staged));
+            Assert.Throws<InvalidOperationException>(() => owner.StageRecoveredDomainAdmission(admission, recoveryProof));
+            Assert.True(owner.IsCurrentConfirmedAdmission(accepted));
             Assert.Throws<InvalidOperationException>(() => owner.RegisterRecoveryKey(key, proof));
             Assert.Throws<InvalidOperationException>(() => owner.RevokeRecoveryKey(1));
             var revoked = owner.GetSnapshot().RecoveryAuthority!;
@@ -51,7 +70,8 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Equal(originalPeer, reopened.GetSnapshot().LocalPeer);
             Assert.Null(reopened.GetSnapshot().RecoveryAuthority!.PublicKey);
             Assert.Equal(2, reopened.GetSnapshot().RecoveryAuthority!.Revision);
-            Assert.Empty(reopened.GetSnapshot().Admissions!);
+            Assert.Equal(next.Instance, Assert.Single(reopened.GetSnapshot().Admissions!).Instance);
+            Assert.False(reopened.IsCurrentConfirmedAdmission(accepted));
         }
         finally { CryptographicOperations.ZeroMemory(seed); profile.Delete(recursive: true); }
     }

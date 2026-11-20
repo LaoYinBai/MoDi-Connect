@@ -270,8 +270,35 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         val signature = localIdentity.signTrustRecord(domain, StoredRecoveryAuthority.message(domain, state.localPeer, revision, key))
             .joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
         val recovery = StoredRecoveryAuthority(revision, key, signature)
-        commit(state.copy(schemaVersion = 5, recoveryAuthority = recovery))
+        commit(state.copy(schemaVersion = 5, recoveryAuthority = recovery,
+            admissions = checkNotNull(state.admissions).filter { it.recoveryRevision == null || it.confirmed }))
+        liveAdmissions.entries.removeAll { it.value.admission.recoveryRevision != null && !it.value.confirmed }
         return recovery
+    }
+
+    /** Trusted host only, for an exact prepared native admission after explicit recovery consent. */
+    fun getRecoveryEnrollmentMessage(admission: StoredAdmission): ByteArray = synchronized(gate) {
+        val (domain, _, recovery) = activeRecoveryAuthority(admission)
+        StoredRecoveryAuthority.enrollmentMessage(domain, admission, recovery.revision)
+    }
+
+    fun stageRecoveredDomainAdmission(admission: StoredAdmission, proof: ByteArray): AdmissionJournalEntry = synchronized(gate) {
+        val (domain, localIdentity, recovery) = activeRecoveryAuthority(admission)
+        check(localIdentity.verifySignature(StoredRecoveryAuthority.decode(checkNotNull(recovery.publicKey)),
+            StoredRecoveryAuthority.enrollmentMessage(domain, admission, recovery.revision), proof)) {
+            "Current recovery proof was not accepted"
+        }
+        stageAdmission(admission.copy(recoveryRevision = recovery.revision))
+    }
+
+    private fun activeRecoveryAuthority(admission: StoredAdmission): Triple<StoredTrustDomain, BoundIdentity, StoredRecoveryAuthority> {
+        val (domain, localIdentity) = recoveryOwner()
+        validatePreparedAdmission(admission)
+        val recovery = state.recoveryAuthority
+        check(recovery?.publicKey != null && recovery.publicKey != admission.publicKey) {
+            "Recovery requires an active credential separate from the new identity"
+        }
+        return Triple(domain, localIdentity, recovery)
     }
 
 
@@ -331,12 +358,14 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         val publicKey = issuerKey.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
         check(peer != admission.remotePeer && peer != state.trustDomain?.authorityPeer) { "Delegation requires a separate directly authorized issuer" }
         return checkNotNull(liveAdmissions.values.firstOrNull { entry ->
-            entry.confirmed && entry.issuer == null && entry.admission.remotePeer == peer && entry.admission.publicKey == publicKey
+            entry.confirmed && entry.issuer == null && entry.admission.recoveryRevision == null &&
+                entry.admission.remotePeer == peer && entry.admission.publicKey == publicKey
         }) { "Domain issuer has no current directly authorized admission" }
     }
 
     private fun validatePreparedAdmission(admission: StoredAdmission) {
-        require(!admission.confirmed && admission.issuerPeer == null && admission.isValid() && identity?.matches(admission, state.localPeer) != false) {
+        require(!admission.confirmed && admission.issuerPeer == null && admission.recoveryRevision == null &&
+            admission.isValid() && identity?.matches(admission, state.localPeer) != false) {
             "Invalid prepared admission"
         }
         check(state.peers.none { it.id == admission.remotePeer && it.policy == RememberedPeerPolicy.Revoked }) {
@@ -488,8 +517,11 @@ internal fun validate(state: NextCoreStateSnapshot) {
         require(admissions.size <= 128 && admissions.all { item ->
             item.isValid() && state.peers.none { it.id == item.remotePeer && it.policy == RememberedPeerPolicy.Revoked } &&
                 (item.issuerPeer == null || state.trustDomain != null && admissions.any { parent ->
-                    parent.confirmed && parent.issuerPeer == null && parent.remotePeer == item.issuerPeer
-                })
+                    parent.confirmed && parent.issuerPeer == null && parent.recoveryRevision == null && parent.remotePeer == item.issuerPeer
+                }) && (item.recoveryRevision == null || state.recoveryAuthority?.let { authority ->
+                    item.recoveryRevision <= authority.revision &&
+                        (item.confirmed || authority.publicKey != null && item.recoveryRevision == authority.revision)
+                } == true)
         })
         require(admissions.map { it.instance }.toSet().size == admissions.size)
         require(admissions.map { it.authorization }.toSet().size == admissions.size)

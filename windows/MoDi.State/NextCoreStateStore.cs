@@ -337,8 +337,48 @@ public sealed class NextCoreStateStore : IDisposable
         string signature = Convert.ToHexStringLower(identity.SignTrustRecord(domain,
             StoredRecoveryAuthority.Message(domain, _state.LocalPeer, revision, key)));
         var recovery = new StoredRecoveryAuthority(revision, key, signature);
-        Commit(_state with { SchemaVersion = 5, RecoveryAuthority = recovery });
+        Commit(_state with
+        {
+            SchemaVersion = 5, RecoveryAuthority = recovery,
+            Admissions = _state.Admissions!.Where(item => item.RecoveryRevision is null || item.Confirmed).ToArray()
+        });
+        foreach (var instance in _liveAdmissions.Values.Where(entry => entry.Admission.RecoveryRevision is not null && !entry.Confirmed)
+            .Select(entry => entry.Admission.Instance).ToArray())
+            _liveAdmissions.Remove(instance);
         return recovery;
+    }
+
+    /// <summary>Trusted host only, for an exact prepared native admission after explicit recovery consent.</summary>
+    public byte[] GetRecoveryEnrollmentMessage(StoredAdmission admission)
+    {
+        lock (_gate)
+        {
+            var (domain, _, recovery) = GetActiveRecoveryAuthority(admission);
+            return StoredRecoveryAuthority.EnrollmentMessage(domain, admission, recovery.Revision);
+        }
+    }
+
+    public AdmissionJournalEntry StageRecoveredDomainAdmission(StoredAdmission admission, ReadOnlySpan<byte> proof)
+    {
+        lock (_gate)
+        {
+            var (domain, identity, recovery) = GetActiveRecoveryAuthority(admission);
+            if (!identity.VerifySignature(Convert.FromHexString(recovery.PublicKey!),
+                StoredRecoveryAuthority.EnrollmentMessage(domain, admission, recovery.Revision), proof))
+                throw new InvalidOperationException("Current recovery proof was not accepted");
+            return StageAdmission(admission with { RecoveryRevision = recovery.Revision });
+        }
+    }
+
+    private (StoredTrustDomain Domain, BoundIdentity Identity, StoredRecoveryAuthority Recovery)
+        GetActiveRecoveryAuthority(StoredAdmission admission)
+    {
+        var (domain, identity) = GetRecoveryOwner();
+        ValidatePreparedAdmission(admission);
+        var recovery = _state.RecoveryAuthority;
+        if (recovery?.PublicKey is not { } key || key == admission.PublicKey)
+            throw new InvalidOperationException("Recovery requires an active credential separate from the new identity");
+        return (domain, identity, recovery);
     }
 
 
@@ -421,14 +461,14 @@ public sealed class NextCoreStateStore : IDisposable
         string publicKey = Convert.ToHexStringLower(issuerKey);
         if (peer == admission.RemotePeer || peer == _state.TrustDomain?.AuthorityPeer)
             throw new InvalidOperationException("Delegation requires a separate directly authorized issuer");
-        return _liveAdmissions.Values.FirstOrDefault(entry => entry.Confirmed && entry.Issuer is null &&
+        return _liveAdmissions.Values.FirstOrDefault(entry => entry.Confirmed && entry.Issuer is null && entry.Admission.RecoveryRevision is null &&
             entry.Admission.RemotePeer == peer && entry.Admission.PublicKey == publicKey) ??
             throw new InvalidOperationException("Domain issuer has no current directly authorized admission");
     }
 
     private void ValidatePreparedAdmission(StoredAdmission admission)
     {
-        if (admission.Confirmed || admission.IssuerPeer is not null || !admission.IsValid() ||
+        if (admission.Confirmed || admission.IssuerPeer is not null || admission.RecoveryRevision is not null || !admission.IsValid() ||
             _identity?.Matches(admission, _state.LocalPeer) == false)
             throw new ArgumentException("Invalid prepared admission");
         if (_state.Peers.Any(peer => peer.Id == admission.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked))
@@ -607,8 +647,9 @@ public sealed class NextCoreStateStore : IDisposable
                 throw new InvalidDataException("State sections do not match their schema");
             if (document.RootElement.TryGetProperty("admissions", out var admissions) && admissions.ValueKind == JsonValueKind.Array &&
                 admissions.EnumerateArray().Any(entry => entry.ValueKind == JsonValueKind.Object &&
-                    entry.TryGetProperty("issuerPeer", out var issuer) && issuer.ValueKind != JsonValueKind.String))
-                throw new InvalidDataException("Invalid domain issuer identity");
+                    (entry.TryGetProperty("issuerPeer", out var issuer) && issuer.ValueKind != JsonValueKind.String ||
+                     entry.TryGetProperty("recoveryRevision", out var recovery) && recovery.ValueKind != JsonValueKind.Number)))
+                throw new InvalidDataException("Invalid admission issuer evidence");
             Validate(state); return state;
         }
         catch (JsonException error) { throw new InvalidDataException("NextCore state is corrupt; data retained", error); }
@@ -656,7 +697,9 @@ public sealed class NextCoreStateStore : IDisposable
         if (state.Admissions is { } admissions &&
             (admissions.Count > 128 || admissions.Any(item => item is null || !item.IsValid() ||
                 item.IssuerPeer is { } issuer && (state.TrustDomain is null || !admissions.Any(parent =>
-                    parent is { Confirmed: true, IssuerPeer: null } && parent.RemotePeer == issuer)) ||
+                    parent is { Confirmed: true, IssuerPeer: null, RecoveryRevision: null } && parent.RemotePeer == issuer)) ||
+                item.RecoveryRevision is { } revision && (state.RecoveryAuthority is not { } authority || revision > authority.Revision ||
+                    !item.Confirmed && (authority.PublicKey is null || revision != authority.Revision)) ||
                 state.Peers.Any(peer => peer.Id == item.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked)) ||
                 admissions.Select(item => item.Instance).Distinct(StringComparer.Ordinal).Count() != admissions.Count ||
                 admissions.Select(item => item.Authorization).Distinct(StringComparer.Ordinal).Count() != admissions.Count ||

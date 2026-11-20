@@ -54,5 +54,6 @@ class TrustEnrollmentVectorTest {
         expect("recoveryPossessionSha256", StoredRecoveryAuthority.message(domain, admission.localPeer, 1, recovery, 19))
         expect("recoveryRegistrationSha256", StoredRecoveryAuthority.message(domain, admission.localPeer, 1, recovery))
         expect("recoveryRevocationSha256", StoredRecoveryAuthority.message(domain, admission.localPeer, 2, null))
+        expect("recoveryEnrollmentSha256", StoredRecoveryAuthority.enrollmentMessage(domain, admission, 3))
     }
 }

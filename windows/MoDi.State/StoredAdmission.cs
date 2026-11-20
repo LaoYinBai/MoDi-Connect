@@ -17,7 +17,8 @@ public sealed record StoredAdmission(
     [property: JsonRequired] string GrantDeadline,
     [property: JsonRequired] string PermissionDigest,
     [property: JsonRequired] bool Confirmed,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IssuerPeer = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IssuerPeer = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? RecoveryRevision = null)
 {
     internal bool IsValid() =>
         IsHex(Instance, 32) && IsHex(LogicalSession, 32) && IsHex(LocalPeer, 64) &&
@@ -27,7 +28,8 @@ public sealed record StoredAdmission(
         IsHex(BindingDigest, 64) && IsHex(MechanismDigest, 64) &&
         IsHex(Authorization, 32) && GrantRevision > 0 && IsHex(GrantDeadline, 16) &&
         IsHex(PermissionDigest, 64, allowZero: true) &&
-        (IssuerPeer is null || IssuerPeer != LocalPeer && IssuerPeer != RemotePeer && IsHex(IssuerPeer, 64));
+        (IssuerPeer is null || IssuerPeer != LocalPeer && IssuerPeer != RemotePeer && IsHex(IssuerPeer, 64)) &&
+        (RecoveryRevision is null || RecoveryRevision > 0 && IssuerPeer is null);
 
     private static bool IsHex(string? value, int count, bool allowZero = false) =>
         value?.Length == count && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') &&
