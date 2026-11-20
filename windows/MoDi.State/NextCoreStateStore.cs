@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MoDi.App.Contracts.Connectivity;
@@ -111,7 +112,8 @@ public sealed class NextCoreStateStore : IDisposable
         {
             var root = trustRoot ?? throw new InvalidOperationException("No protected trust authority for this profile");
             byte[] publicKey = root.Initialize();
-            return new(Guid.NewGuid(), DerivePeer(publicKey), Convert.ToHexStringLower(publicKey), 1);
+            return new(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)), DerivePeer(publicKey),
+                Convert.ToHexStringLower(publicKey), 1);
         }
 
         internal bool Matches(StoredTrustDomain domain)

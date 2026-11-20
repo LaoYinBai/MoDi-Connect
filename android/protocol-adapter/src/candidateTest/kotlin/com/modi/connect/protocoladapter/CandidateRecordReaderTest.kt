@@ -142,7 +142,7 @@ class CandidateRecordReaderTest {
                     }
                     assertNull(stateA.tryReserveAttempt("protocol.test"))
                     val challenge = stateA.getDomainEnrollmentMessage(raw)
-                    assertEquals(347, challenge.size)
+                    assertEquals(363, challenge.size)
                     val foreign = rootB.sign(rootB.readPublicKey(), challenge)
                     assertThrows(IllegalStateException::class.java) { stateA.stageDomainAdmission(raw, foreign) }
                     val proof = rootA.sign(rootA.readPublicKey(), challenge)

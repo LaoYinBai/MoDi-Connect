@@ -3,7 +3,6 @@ package com.modi.connect.state
 import com.google.gson.JsonParser
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -13,7 +12,7 @@ class TrustEnrollmentVectorTest {
             .bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
         fun field(name: String) = vector.get(name).asString
         fun pattern(name: String, count: Int) = field(name).repeat(count)
-        val domain = StoredTrustDomain(UUID.fromString(field("domainId")), pattern("authorityPeerByte", 32),
+        val domain = StoredTrustDomain(field("domainId"), pattern("authorityPeerByte", 32),
             pattern("authorityPublicKeyByte", 32), vector.get("rootRevision").asLong)
         val admission = StoredAdmission(pattern("instanceByte", 16), pattern("logicalSessionByte", 16),
             pattern("localPeerByte", 32), pattern("remotePeerByte", 32), vector.get("identityAlgorithm").asInt,

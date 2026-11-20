@@ -6,6 +6,7 @@ import java.io.*
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.*
+import java.security.SecureRandom
 import java.util.Collections
 import java.util.UUID
 
@@ -93,7 +94,7 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         fun initializeTrustDomain(): StoredTrustDomain {
             val root = checkNotNull(trustRoot) { "No protected trust authority for this profile" }
             val publicKey = root.initialize()
-            return StoredTrustDomain(UUID.randomUUID(), derivePeer(publicKey), hex(publicKey), 1)
+            return StoredTrustDomain(hex(ByteArray(32).also(SecureRandom()::nextBytes)), derivePeer(publicKey), hex(publicKey), 1)
         }
 
         fun matches(domain: StoredTrustDomain): Boolean {

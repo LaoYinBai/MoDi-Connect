@@ -44,7 +44,7 @@ internal object NextCoreStateCodec {
             }
             state.trustDomain?.let { domain ->
                 add("trustDomain", JsonObject().apply {
-                    addProperty("id", domain.id.toString())
+                    addProperty("id", domain.id)
                     addProperty("authorityPeer", domain.authorityPeer)
                     addProperty("publicKey", domain.publicKey)
                     addProperty("rootRevision", domain.rootRevision)
@@ -96,7 +96,7 @@ internal object NextCoreStateCodec {
         }
         val domain = root.getAsJsonObject("trustDomain")?.let { item ->
             item.keys("id", "authorityPeer", "publicKey", "rootRevision")
-            StoredTrustDomain(UUID.fromString(item.string("id")), item.string("authorityPeer"), item.string("publicKey"),
+            StoredTrustDomain(item.string("id"), item.string("authorityPeer"), item.string("publicKey"),
                 item.number("rootRevision").toLong())
         }
         return NextCoreStateSnapshot(schema, root.number("revision").toLong(), root.string("localPeer"), peers, recoveries, admissions, domain).also(::validate)

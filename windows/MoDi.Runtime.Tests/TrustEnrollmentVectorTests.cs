@@ -16,7 +16,7 @@ public sealed class TrustEnrollmentVectorTests
         var vector = document.RootElement;
         string Field(string name) => vector.GetProperty(name).GetString()!;
         string Pattern(string name, int count) => string.Concat(Enumerable.Repeat(Field(name), count));
-        var domain = new StoredTrustDomain(vector.GetProperty("domainId").GetGuid(), Pattern("authorityPeerByte", 32),
+        var domain = new StoredTrustDomain(Field("domainId"), Pattern("authorityPeerByte", 32),
             Pattern("authorityPublicKeyByte", 32), vector.GetProperty("rootRevision").GetInt64());
         var admission = new StoredAdmission(Pattern("instanceByte", 16), Pattern("logicalSessionByte", 16),
             Pattern("localPeerByte", 32), Pattern("remotePeerByte", 32), vector.GetProperty("identityAlgorithm").GetInt32(),

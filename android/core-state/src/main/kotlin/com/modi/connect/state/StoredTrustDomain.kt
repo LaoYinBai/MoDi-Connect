@@ -2,16 +2,15 @@ package com.modi.connect.state
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.UUID
 
 /** The local domain's first authority anchor. No secret or live permissions are stored here. */
-data class StoredTrustDomain(val id: UUID, val authorityPeer: String, val publicKey: String, val rootRevision: Long) {
-    internal fun isValid(devicePeer: String): Boolean = id != UUID(0, 0) && rootRevision == 1L &&
+data class StoredTrustDomain(val id: String, val authorityPeer: String, val publicKey: String, val rootRevision: Long) {
+    internal fun isValid(devicePeer: String): Boolean = isKey(id) && rootRevision == 1L &&
         authorityPeer != devicePeer && isKey(authorityPeer) && isKey(publicKey)
 
     internal fun enrollmentMessage(admission: StoredAdmission): ByteArray {
         val label = "MoDi.NextCore2.DomainEnrollment.1".encodeToByteArray()
-        val output = ByteBuffer.allocate(label.size + 314).put(label).putLong(id.mostSignificantBits).putLong(id.leastSignificantBits)
+        val output = ByteBuffer.allocate(label.size + 330).put(label).put(decode(id))
         output.order(ByteOrder.LITTLE_ENDIAN).putLong(rootRevision).put(decode(authorityPeer))
             .put(decode(admission.instance)).put(decode(admission.logicalSession)).put(decode(admission.localPeer))
             .put(decode(admission.remotePeer)).putShort(admission.identityAlgorithm.toShort()).put(decode(admission.publicKey))

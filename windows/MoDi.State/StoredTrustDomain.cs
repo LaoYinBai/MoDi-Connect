@@ -4,12 +4,12 @@ namespace MoDi.State;
 
 /// <summary>The local domain's first authority anchor. This record contains no secret or live permissions.</summary>
 public sealed record StoredTrustDomain(
-    [property: JsonRequired] Guid Id,
+    [property: JsonRequired] string Id,
     [property: JsonRequired] string AuthorityPeer,
     [property: JsonRequired] string PublicKey,
     [property: JsonRequired] long RootRevision)
 {
-    internal bool IsValid(string devicePeer) => Id != Guid.Empty && RootRevision == 1 &&
+    internal bool IsValid(string devicePeer) => IsKey(Id) && RootRevision == 1 &&
         AuthorityPeer != devicePeer && IsKey(AuthorityPeer) && IsKey(PublicKey);
 
     internal byte[] EnrollmentMessage(StoredAdmission admission)
@@ -17,7 +17,7 @@ public sealed record StoredTrustDomain(
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
         writer.Write("MoDi.NextCore2.DomainEnrollment.1"u8);
-        writer.Write(Id.ToByteArray(bigEndian: true));
+        writer.Write(Convert.FromHexString(Id));
         writer.Write(RootRevision);
         writer.Write(Convert.FromHexString(AuthorityPeer));
         writer.Write(Convert.FromHexString(admission.Instance));

@@ -90,7 +90,7 @@ public sealed partial class CandidateRecordReaderTests
                 TransportProviderId.Parse("community.test")));
             Assert.Null(stateA.TryReserveAttempt("protocol.test"));
             byte[] challenge = stateA.GetDomainEnrollmentMessage(raw);
-            Assert.Equal(347, challenge.Length);
+            Assert.Equal(363, challenge.Length);
             byte[] foreign = rootB.Sign(rootB.ReadPublicKey(), challenge);
             Assert.Throws<InvalidOperationException>(() => stateA.StageDomainAdmission(raw, foreign));
             byte[] proof = rootA.Sign(rootA.ReadPublicKey(), challenge);
