@@ -11,6 +11,32 @@ import java.io.File
 import java.nio.file.Files
 
 class NextCoreStateStoreTest {
+    @Test fun pakeBudgetIsScopedToRegistrationAndSurvivesRestart() = withRoot { root ->
+        fun id(digit: String) = digit.repeat(32)
+        val registration = id("1")
+        val other = id("2")
+        val old = NextCoreStateStore.open(root).use { store ->
+            assertFalse(store.tryReservePakeAttempt(registration, id("9"), id("3"), 1_000))
+            val active = store.beginPakeVerification(registration, 1_000, 1_100, 2)
+            val independent = store.beginPakeVerification(other, 1_000, 1_100, 1)
+            assertTrue(store.tryReservePakeAttempt(registration, active, id("3"), 1_001))
+            assertFalse(store.tryReservePakeAttempt(registration, active, id("3"), 1_002))
+            assertTrue(store.tryReservePakeAttempt(other, independent, id("3"), 1_002))
+            assertThrows(IllegalStateException::class.java) { store.beginPakeVerification(registration, 1_003, 1_200, 2) }
+            active
+        }
+        NextCoreStateStore.open(root).use { store ->
+            assertTrue(store.tryReservePakeAttempt(registration, old, id("4"), 1_004))
+            assertFalse(store.tryReservePakeAttempt(registration, old, id("5"), 1_005))
+            assertFalse(store.tryReservePakeAttempt(registration, old, id("5"), 1_100))
+            assertThrows(IllegalStateException::class.java) { store.beginPakeVerification(registration, 1_099, 1_120, 1) }
+            val renewed = store.beginPakeVerification(registration, 1_100, 1_200, 1)
+            assertNotEquals(old, renewed)
+            assertFalse(store.tryReservePakeAttempt(registration, old, id("5"), 1_101))
+            assertTrue(store.tryReservePakeAttempt(registration, renewed, id("5"), 1_101))
+        }
+    }
+
     @Test fun qrConsumptionHasOneOwnerAndPreservesTheOutcomeOnReopen() = withRoot { root ->
         val first = QrInvitationUse("1".repeat(32), "2".repeat(64), "3".repeat(32), "4".repeat(64), 1, 1_120)
         val other = first.copy(verifiedPeer = "5".repeat(64), attempt = "6".repeat(32), bindingDigest = "7".repeat(64))

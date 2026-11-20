@@ -169,6 +169,20 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         QrInvitationJournal.tryConsume(File(path.parentFile, "qr-consumption.bin"), use, nowUnixSeconds)
     }
 
+    /** Trusted local enrollment owner only, after verifying the configured registration and obtaining consent. */
+    fun beginPakeVerification(registration: String, nowUnixSeconds: Long, expiresUnixSeconds: Long, allowance: Int): String =
+        synchronized(gate) {
+            ensureActive()
+            PakeVerificationBudget.begin(path.parentFile, registration, nowUnixSeconds, expiresUnixSeconds, allowance)
+        }
+
+    /** Reserves one attempt before making verifier material available to the exact native attempt. */
+    fun tryReservePakeAttempt(registration: String, window: String, attempt: String, nowUnixSeconds: Long): Boolean =
+        synchronized(gate) {
+            ensureActive()
+            PakeVerificationBudget.tryReserve(path.parentFile, registration, window, attempt, nowUnixSeconds)
+        }
+
     /** Trusted host only, after authorizing the user's request. A distribution container must protect this snapshot. */
     fun captureTrustConfiguration(): TrustConfigurationSnapshot = synchronized(gate) {
         ensureActive()

@@ -10,6 +10,33 @@ namespace MoDi.Runtime.Tests;
 public sealed class NextCoreStateStoreTests
 {
     [Fact]
+    public void Pake_budget_is_scoped_to_the_registration_and_survives_restart()
+    {
+        using var root = new TestRoot();
+        string registration = Hex('1', 32), other = Hex('2', 32);
+        string old;
+        using (var store = NextCoreStateStore.Open(root.Path))
+        {
+            Assert.False(store.TryReservePakeAttempt(registration, Hex('9', 32), Hex('3', 32), 1_000));
+            old = store.BeginPakeVerification(registration, 1_000, 1_100, 2);
+            string independent = store.BeginPakeVerification(other, 1_000, 1_100, 1);
+            Assert.True(store.TryReservePakeAttempt(registration, old, Hex('3', 32), 1_001));
+            Assert.False(store.TryReservePakeAttempt(registration, old, Hex('3', 32), 1_002));
+            Assert.True(store.TryReservePakeAttempt(other, independent, Hex('3', 32), 1_002));
+            Assert.Throws<InvalidOperationException>(() => store.BeginPakeVerification(registration, 1_003, 1_200, 2));
+        }
+        using var reopened = NextCoreStateStore.Open(root.Path);
+        Assert.True(reopened.TryReservePakeAttempt(registration, old, Hex('4', 32), 1_004));
+        Assert.False(reopened.TryReservePakeAttempt(registration, old, Hex('5', 32), 1_005));
+        Assert.False(reopened.TryReservePakeAttempt(registration, old, Hex('5', 32), 1_100));
+        Assert.Throws<InvalidOperationException>(() => reopened.BeginPakeVerification(registration, 1_099, 1_120, 1));
+        string renewed = reopened.BeginPakeVerification(registration, 1_100, 1_200, 1);
+        Assert.NotEqual(old, renewed);
+        Assert.False(reopened.TryReservePakeAttempt(registration, old, Hex('5', 32), 1_101));
+        Assert.True(reopened.TryReservePakeAttempt(registration, renewed, Hex('5', 32), 1_101));
+    }
+
+    [Fact]
     public async Task Qr_consumption_has_one_owner_and_preserves_the_outcome_on_reopen()
     {
         using var root = new TestRoot();

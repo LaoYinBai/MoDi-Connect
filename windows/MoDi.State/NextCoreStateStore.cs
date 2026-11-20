@@ -196,6 +196,26 @@ public sealed class NextCoreStateStore : IDisposable
         }
     }
 
+    /// <summary>Trusted local enrollment owner only, after verifying the configured registration and obtaining consent.</summary>
+    public string BeginPakeVerification(string registration, long nowUnixSeconds, long expiresUnixSeconds, int allowance)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            return PakeVerificationBudget.Begin(Path.GetDirectoryName(_path)!, registration, nowUnixSeconds, expiresUnixSeconds, allowance);
+        }
+    }
+
+    /// <summary>Reserves one attempt before making verifier material available to the exact native attempt.</summary>
+    public bool TryReservePakeAttempt(string registration, string window, string attempt, long nowUnixSeconds)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            return PakeVerificationBudget.TryReserve(Path.GetDirectoryName(_path)!, registration, window, attempt, nowUnixSeconds);
+        }
+    }
+
     /// <summary>Trusted host only, after authorizing the user's request. A distribution container must protect this snapshot.</summary>
     public TrustConfigurationSnapshot CaptureTrustConfiguration()
     {
