@@ -98,8 +98,8 @@ public sealed partial class CandidateRecordReaderTests
             Assert.InRange(a.Deadline.Value - TemporaryAuthorization.WindowUs, 1, checked((long)now));
             Assert.InRange(b.Deadline.Value - TemporaryAuthorization.WindowUs, 1, checked((long)now));
             now = checked((ulong)Math.Max(a.Deadline.Value, b.Deadline.Value));
-            await a.ExpireAsync(now);
-            await b.ExpireAsync(now);
+            await a.ExpireAsync(checked((ulong)a.Deadline.Value));
+            await b.ExpireAsync(checked((ulong)b.Deadline.Value));
         }
         await a.StopAsync(now);
         await b.StopAsync(now);
@@ -185,7 +185,7 @@ public sealed partial class CandidateRecordReaderTests
             var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(identity.Sign(publicKey, bytes)));
             _driver = new(_io, signer, _native.TryPoll, (bytes, now) => (int)_native.DriveAsync(bytes, now, 1).Result.Status,
                 () => _now, CompleteHostAsync, (alias, generation) => alias == 2 && generation == 2 ? _recoveryIo : null,
-                () => State.PrepareExpiredTemporaryWithdrawal(_io));
+                () => State.MaintainTemporaryLifetime(_io, _now));
         }
 
         private Task<ProtocolHostReceipt?> CompleteHostAsync(ushort opcode, byte[] output, ulong now, CancellationToken token)
@@ -241,7 +241,7 @@ public sealed partial class CandidateRecordReaderTests
             _now = now;
             var logical = SessionId.Parse(Convert.ToHexStringLower(Enumerable.Repeat((byte)9, 16).ToArray()));
             var window = _temporary = new(remote.Peer, logical, () => checked((long)_now));
-            State.BindTemporaryLifetime(() => window.IsActive);
+            State.BindTemporaryLifetime(() => window.IsActive, () => (ulong?)window.DeadlineUs);
             byte[] cycle = Enumerable.Repeat((byte)67, 16).ToArray();
             var request = Encode(writer =>
             {
@@ -265,10 +265,15 @@ public sealed partial class CandidateRecordReaderTests
 
         internal async Task ExpireAsync(ulong now)
         {
+            _now = now - 1;
+            var before = await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, _now, 1);
+            Assert.Equal(6U, before.Phase);
+            Assert.Equal(now, before.NextDeadlineUs);
             _now = now;
             Assert.False(_temporary!.IsActive);
             Assert.Equal(ProtocolSessionPhase.Revoked, State.Phase);
             Assert.Null(State.VerifiedPeer);
+            Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, now, 1)).Status);
             Assert.False(await _driver.DrainAsync(32, default));
             Assert.Equal(2, _releases);
         }

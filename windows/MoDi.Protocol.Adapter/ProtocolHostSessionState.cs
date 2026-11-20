@@ -26,6 +26,8 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private Recovery? _expectedRecovery;
     private ulong _lastRecoveryGeneration;
     private Func<bool>? _temporaryActive;
+    private Func<ulong?>? _temporaryDeadline;
+    private ulong? _nativeTemporaryDeadline;
 
     internal ProtocolSessionPhase Phase
     {
@@ -85,22 +87,41 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
         }
     }
 
-    internal void BindTemporaryLifetime(Func<bool> isActive)
+    internal void BindTemporaryLifetime(Func<bool> isActive, Func<ulong?> deadline)
     {
         ArgumentNullException.ThrowIfNull(isActive);
+        ArgumentNullException.ThrowIfNull(deadline);
         lock (_gate)
         {
             if (_authorization is null || _mode != ProtocolAuthorizationMode.Temporary || _withdrawn ||
                 _nativePhase >= 8 || _temporaryActive is not null)
                 throw new InvalidOperationException("Session cannot replace its temporary authority");
             _temporaryActive = isActive;
+            _temporaryDeadline = deadline;
         }
     }
 
-    internal ProtocolHostReceipt? PrepareExpiredTemporaryWithdrawal(ProtocolHostIo io)
+    internal ProtocolHostReceipt? MaintainTemporaryLifetime(ProtocolHostIo io, ulong now)
     {
+        if (!io.Owns(_instance)) throw new ArgumentException("Foreign native I/O owner", nameof(io));
         lock (_gate)
-            return _temporaryActive?.Invoke() == false ? PrepareWithdrawal(io) : null;
+        {
+            if (_temporaryActive is null || _authorization is not { } id || _nativePhase >= 8) return null;
+            if (!_temporaryActive())
+                return _nativeTemporaryDeadline is ulong applied && now >= applied ? null : PrepareWithdrawal(io);
+            if (_withdrawn || _temporaryDeadline?.Invoke() is not ulong deadline || _nativeTemporaryDeadline == deadline)
+                return null;
+            if (_nativeTemporaryDeadline is ulong previous && deadline > previous)
+                throw new InvalidOperationException("Temporary authority deadline cannot move later");
+            Span<byte> body = stackalloc byte[32];
+            id.CopyTo(body);
+            BinaryPrimitives.WriteUInt64LittleEndian(body[16..], _revision);
+            BinaryPrimitives.WriteUInt64LittleEndian(body[24..], deadline);
+            return new(io.Command(22, body), () =>
+            {
+                lock (_gate) _nativeTemporaryDeadline = deadline;
+            });
+        }
     }
 
     // Local authority is revoked before native cleanup; keep the exact command for backpressure.

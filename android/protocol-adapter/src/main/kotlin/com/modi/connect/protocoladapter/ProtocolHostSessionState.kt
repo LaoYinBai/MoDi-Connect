@@ -27,6 +27,8 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var expectedRecovery: Recovery? = null
     private var lastRecoveryGeneration = 0L
     private var temporaryActive: (() -> Boolean)? = null
+    private var temporaryDeadline: (() -> Long?)? = null
+    private var nativeTemporaryDeadline: Long? = null
     private var lastEvent = 0L
     private val paths = mutableMapOf<Int, ByteArray>()
     private val states = MutableStateFlow(ProtocolSessionPhase.Authenticating)
@@ -74,16 +76,30 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     }
 
     @Synchronized
-    fun bindTemporaryLifetime(isActive: () -> Boolean) {
+    fun bindTemporaryLifetime(isActive: () -> Boolean, deadline: () -> Long?) {
         check(authorization != null && mode == ProtocolAuthorizationMode.Temporary && !withdrawn &&
             nativePhase < 8 && temporaryActive == null
         ) { "Session cannot replace its temporary authority" }
         temporaryActive = isActive
+        temporaryDeadline = deadline
     }
 
     @Synchronized
-    fun prepareExpiredTemporaryWithdrawal(io: ProtocolHostIo): ProtocolHostReceipt? =
-        if (temporaryActive?.invoke() == false) prepareWithdrawal(io) else null
+    fun maintainTemporaryLifetime(io: ProtocolHostIo, now: Long): ProtocolHostReceipt? {
+        require(io.owns(owner)) { "Foreign native I/O owner" }
+        val active = temporaryActive ?: return null
+        val id = authorization ?: return null
+        if (nativePhase >= 8) return null
+        if (!active()) return if (nativeTemporaryDeadline?.let { now >= it } == true) null else prepareWithdrawal(io)
+        if (withdrawn) return null
+        val deadline = temporaryDeadline?.invoke() ?: return null
+        if (nativeTemporaryDeadline == deadline) return null
+        check(nativeTemporaryDeadline?.let { deadline <= it } != false) { "Temporary authority deadline cannot move later" }
+        val body = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN).put(id).putLong(revision).putLong(deadline).array()
+        return ProtocolHostReceipt(io.command(22, body)) {
+            synchronized(this) { nativeTemporaryDeadline = deadline }
+        }
+    }
 
     /** Local authority is revoked before native cleanup; keep the exact command for backpressure. */
     @Synchronized

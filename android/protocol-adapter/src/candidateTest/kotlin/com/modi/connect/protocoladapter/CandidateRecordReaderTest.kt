@@ -255,7 +255,7 @@ class CandidateRecordReaderTest {
                 },
                 { clock },
                 { alias, generation -> recoveryIo.takeIf { alias == 2 && generation == 3L } },
-                { projection.prepareExpiredTemporaryWithdrawal(io) },
+                { projection.maintainTemporaryLifetime(io, clock) },
             ) { opcode, output, now ->
                     when (opcode) {
                         4 -> {
@@ -348,7 +348,7 @@ class CandidateRecordReaderTest {
                 val peer = remote.identity.toProtocolPeerId()
                 val logical = SessionId.parse(HexFormat.of().formatHex(ByteArray(16) { 9 }))
                 val authorization = TemporaryAuthorization(peer, logical) { clock }.also { window = it }
-                projection.bindTemporaryLifetime { authorization.isActive }
+                projection.bindTemporaryLifetime({ authorization.isActive }, { authorization.deadlineUs })
                 val cycle = ByteArray(16) { 67 }
                 val random = SecureRandom()
                 val command = packet(128) {
@@ -368,10 +368,15 @@ class CandidateRecordReaderTest {
             }
 
             suspend fun expire(now: Long) {
+                clock = now - 1
+                val before = native.drive(ByteArray(0), clock, 1)
+                assertEquals(6, before.phase)
+                assertEquals(now, before.deadlineUs)
                 clock = now
                 assertFalse(checkNotNull(window).isActive)
                 assertEquals(ProtocolSessionPhase.Revoked, projection.phase)
                 assertNull(projection.verifiedPeer())
+                assertEquals(ProtocolSession.OK, native.drive(ByteArray(0), now, 1).status)
                 outputs(now)
                 assertEquals(2, releases)
             }
@@ -461,8 +466,8 @@ class CandidateRecordReaderTest {
                     checkNotNull(peer.deadline).also { assertTrue(it - TemporaryAuthorization.WindowUs in 77L..100L) }
                 }
                 val expiredAt = deadlines.max()
-                for (peer in listOf(a, b)) {
-                    peer.expire(expiredAt)
+                for ((peer, deadline) in listOf(a, b).zip(deadlines)) {
+                    peer.expire(deadline)
                     peer.close(expiredAt)
                 }
                 return
