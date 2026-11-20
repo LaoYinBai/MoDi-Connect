@@ -101,11 +101,10 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
             return hex(publicKey) == domain.publicKey && derivePeer(publicKey) == domain.authorityPeer
         }
 
-        fun verifyEnrollment(domain: StoredTrustDomain, admission: StoredAdmission, signature: ByteArray): Boolean =
-            signature.size == 64 && verifyTrustSignature?.invoke(domain.authorityKey(),
-                domain.enrollmentMessage(admission), signature.copyOf()) == true
+        fun verifySignature(key: ByteArray, message: ByteArray, signature: ByteArray): Boolean =
+            signature.size == 64 && verifyTrustSignature?.invoke(key, message, signature.copyOf()) == true
 
-        private fun derivePeer(key: ByteArray): String {
+        fun derivePeer(key: ByteArray): String {
             val peer = initialPeerId(key)
             if (peer.size != 32 || peer.all { it == 0.toByte() }) throw IOException("Invalid cryptographic peer identity")
             return hex(peer)
@@ -152,12 +151,48 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         ensureActive()
         val domain = checkNotNull(state.trustDomain) { "No active trust domain" }
         validatePreparedAdmission(admission)
-        check(identity?.verifyEnrollment(domain, admission, signature) == true) { "Current domain enrollment proof was not accepted" }
+        check(identity?.verifySignature(domain.authorityKey(), domain.enrollmentMessage(admission), signature) == true) {
+            "Current domain enrollment proof was not accepted"
+        }
         stageAdmission(admission)
     }
 
+    fun getDomainDelegationMessage(admission: StoredAdmission, issuerPublicKey: ByteArray): ByteArray = synchronized(gate) {
+        ensureActive()
+        validatePreparedAdmission(admission)
+        val domain = checkNotNull(state.trustDomain) { "No active trust domain" }
+        require(issuerPublicKey.size == 32) { "Invalid domain issuer key" }
+        val key = issuerPublicKey.copyOf()
+        requireDomainIssuer(admission, key)
+        domain.delegationMessage(admission, key)
+    }
+
+    fun stageDelegatedDomainAdmission(admission: StoredAdmission, issuerPublicKey: ByteArray,
+        rootProof: ByteArray, issuerProof: ByteArray): AdmissionJournalEntry = synchronized(gate) {
+        ensureActive()
+        validatePreparedAdmission(admission)
+        val domain = checkNotNull(state.trustDomain) { "No active trust domain" }
+        require(issuerPublicKey.size == 32) { "Invalid domain issuer key" }
+        val key = issuerPublicKey.copyOf()
+        val issuer = requireDomainIssuer(admission, key)
+        check(identity != null && identity.verifySignature(domain.authorityKey(), domain.delegationMessage(admission, key), rootProof) &&
+            identity.verifySignature(key, domain.enrollmentMessage(admission), issuerProof)
+        ) { "Scoped domain delegation proof was not accepted" }
+        stageAdmission(admission.copy(issuerPeer = issuer.admission.remotePeer), issuer)
+    }
+
+    private fun requireDomainIssuer(admission: StoredAdmission, issuerKey: ByteArray): AdmissionJournalEntry {
+        require(identity != null && issuerKey.any { it != 0.toByte() }) { "Invalid domain issuer key" }
+        val peer = identity.derivePeer(issuerKey)
+        val publicKey = issuerKey.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
+        check(peer != admission.remotePeer && peer != state.trustDomain?.authorityPeer) { "Delegation requires a separate directly authorized issuer" }
+        return checkNotNull(liveAdmissions.values.firstOrNull { entry ->
+            entry.confirmed && entry.issuer == null && entry.admission.remotePeer == peer && entry.admission.publicKey == publicKey
+        }) { "Domain issuer has no current directly authorized admission" }
+    }
+
     private fun validatePreparedAdmission(admission: StoredAdmission) {
-        require(!admission.confirmed && admission.isValid() && identity?.matches(admission, state.localPeer) != false) {
+        require(!admission.confirmed && admission.issuerPeer == null && admission.isValid() && identity?.matches(admission, state.localPeer) != false) {
             "Invalid prepared admission"
         }
         check(state.peers.none { it.id == admission.remotePeer && it.policy == RememberedPeerPolicy.Revoked }) {
@@ -165,9 +200,9 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         }
     }
 
-    private fun stageAdmission(admission: StoredAdmission): AdmissionJournalEntry {
+    private fun stageAdmission(admission: StoredAdmission, issuer: AdmissionJournalEntry? = null): AdmissionJournalEntry {
         val existing = state.admissions.orEmpty()
-        liveAdmissions[admission.instance]?.takeIf { it.admission == admission }?.let { return it }
+        liveAdmissions[admission.instance]?.takeIf { it.admission == admission && it.issuer === issuer }?.let { return it }
         check(existing.none { it.instance == admission.instance || it.authorization == admission.authorization }) {
             "Admission association was already used"
         }
@@ -176,14 +211,14 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
                 (it.identityAlgorithm != admission.identityAlgorithm || it.publicKey != admission.publicKey)
         }) { "Identity rotation requires separate authority" }
         commit(state.copy(schemaVersion = maxOf(2, state.schemaVersion), admissions = existing + admission))
-        return AdmissionJournalEntry(this, admission).also { liveAdmissions[admission.instance] = it }
+        return AdmissionJournalEntry(this, admission, issuer).also { liveAdmissions[admission.instance] = it }
     }
 
     /** Called after the exact native owner reports joint committed Ready. */
     fun confirmLongTermAdmission(entry: AdmissionJournalEntry): Unit = synchronized(gate) {
         ensureActive()
         val admission = entry.admission
-        check(entry.owner === this && liveAdmissions[admission.instance] === entry) {
+        check(entry.owner === this && liveAdmissions[admission.instance] === entry && entry.issuer?.let(::isLive) != false) {
             "Admission confirmation has no live authority"
         }
         val records = checkNotNull(state.admissions)
@@ -195,9 +230,11 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     }
     /** Checks the exact live commit. A reopened journal preserves evidence only. */
     fun isCurrentConfirmedAdmission(entry: AdmissionJournalEntry): Boolean = synchronized(gate) {
-        !closed && !poisoned && entry.owner === this && liveAdmissions[entry.admission.instance] === entry &&
-            entry.confirmed
+        !closed && !poisoned && isLive(entry) && entry.issuer?.let(::isLive) != false
     }
+
+    private fun isLive(entry: AdmissionJournalEntry): Boolean = entry.owner === this && entry.confirmed &&
+        liveAdmissions[entry.admission.instance] === entry
 
     fun remember(peer: PeerId, alias: String?): Unit = synchronized(gate) {
         ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
@@ -209,8 +246,8 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
         commit(state.copy(peers = state.peers.filter { it.id != peer.value } + StoredPeer(peer.value, state.peers.singleOrNull { it.id == peer.value }?.alias, RememberedPeerPolicy.Revoked),
             recoveries = state.recoveries.map { if (it.peer == peer.value && it.phase != RecoveryPhase.CleanupBlocked) it.copy(phase = RecoveryPhase.Revoked) else it },
-            admissions = state.admissions?.filter { it.remotePeer != peer.value }))
-        liveAdmissions.entries.removeAll { it.value.admission.remotePeer == peer.value }
+            admissions = state.admissions?.filter { it.remotePeer != peer.value && it.issuerPeer != peer.value }))
+        liveAdmissions.entries.removeAll { it.value.admission.remotePeer == peer.value || it.value.admission.issuerPeer == peer.value }
     }
     /** Only an independently authorized manual connection may reset a cycle; never a discovery callback. */
     fun beginManualRecovery(scope: String, peer: PeerId, provider: TransportProviderId): UUID = synchronized(gate) {
@@ -294,7 +331,10 @@ internal fun validate(state: NextCoreStateSnapshot) {
     }
     state.admissions?.let { admissions ->
         require(admissions.size <= 128 && admissions.all { item ->
-            item.isValid() && state.peers.none { it.id == item.remotePeer && it.policy == RememberedPeerPolicy.Revoked }
+            item.isValid() && state.peers.none { it.id == item.remotePeer && it.policy == RememberedPeerPolicy.Revoked } &&
+                (item.issuerPeer == null || state.trustDomain != null && admissions.any { parent ->
+                    parent.confirmed && parent.issuerPeer == null && parent.remotePeer == item.issuerPeer
+                })
         })
         require(admissions.map { it.instance }.toSet().size == admissions.size)
         require(admissions.map { it.authorization }.toSet().size == admissions.size)

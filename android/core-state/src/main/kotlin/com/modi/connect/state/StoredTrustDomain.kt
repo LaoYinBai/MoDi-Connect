@@ -23,6 +23,9 @@ data class StoredTrustDomain(val id: UUID, val authorityPeer: String, val public
 
     internal fun authorityKey(): ByteArray = decode(publicKey)
 
+    internal fun delegationMessage(admission: StoredAdmission, issuerKey: ByteArray): ByteArray =
+        "MoDi.NextCore2.DomainDelegation.1".encodeToByteArray() + issuerKey + enrollmentMessage(admission)
+
     private fun decode(hex: String): ByteArray = ByteArray(hex.length / 2) { index ->
         hex.substring(index * 2, index * 2 + 2).toInt(16).toByte()
     }

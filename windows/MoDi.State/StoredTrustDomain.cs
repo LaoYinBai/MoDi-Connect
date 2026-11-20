@@ -35,6 +35,9 @@ public sealed record StoredTrustDomain(
         return buffer.ToArray();
     }
 
+    internal byte[] DelegationMessage(StoredAdmission admission, ReadOnlySpan<byte> issuerKey) =>
+        [.. "MoDi.NextCore2.DomainDelegation.1"u8, .. issuerKey, .. EnrollmentMessage(admission)];
+
     private static bool IsKey(string? value) => value?.Length == 64 &&
         value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') && value.Any(c => c != '0');
 }

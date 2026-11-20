@@ -121,11 +121,10 @@ public sealed class NextCoreStateStore : IDisposable
             return Convert.ToHexStringLower(publicKey) == domain.PublicKey && DerivePeer(publicKey) == domain.AuthorityPeer;
         }
 
-        internal bool VerifyEnrollment(StoredTrustDomain domain, StoredAdmission admission, ReadOnlySpan<byte> signature) =>
-            signature.Length == 64 && verifyTrustSignature?.Invoke(Convert.FromHexString(domain.PublicKey),
-                domain.EnrollmentMessage(admission), signature.ToArray()) == true;
+        internal bool VerifySignature(byte[] key, byte[] message, ReadOnlySpan<byte> signature) =>
+            signature.Length == 64 && verifyTrustSignature?.Invoke(key, message, signature.ToArray()) == true;
 
-        private string DerivePeer(byte[] key)
+        internal string DerivePeer(byte[] key)
         {
             byte[] peer = initialPeerId(key);
             if (peer.Length != 32 || peer.AsSpan().IndexOfAnyExcept((byte)0) < 0)
@@ -193,24 +192,71 @@ public sealed class NextCoreStateStore : IDisposable
             EnsureActive();
             var domain = _state.TrustDomain ?? throw new InvalidOperationException("No active trust domain");
             ValidatePreparedAdmission(admission);
-            if (_identity?.VerifyEnrollment(domain, admission, signature) != true)
+            if (_identity?.VerifySignature(Convert.FromHexString(domain.PublicKey), domain.EnrollmentMessage(admission), signature) != true)
                 throw new InvalidOperationException("Current domain enrollment proof was not accepted");
             return StageAdmission(admission);
         }
     }
 
+    public byte[] GetDomainDelegationMessage(StoredAdmission admission, ReadOnlySpan<byte> issuerPublicKey)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            ValidatePreparedAdmission(admission);
+            var domain = _state.TrustDomain ?? throw new InvalidOperationException("No active trust domain");
+            if (issuerPublicKey.Length != 32) throw new ArgumentException("Invalid domain issuer key", nameof(issuerPublicKey));
+            byte[] issuerKey = issuerPublicKey.ToArray();
+            RequireDomainIssuer(admission, issuerKey);
+            return domain.DelegationMessage(admission, issuerKey);
+        }
+    }
+
+    public AdmissionJournalEntry StageDelegatedDomainAdmission(StoredAdmission admission, ReadOnlySpan<byte> issuerPublicKey,
+        ReadOnlySpan<byte> rootProof, ReadOnlySpan<byte> issuerProof)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            ValidatePreparedAdmission(admission);
+            var domain = _state.TrustDomain ?? throw new InvalidOperationException("No active trust domain");
+            if (issuerPublicKey.Length != 32) throw new ArgumentException("Invalid domain issuer key", nameof(issuerPublicKey));
+            byte[] issuerKey = issuerPublicKey.ToArray();
+            var issuer = RequireDomainIssuer(admission, issuerKey);
+            if (_identity is not { } identity ||
+                !identity.VerifySignature(Convert.FromHexString(domain.PublicKey), domain.DelegationMessage(admission, issuerKey), rootProof) ||
+                !identity.VerifySignature(issuerKey, domain.EnrollmentMessage(admission), issuerProof))
+                throw new InvalidOperationException("Scoped domain delegation proof was not accepted");
+            return StageAdmission(admission with { IssuerPeer = issuer.Admission.RemotePeer }, issuer);
+        }
+    }
+
+    private AdmissionJournalEntry RequireDomainIssuer(StoredAdmission admission, byte[] issuerKey)
+    {
+        if (issuerKey.Length != 32 || issuerKey.AsSpan().IndexOfAnyExcept((byte)0) < 0 || _identity is not { } identity)
+            throw new ArgumentException("Invalid domain issuer key");
+        string peer = identity.DerivePeer(issuerKey);
+        string publicKey = Convert.ToHexStringLower(issuerKey);
+        if (peer == admission.RemotePeer || peer == _state.TrustDomain?.AuthorityPeer)
+            throw new InvalidOperationException("Delegation requires a separate directly authorized issuer");
+        return _liveAdmissions.Values.FirstOrDefault(entry => entry.Confirmed && entry.Issuer is null &&
+            entry.Admission.RemotePeer == peer && entry.Admission.PublicKey == publicKey) ??
+            throw new InvalidOperationException("Domain issuer has no current directly authorized admission");
+    }
+
     private void ValidatePreparedAdmission(StoredAdmission admission)
     {
-        if (admission.Confirmed || !admission.IsValid() || _identity?.Matches(admission, _state.LocalPeer) == false)
+        if (admission.Confirmed || admission.IssuerPeer is not null || !admission.IsValid() ||
+            _identity?.Matches(admission, _state.LocalPeer) == false)
             throw new ArgumentException("Invalid prepared admission");
         if (_state.Peers.Any(peer => peer.Id == admission.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked))
             throw new InvalidOperationException("Peer authorization was withdrawn");
     }
 
-    private AdmissionJournalEntry StageAdmission(StoredAdmission admission)
+    private AdmissionJournalEntry StageAdmission(StoredAdmission admission, AdmissionJournalEntry? issuer = null)
     {
         var existing = _state.Admissions ?? [];
-        if (_liveAdmissions.TryGetValue(admission.Instance, out var live) && live.Admission == admission)
+        if (_liveAdmissions.TryGetValue(admission.Instance, out var live) && live.Admission == admission && live.Issuer == issuer)
             return live;
         if (existing.Any(item => item.Instance == admission.Instance || item.Authorization == admission.Authorization))
             throw new InvalidOperationException("Admission association was already used");
@@ -218,7 +264,7 @@ public sealed class NextCoreStateStore : IDisposable
             (item.IdentityAlgorithm != admission.IdentityAlgorithm || item.PublicKey != admission.PublicKey)))
             throw new InvalidOperationException("Identity rotation requires separate authority");
         Commit(_state with { SchemaVersion = Math.Max(2, _state.SchemaVersion), Admissions = existing.Append(admission).ToArray() });
-        var entry = new AdmissionJournalEntry(this, admission);
+        var entry = new AdmissionJournalEntry(this, admission, issuer);
         _liveAdmissions.Add(admission.Instance, entry);
         return entry;
     }
@@ -231,7 +277,7 @@ public sealed class NextCoreStateStore : IDisposable
             EnsureActive();
             var admission = entry.Admission;
             if (entry.Owner != this || !_liveAdmissions.TryGetValue(admission.Instance, out var live) || live != entry ||
-                _state.Admissions is not { } records)
+                _state.Admissions is not { } records || entry.Issuer is { } issuer && !IsLive(issuer))
                 throw new InvalidOperationException("Admission confirmation has no live authority");
             var current = records.SingleOrDefault(item => item.Instance == admission.Instance);
             if (current is null || (current with { Confirmed = false }) != admission)
@@ -246,12 +292,12 @@ public sealed class NextCoreStateStore : IDisposable
     {
         lock (_gate)
         {
-            if (_closed || _poisoned || entry.Owner != this ||
-                !_liveAdmissions.TryGetValue(entry.Admission.Instance, out var live) || live != entry)
-                return false;
-            return entry.Confirmed;
+            return !_closed && !_poisoned && IsLive(entry) && (entry.Issuer is not { } issuer || IsLive(issuer));
         }
     }
+
+    private bool IsLive(AdmissionJournalEntry entry) => entry.Owner == this && entry.Confirmed &&
+        _liveAdmissions.TryGetValue(entry.Admission.Instance, out var live) && live == entry;
 
     public void Remember(PeerId peer, string? alias)
     {
@@ -273,8 +319,8 @@ public sealed class NextCoreStateStore : IDisposable
                 Peers = _state.Peers.Where(item => item.Id != peer.Value).Append(new(peer.Value,
                     _state.Peers.SingleOrDefault(item => item.Id == peer.Value)?.Alias, RememberedPeerPolicy.Revoked)).ToArray(),
                 Recoveries = _state.Recoveries.Select(item => item.Peer == peer.Value && item.Phase != RecoveryPhase.CleanupBlocked ? item with { Phase = RecoveryPhase.Revoked } : item).ToArray(),
-                Admissions = _state.Admissions?.Where(item => item.RemotePeer != peer.Value).ToArray() });
-            foreach (var instance in _liveAdmissions.Values.Where(entry => entry.Admission.RemotePeer == peer.Value)
+                Admissions = _state.Admissions?.Where(item => item.RemotePeer != peer.Value && item.IssuerPeer != peer.Value).ToArray() });
+            foreach (var instance in _liveAdmissions.Values.Where(entry => entry.Admission.RemotePeer == peer.Value || entry.Admission.IssuerPeer == peer.Value)
                 .Select(entry => entry.Admission.Instance).ToArray())
                 _liveAdmissions.Remove(instance);
         }
@@ -374,6 +420,10 @@ public sealed class NextCoreStateStore : IDisposable
             if (document.RootElement.TryGetProperty("admissions", out _) != (state.SchemaVersion >= 2) ||
                 document.RootElement.TryGetProperty("trustDomain", out _) != (state.SchemaVersion == 3))
                 throw new InvalidDataException("State sections do not match their schema");
+            if (document.RootElement.TryGetProperty("admissions", out var admissions) && admissions.ValueKind == JsonValueKind.Array &&
+                admissions.EnumerateArray().Any(entry => entry.ValueKind == JsonValueKind.Object &&
+                    entry.TryGetProperty("issuerPeer", out var issuer) && issuer.ValueKind != JsonValueKind.String))
+                throw new InvalidDataException("Invalid domain issuer identity");
             Validate(state); return state;
         }
         catch (JsonException error) { throw new InvalidDataException("NextCore state is corrupt; data retained", error); }
@@ -411,6 +461,8 @@ public sealed class NextCoreStateStore : IDisposable
         }
         if (state.Admissions is { } admissions &&
             (admissions.Count > 128 || admissions.Any(item => item is null || !item.IsValid() ||
+                item.IssuerPeer is { } issuer && (state.TrustDomain is null || !admissions.Any(parent =>
+                    parent is { Confirmed: true, IssuerPeer: null } && parent.RemotePeer == issuer)) ||
                 state.Peers.Any(peer => peer.Id == item.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked)) ||
                 admissions.Select(item => item.Instance).Distinct(StringComparer.Ordinal).Count() != admissions.Count ||
                 admissions.Select(item => item.Authorization).Distinct(StringComparer.Ordinal).Count() != admissions.Count ||

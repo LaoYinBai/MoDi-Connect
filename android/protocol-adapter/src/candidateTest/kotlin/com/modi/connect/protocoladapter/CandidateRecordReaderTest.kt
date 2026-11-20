@@ -151,12 +151,40 @@ class CandidateRecordReaderTest {
                     assertSame(granted, stateA.stageDomainAdmission(raw, proof))
                     stateA.confirmLongTermAdmission(granted)
                     assertTrue(stateA.isCurrentConfirmedAdmission(granted))
+                    val issuerKey = deviceB.readPublicKey()
+                    val deviceC = protectedIdentity(File(test, "c"))
+                    val keyC = deviceC.initialize()
+                    val leaf = raw.copy(instance = "06".repeat(16), authorization = "06".repeat(16),
+                        remotePeer = HostIdentityCrypto.initialPeerId(keyC).toProtocolPeerId().value, publicKey = HexFormat.of().formatHex(keyC))
+                    assertThrows(IllegalStateException::class.java) { stateA.getDomainDelegationMessage(leaf, keyC) }
+                    val issuerProof = deviceB.sign(issuerKey, stateA.getDomainEnrollmentMessage(leaf))
+                    assertThrows(IllegalStateException::class.java) { stateA.stageDomainAdmission(leaf, issuerProof) }
+                    val rootProof = rootA.sign(rootA.readPublicKey(), stateA.getDomainDelegationMessage(leaf, issuerKey))
+                    val scoped = stateA.stageDelegatedDomainAdmission(leaf, issuerKey, rootProof, issuerProof)
+                    stateA.confirmLongTermAdmission(scoped)
+                    assertTrue(stateA.isCurrentConfirmedAdmission(scoped))
+                    assertEquals(raw.remotePeer, stateA.getSnapshot().admissions!!.single { it.instance == leaf.instance }.issuerPeer)
+                    val pendingLeaf = leaf.copy(instance = "07".repeat(16), authorization = "07".repeat(16))
+                    assertThrows(IllegalStateException::class.java) {
+                        stateA.stageDelegatedDomainAdmission(pendingLeaf, issuerKey, rootProof, issuerProof)
+                    }
+                    val pending = stateA.stageDelegatedDomainAdmission(pendingLeaf, issuerKey,
+                        rootA.sign(rootA.readPublicKey(), stateA.getDomainDelegationMessage(pendingLeaf, issuerKey)),
+                        deviceB.sign(issuerKey, stateA.getDomainEnrollmentMessage(pendingLeaf)))
+                    val independent = leaf.copy(instance = "08".repeat(16), authorization = "08".repeat(16))
+                    val independentProof = rootA.sign(rootA.readPublicKey(), stateA.getDomainEnrollmentMessage(independent))
+                    val independentGrant = stateA.stageDomainAdmission(independent, independentProof)
+                    stateA.confirmLongTermAdmission(independentGrant)
+                    stateA.revoke(remembered)
+                    assertFalse(stateA.isCurrentConfirmedAdmission(scoped))
+                    assertThrows(IllegalStateException::class.java) { stateA.confirmLongTermAdmission(pending) }
+                    assertTrue(stateA.isCurrentConfirmedAdmission(independentGrant))
                     stateA.close()
                     NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA, HostIdentityCrypto::verify).use { reopened ->
                         assertEquals(3, reopened.getSnapshot().schemaVersion)
                         assertFalse(reopened.isCurrentConfirmedAdmission(granted))
-                        assertThrows(IllegalStateException::class.java) { reopened.stageDomainAdmission(raw, proof) }
-                        reopened.revoke(remembered)
+                        assertEquals(independent.instance, reopened.getSnapshot().admissions!!.single().instance)
+                        assertThrows(IllegalStateException::class.java) { reopened.stageDomainAdmission(independent, independentProof) }
                         assertThrows(IllegalStateException::class.java) { reopened.stageDomainAdmission(raw, proof) }
                     }
                 }

@@ -100,12 +100,38 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Same(granted, stateA.StageDomainAdmission(raw, proof));
             stateA.ConfirmLongTermAdmission(granted);
             Assert.True(stateA.IsCurrentConfirmedAdmission(granted));
+            byte[] issuerKey = deviceB.ReadPublicKey();
+            var deviceC = OpenIdentity(Path.Combine(test.FullName, "c"));
+            byte[] keyC = deviceC.Initialize();
+            var leaf = raw with { Instance = Hex(6, 16), Authorization = Hex(6, 16),
+                RemotePeer = Convert.ToHexStringLower(Peer(keyC)), PublicKey = Convert.ToHexStringLower(keyC) };
+            Assert.Throws<InvalidOperationException>(() => stateA.GetDomainDelegationMessage(leaf, keyC));
+            byte[] issuerProof = deviceB.Sign(issuerKey, stateA.GetDomainEnrollmentMessage(leaf));
+            Assert.Throws<InvalidOperationException>(() => stateA.StageDomainAdmission(leaf, issuerProof));
+            byte[] rootProof = rootA.Sign(rootA.ReadPublicKey(), stateA.GetDomainDelegationMessage(leaf, issuerKey));
+            var scoped = stateA.StageDelegatedDomainAdmission(leaf, issuerKey, rootProof, issuerProof);
+            stateA.ConfirmLongTermAdmission(scoped);
+            Assert.True(stateA.IsCurrentConfirmedAdmission(scoped));
+            Assert.Equal(raw.RemotePeer, stateA.GetSnapshot().Admissions!.Single(entry => entry.Instance == leaf.Instance).IssuerPeer);
+            var pendingLeaf = leaf with { Instance = Hex(7, 16), Authorization = Hex(7, 16) };
+            Assert.Throws<InvalidOperationException>(() => stateA.StageDelegatedDomainAdmission(pendingLeaf, issuerKey, rootProof, issuerProof));
+            var pending = stateA.StageDelegatedDomainAdmission(pendingLeaf, issuerKey,
+                rootA.Sign(rootA.ReadPublicKey(), stateA.GetDomainDelegationMessage(pendingLeaf, issuerKey)),
+                deviceB.Sign(issuerKey, stateA.GetDomainEnrollmentMessage(pendingLeaf)));
+            var independent = leaf with { Instance = Hex(8, 16), Authorization = Hex(8, 16) };
+            byte[] independentProof = rootA.Sign(rootA.ReadPublicKey(), stateA.GetDomainEnrollmentMessage(independent));
+            var independentGrant = stateA.StageDomainAdmission(independent, independentProof);
+            stateA.ConfirmLongTermAdmission(independentGrant);
+            stateA.Revoke(remembered);
+            Assert.False(stateA.IsCurrentConfirmedAdmission(scoped));
+            Assert.Throws<InvalidOperationException>(() => stateA.ConfirmLongTermAdmission(pending));
+            Assert.True(stateA.IsCurrentConfirmedAdmission(independentGrant));
             stateA.Dispose();
             using var reopened = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA, Verify);
             Assert.Equal(3, reopened.GetSnapshot().SchemaVersion);
             Assert.False(reopened.IsCurrentConfirmedAdmission(granted));
-            Assert.Throws<InvalidOperationException>(() => reopened.StageDomainAdmission(raw, proof));
-            reopened.Revoke(remembered);
+            Assert.Equal(independent.Instance, Assert.Single(reopened.GetSnapshot().Admissions!).Instance);
+            Assert.Throws<InvalidOperationException>(() => reopened.StageDomainAdmission(independent, independentProof));
             Assert.Throws<InvalidOperationException>(() => reopened.StageDomainAdmission(raw, proof));
         }
         finally { test.Delete(recursive: true); }

@@ -16,7 +16,8 @@ public sealed record StoredAdmission(
     [property: JsonRequired] long GrantRevision,
     [property: JsonRequired] string GrantDeadline,
     [property: JsonRequired] string PermissionDigest,
-    [property: JsonRequired] bool Confirmed)
+    [property: JsonRequired] bool Confirmed,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IssuerPeer = null)
 {
     internal bool IsValid() =>
         IsHex(Instance, 32) && IsHex(LogicalSession, 32) && IsHex(LocalPeer, 64) &&
@@ -25,7 +26,8 @@ public sealed record StoredAdmission(
         PublicKey.Length % 2 == 0 && IsHex(PublicKey, PublicKey.Length) &&
         IsHex(BindingDigest, 64) && IsHex(MechanismDigest, 64) &&
         IsHex(Authorization, 32) && GrantRevision > 0 && IsHex(GrantDeadline, 16) &&
-        IsHex(PermissionDigest, 64, allowZero: true);
+        IsHex(PermissionDigest, 64, allowZero: true) &&
+        (IssuerPeer is null || IssuerPeer != LocalPeer && IssuerPeer != RemotePeer && IsHex(IssuerPeer, 64));
 
     private static bool IsHex(string? value, int count, bool allowZero = false) =>
         value?.Length == count && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') &&
@@ -35,12 +37,14 @@ public sealed record StoredAdmission(
 /// <summary>In-process handle for the host that staged this exact transaction.</summary>
 public sealed class AdmissionJournalEntry
 {
-    internal AdmissionJournalEntry(NextCoreStateStore owner, StoredAdmission admission)
+    internal AdmissionJournalEntry(NextCoreStateStore owner, StoredAdmission admission, AdmissionJournalEntry? issuer)
     {
         Owner = owner;
         Admission = admission;
+        Issuer = issuer;
     }
     internal NextCoreStateStore Owner { get; }
     internal StoredAdmission Admission { get; }
+    internal AdmissionJournalEntry? Issuer { get; }
     internal bool Confirmed { get; set; }
 }
