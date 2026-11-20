@@ -33,12 +33,13 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         fun open(profileRoot: File) = NextCoreStateStore(profileRoot)
 
         fun openBound(profileRoot: File, identity: ProtectedLocalIdentity, initialPeerId: (ByteArray) -> ByteArray,
-            trustRoot: ProtectedLocalIdentity? = null): NextCoreStateStore {
+            trustRoot: ProtectedLocalIdentity? = null,
+            verifyTrustSignature: ((ByteArray, ByteArray, ByteArray) -> Boolean)? = null): NextCoreStateStore {
             require(identity.ownsProfile(profileRoot)) { "Identity belongs to another profile" }
             require(trustRoot == null || trustRoot.ownsProfile(profileRoot, trustDomainRoot = true)) {
                 "Trust authority requires a separate key in the same profile"
             }
-            return NextCoreStateStore(profileRoot, BoundIdentity(identity, initialPeerId, trustRoot))
+            return NextCoreStateStore(profileRoot, BoundIdentity(identity, initialPeerId, trustRoot, verifyTrustSignature))
         }
         internal fun checkNoLinks(path: File) {
             generateSequence(path.toPath().toAbsolutePath()) { it.parent }.forEach { check(!Files.isSymbolicLink(it)) { "Linked state paths are not admitted" } }
@@ -80,7 +81,7 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     }
 
     private class BoundIdentity(private val store: ProtectedLocalIdentity, private val initialPeerId: (ByteArray) -> ByteArray,
-        private val trustRoot: ProtectedLocalIdentity?) {
+        private val trustRoot: ProtectedLocalIdentity?, private val verifyTrustSignature: ((ByteArray, ByteArray, ByteArray) -> Boolean)?) {
         fun readLocal(initialize: Boolean): String = derivePeer(if (initialize) store.initialize() else store.readPublicKey())
 
         fun matches(admission: StoredAdmission, localPeer: String): Boolean {
@@ -99,6 +100,10 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
             val publicKey = trustRoot?.readPublicKey() ?: return false
             return hex(publicKey) == domain.publicKey && derivePeer(publicKey) == domain.authorityPeer
         }
+
+        fun verifyEnrollment(domain: StoredTrustDomain, admission: StoredAdmission, signature: ByteArray): Boolean =
+            signature.size == 64 && verifyTrustSignature?.invoke(domain.authorityKey(),
+                domain.enrollmentMessage(admission), signature.copyOf()) == true
 
         private fun derivePeer(key: ByteArray): String {
             val peer = initialPeerId(key)
@@ -131,14 +136,38 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     fun stageLongTermAdmission(admission: StoredAdmission): AdmissionJournalEntry = synchronized(gate) {
         ensureActive()
         check(state.trustDomain == null) { "This device requires its current domain's enrollment authority" }
+        validatePreparedAdmission(admission)
+        stageAdmission(admission)
+    }
+
+    /** Produces the exact bytes for the current domain's authorized local signer. */
+    fun getDomainEnrollmentMessage(admission: StoredAdmission): ByteArray = synchronized(gate) {
+        ensureActive()
+        val domain = checkNotNull(state.trustDomain) { "No active trust domain" }
+        validatePreparedAdmission(admission)
+        domain.enrollmentMessage(admission)
+    }
+
+    fun stageDomainAdmission(admission: StoredAdmission, signature: ByteArray): AdmissionJournalEntry = synchronized(gate) {
+        ensureActive()
+        val domain = checkNotNull(state.trustDomain) { "No active trust domain" }
+        validatePreparedAdmission(admission)
+        check(identity?.verifyEnrollment(domain, admission, signature) == true) { "Current domain enrollment proof was not accepted" }
+        stageAdmission(admission)
+    }
+
+    private fun validatePreparedAdmission(admission: StoredAdmission) {
         require(!admission.confirmed && admission.isValid() && identity?.matches(admission, state.localPeer) != false) {
             "Invalid prepared admission"
         }
         check(state.peers.none { it.id == admission.remotePeer && it.policy == RememberedPeerPolicy.Revoked }) {
             "Peer authorization was withdrawn"
         }
+    }
+
+    private fun stageAdmission(admission: StoredAdmission): AdmissionJournalEntry {
         val existing = state.admissions.orEmpty()
-        liveAdmissions[admission.instance]?.takeIf { it.admission == admission }?.let { return@synchronized it }
+        liveAdmissions[admission.instance]?.takeIf { it.admission == admission }?.let { return it }
         check(existing.none { it.instance == admission.instance || it.authorization == admission.authorization }) {
             "Admission association was already used"
         }
@@ -146,8 +175,8 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
             it.localPeer == admission.localPeer && it.remotePeer == admission.remotePeer &&
                 (it.identityAlgorithm != admission.identityAlgorithm || it.publicKey != admission.publicKey)
         }) { "Identity rotation requires separate authority" }
-        commit(state.copy(schemaVersion = 2, admissions = existing + admission))
-        AdmissionJournalEntry(this, admission).also { liveAdmissions[admission.instance] = it }
+        commit(state.copy(schemaVersion = maxOf(2, state.schemaVersion), admissions = existing + admission))
+        return AdmissionJournalEntry(this, admission).also { liveAdmissions[admission.instance] = it }
     }
 
     /** Called after the exact native owner reports joint committed Ready. */

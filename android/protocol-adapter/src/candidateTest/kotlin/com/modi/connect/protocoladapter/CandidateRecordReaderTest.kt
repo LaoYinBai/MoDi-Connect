@@ -123,7 +123,7 @@ class CandidateRecordReaderTest {
                 assertNotEquals(domainA.authorityPeer, domainB.authorityPeer)
                 assertTrue(stateB.getSnapshot().admissions!!.isEmpty())
                 assertThrows(IOException::class.java) { NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId).close() }
-                NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA).use { stateA ->
+                NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA, HostIdentityCrypto::verify).use { stateA ->
                     val snapshot = stateA.getSnapshot()
                     assertEquals(3, snapshot.schemaVersion)
                     assertEquals(domainA, snapshot.trustDomain)
@@ -138,6 +138,27 @@ class CandidateRecordReaderTest {
                         stateA.beginManualRecovery("protocol.test", remembered, TransportProviderId.parse("community.test"))
                     }
                     assertNull(stateA.tryReserveAttempt("protocol.test"))
+                    val challenge = stateA.getDomainEnrollmentMessage(raw)
+                    assertEquals(347, challenge.size)
+                    val foreign = rootB.sign(rootB.readPublicKey(), challenge)
+                    assertThrows(IllegalStateException::class.java) { stateA.stageDomainAdmission(raw, foreign) }
+                    val proof = rootA.sign(rootA.readPublicKey(), challenge)
+                    assertThrows(IllegalStateException::class.java) { stateA.stageDomainAdmission(raw.copy(grantRevision = 2), proof) }
+                    assertThrows(IllegalStateException::class.java) { stateA.stageDomainAdmission(raw.copy(permissionDigest = "06".repeat(32)), proof) }
+                    assertTrue(stateA.getSnapshot().admissions!!.isEmpty())
+                    val granted = stateA.stageDomainAdmission(raw, proof)
+                    assertFalse(stateA.isCurrentConfirmedAdmission(granted))
+                    assertSame(granted, stateA.stageDomainAdmission(raw, proof))
+                    stateA.confirmLongTermAdmission(granted)
+                    assertTrue(stateA.isCurrentConfirmedAdmission(granted))
+                    stateA.close()
+                    NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA, HostIdentityCrypto::verify).use { reopened ->
+                        assertEquals(3, reopened.getSnapshot().schemaVersion)
+                        assertFalse(reopened.isCurrentConfirmedAdmission(granted))
+                        assertThrows(IllegalStateException::class.java) { reopened.stageDomainAdmission(raw, proof) }
+                        reopened.revoke(remembered)
+                        assertThrows(IllegalStateException::class.java) { reopened.stageDomainAdmission(raw, proof) }
+                    }
                 }
             }
         } finally { check(test.deleteRecursively()) }
@@ -151,17 +172,20 @@ class CandidateRecordReaderTest {
             val right = File(root, "right")
             val leftIdentity = protectedIdentity(left)
             val rightIdentity = protectedIdentity(right)
+            val domainRoot = if (revokeLocal) protectedIdentity(left, trustDomainRoot = true) else null
             assertThrows(IllegalArgumentException::class.java) {
                 NextCoreStateStore.openBound(left, rightIdentity, HostIdentityCrypto::initialPeerId).close()
             }
-            NextCoreStateStore.openBound(left, leftIdentity, HostIdentityCrypto::initialPeerId).use { a ->
+            NextCoreStateStore.openBound(left, leftIdentity, HostIdentityCrypto::initialPeerId, domainRoot, HostIdentityCrypto::verify).use { a ->
+                if (domainRoot != null) a.createFirstTrustDomain()
                 NextCoreStateStore.openBound(right, rightIdentity, HostIdentityCrypto::initialPeerId).use { b ->
-                    runHandshake(accept, sockets, temporary, recover, revokeLocal, a, b, leftIdentity, rightIdentity)
+                    runHandshake(accept, sockets, temporary, recover, revokeLocal, a, b, leftIdentity, rightIdentity, domainRoot)
                 }
             }
             for ((path, identity) in listOf(left to leftIdentity, right to rightIdentity)) {
                 assertThrows(IOException::class.java) { NextCoreStateStore.open(path).close() }
-                NextCoreStateStore.openBound(path, identity, HostIdentityCrypto::initialPeerId).use { reopened ->
+                NextCoreStateStore.openBound(path, identity, HostIdentityCrypto::initialPeerId,
+                    domainRoot.takeIf { path == left }, HostIdentityCrypto::verify).use { reopened ->
                     val state = reopened.getSnapshot()
                     if (revokeLocal && path == left) {
                         assertTrue(state.admissions!!.isEmpty())
@@ -212,9 +236,9 @@ class CandidateRecordReaderTest {
 
     private suspend fun runHandshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>?, temporary: Boolean,
         recover: Boolean, revokeLocal: Boolean, left: NextCoreStateStore, right: NextCoreStateStore,
-        leftIdentity: ProtectedLocalIdentity, rightIdentity: ProtectedLocalIdentity) {
+        leftIdentity: ProtectedLocalIdentity, rightIdentity: ProtectedLocalIdentity, leftDomainRoot: ProtectedLocalIdentity?) {
         class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?, private val store: NextCoreStateStore,
-            private val identityOwner: ProtectedLocalIdentity) {
+            private val identityOwner: ProtectedLocalIdentity, private val domainRoot: ProtectedLocalIdentity? = null) {
             val keyReference = byteArrayOf(id, 1)
             val public = identityOwner.readPublicKey()
             val identity = HostIdentityCrypto.initialPeerId(public)
@@ -271,10 +295,13 @@ class CandidateRecordReaderTest {
                 check(!temporary)
                 val grant = checkNotNull(request.prepared)
                 val hex = HexFormat.of()
-                val pending = store.stageLongTermAdmission(StoredAdmission(hex.formatHex(instance), hex.formatHex(request.logicalSession),
+                val record = StoredAdmission(hex.formatHex(instance), hex.formatHex(request.logicalSession),
                     hex.formatHex(identity), hex.formatHex(request.remotePeer), request.identityAlgorithm, hex.formatHex(request.publicKey),
                     hex.formatHex(request.bindingDigest), hex.formatHex(request.mechanismDigest), hex.formatHex(grant.authorization),
-                    grant.revision, grant.deadlineUs.toULong().toString(16).padStart(16, '0'), hex.formatHex(grant.permissionDigest), false))
+                    grant.revision, grant.deadlineUs.toULong().toString(16).padStart(16, '0'), hex.formatHex(grant.permissionDigest), false)
+                val pending = if (domainRoot == null) store.stageLongTermAdmission(record) else store.stageDomainAdmission(
+                    record, domainRoot.sign(domainRoot.readPublicKey(), store.getDomainEnrollmentMessage(record)),
+                )
                 assertFalse(store.getSnapshot().admissions!!.single().confirmed)
                 assertFalse(store.isCurrentConfirmedAdmission(pending))
                 return {
@@ -471,7 +498,7 @@ class CandidateRecordReaderTest {
                 native.close()
             }
         }
-        val a = Peer(41, 0, sockets?.first, left, leftIdentity)
+        val a = Peer(41, 0, sockets?.first, left, leftIdentity, leftDomainRoot)
         val b = Peer(42, 1, sockets?.second, right, rightIdentity)
         for (peer in listOf(a, b)) assertEquals(ProtocolSession.OK, peer.native.drive(peer.path(), 0, 1).status)
         suspend fun turn(now: Long) {

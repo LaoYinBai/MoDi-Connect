@@ -41,13 +41,13 @@ public sealed class NextCoreStateStore : IDisposable
     public static NextCoreStateStore Open(string profileRoot) => new(profileRoot);
 
     public static NextCoreStateStore OpenBound(string profileRoot, ProtectedLocalIdentity identity, Func<byte[], byte[]> initialPeerId,
-        ProtectedLocalIdentity? trustRoot = null)
+        ProtectedLocalIdentity? trustRoot = null, Func<byte[], byte[], byte[], bool>? verifyTrustSignature = null)
     {
         if (!identity.OwnsProfile(profileRoot)) throw new ArgumentException("Identity belongs to another profile", nameof(identity));
         if (trustRoot is not null && !trustRoot.OwnsProfile(profileRoot, trustDomainRoot: true))
             throw new ArgumentException("Trust authority requires a separate key in the same profile", nameof(trustRoot));
         ArgumentNullException.ThrowIfNull(initialPeerId);
-        return new(profileRoot, new(identity, initialPeerId, trustRoot));
+        return new(profileRoot, new(identity, initialPeerId, trustRoot, verifyTrustSignature));
     }
 
     private NextCoreStateStore(string profileRoot, BoundIdentity? identity = null)
@@ -98,7 +98,8 @@ public sealed class NextCoreStateStore : IDisposable
         return snapshot;
     }
 
-    private sealed class BoundIdentity(ProtectedLocalIdentity store, Func<byte[], byte[]> initialPeerId, ProtectedLocalIdentity? trustRoot)
+    private sealed class BoundIdentity(ProtectedLocalIdentity store, Func<byte[], byte[]> initialPeerId,
+        ProtectedLocalIdentity? trustRoot, Func<byte[], byte[], byte[], bool>? verifyTrustSignature)
     {
         internal string ReadLocal(bool initialize) => DerivePeer(initialize ? store.Initialize() : store.ReadPublicKey());
 
@@ -119,6 +120,10 @@ public sealed class NextCoreStateStore : IDisposable
             byte[] publicKey = trustRoot.ReadPublicKey();
             return Convert.ToHexStringLower(publicKey) == domain.PublicKey && DerivePeer(publicKey) == domain.AuthorityPeer;
         }
+
+        internal bool VerifyEnrollment(StoredTrustDomain domain, StoredAdmission admission, ReadOnlySpan<byte> signature) =>
+            signature.Length == 64 && verifyTrustSignature?.Invoke(Convert.FromHexString(domain.PublicKey),
+                domain.EnrollmentMessage(admission), signature.ToArray()) == true;
 
         private string DerivePeer(byte[] key)
         {
@@ -164,23 +169,58 @@ public sealed class NextCoreStateStore : IDisposable
             EnsureActive();
             if (_state.TrustDomain is not null)
                 throw new InvalidOperationException("This device requires its current domain's enrollment authority");
-            if (admission.Confirmed || !admission.IsValid() || _identity?.Matches(admission, _state.LocalPeer) == false)
-                throw new ArgumentException("Invalid prepared admission");
-            if (_state.Peers.Any(peer => peer.Id == admission.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked))
-                throw new InvalidOperationException("Peer authorization was withdrawn");
-            var existing = _state.Admissions ?? [];
-            if (_liveAdmissions.TryGetValue(admission.Instance, out var live) && live.Admission == admission)
-                return live;
-            if (existing.Any(item => item.Instance == admission.Instance || item.Authorization == admission.Authorization))
-                throw new InvalidOperationException("Admission association was already used");
-            if (existing.Any(item => item.LocalPeer == admission.LocalPeer && item.RemotePeer == admission.RemotePeer &&
-                (item.IdentityAlgorithm != admission.IdentityAlgorithm || item.PublicKey != admission.PublicKey)))
-                throw new InvalidOperationException("Identity rotation requires separate authority");
-            Commit(_state with { SchemaVersion = 2, Admissions = existing.Append(admission).ToArray() });
-            var entry = new AdmissionJournalEntry(this, admission);
-            _liveAdmissions.Add(admission.Instance, entry);
-            return entry;
+            ValidatePreparedAdmission(admission);
+            return StageAdmission(admission);
         }
+    }
+
+    /// <summary>Produces the exact bytes for the current domain's authorized local signer.</summary>
+    public byte[] GetDomainEnrollmentMessage(StoredAdmission admission)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            var domain = _state.TrustDomain ?? throw new InvalidOperationException("No active trust domain");
+            ValidatePreparedAdmission(admission);
+            return domain.EnrollmentMessage(admission);
+        }
+    }
+
+    public AdmissionJournalEntry StageDomainAdmission(StoredAdmission admission, ReadOnlySpan<byte> signature)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            var domain = _state.TrustDomain ?? throw new InvalidOperationException("No active trust domain");
+            ValidatePreparedAdmission(admission);
+            if (_identity?.VerifyEnrollment(domain, admission, signature) != true)
+                throw new InvalidOperationException("Current domain enrollment proof was not accepted");
+            return StageAdmission(admission);
+        }
+    }
+
+    private void ValidatePreparedAdmission(StoredAdmission admission)
+    {
+        if (admission.Confirmed || !admission.IsValid() || _identity?.Matches(admission, _state.LocalPeer) == false)
+            throw new ArgumentException("Invalid prepared admission");
+        if (_state.Peers.Any(peer => peer.Id == admission.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked))
+            throw new InvalidOperationException("Peer authorization was withdrawn");
+    }
+
+    private AdmissionJournalEntry StageAdmission(StoredAdmission admission)
+    {
+        var existing = _state.Admissions ?? [];
+        if (_liveAdmissions.TryGetValue(admission.Instance, out var live) && live.Admission == admission)
+            return live;
+        if (existing.Any(item => item.Instance == admission.Instance || item.Authorization == admission.Authorization))
+            throw new InvalidOperationException("Admission association was already used");
+        if (existing.Any(item => item.LocalPeer == admission.LocalPeer && item.RemotePeer == admission.RemotePeer &&
+            (item.IdentityAlgorithm != admission.IdentityAlgorithm || item.PublicKey != admission.PublicKey)))
+            throw new InvalidOperationException("Identity rotation requires separate authority");
+        Commit(_state with { SchemaVersion = Math.Max(2, _state.SchemaVersion), Admissions = existing.Append(admission).ToArray() });
+        var entry = new AdmissionJournalEntry(this, admission);
+        _liveAdmissions.Add(admission.Instance, entry);
+        return entry;
     }
 
     /// <summary>Called after the exact native owner reports joint committed Ready.</summary>

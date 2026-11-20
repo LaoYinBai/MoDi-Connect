@@ -83,9 +83,12 @@ public sealed partial class CandidateRecordReaderTests
             string right = Path.Combine(root.FullName, "right");
             var leftIdentity = OpenIdentity(left);
             var rightIdentity = OpenIdentity(right);
-            using var a = OpenBound(left, leftIdentity);
+            var leftRoot = OpenIdentity(left, trustDomainRoot: true);
+            using var a = NextCoreStateStore.OpenBound(left, leftIdentity, key => Candidate.HostIdentityCrypto.InitialPeerId(key),
+                leftRoot, (key, message, signature) => Candidate.HostIdentityCrypto.Verify(key, message, signature));
             using var b = OpenBound(right, rightIdentity);
-            await DriveAdmissionAsync(a, b, leftIdentity, rightIdentity, revoke: true);
+            a.CreateFirstTrustDomain();
+            await DriveAdmissionAsync(a, b, leftIdentity, rightIdentity, revoke: true, leftRoot: leftRoot);
             Assert.Empty(a.GetSnapshot().Admissions!);
             Assert.Equal(RememberedPeerPolicy.Revoked, Assert.Single(a.GetSnapshot().Peers).Policy);
             Assert.True(Assert.Single(b.GetSnapshot().Admissions!).Confirmed);
@@ -94,10 +97,11 @@ public sealed partial class CandidateRecordReaderTests
     }
 
     private static async Task DriveAdmissionAsync(NextCoreStateStore left, NextCoreStateStore right,
-        ProtectedLocalIdentity leftIdentity, ProtectedLocalIdentity rightIdentity, bool temporary = false, bool revoke = false)
+        ProtectedLocalIdentity leftIdentity, ProtectedLocalIdentity rightIdentity, bool temporary = false, bool revoke = false,
+        ProtectedLocalIdentity? leftRoot = null)
     {
         ulong now = checked((ulong)WindowsProtocolClock.NowUs());
-        var a = new AdmissionPeer(81, 0, left, leftIdentity, temporary);
+        var a = new AdmissionPeer(81, 0, left, leftIdentity, temporary, leftRoot);
         var b = new AdmissionPeer(82, 1, right, rightIdentity, temporary);
         await a.StartAsync(now);
         await b.StartAsync(now);
@@ -189,7 +193,8 @@ public sealed partial class CandidateRecordReaderTests
         private int _releases;
         private bool _consented;
 
-        internal AdmissionPeer(byte id, byte role, NextCoreStateStore store, ProtectedLocalIdentity identity, bool temporary)
+        internal AdmissionPeer(byte id, byte role, NextCoreStateStore store, ProtectedLocalIdentity identity, bool temporary,
+            ProtectedLocalIdentity? domainRoot = null)
         {
             _id = id;
             _instance = Enumerable.Repeat(id, 16).ToArray();
@@ -222,13 +227,15 @@ public sealed partial class CandidateRecordReaderTests
                 request =>
                 {
                     var prepared = request.Prepared!;
-                    var pending = store.StageLongTermAdmission(new(
+                    var record = new StoredAdmission(
                         Convert.ToHexStringLower(_instance), Convert.ToHexStringLower(request.LogicalSession.Span),
                         Peer.Value, Convert.ToHexStringLower(request.RemotePeer.Span), request.Algorithm,
                         Convert.ToHexStringLower(request.PublicKey.Span), Convert.ToHexStringLower(request.BindingDigest.Span),
                         Convert.ToHexStringLower(request.MechanismDigest.Span), Convert.ToHexStringLower(prepared.Authorization),
                         checked((long)prepared.Revision), prepared.DeadlineUs.ToString("x16"),
-                        Convert.ToHexStringLower(prepared.PermissionDigest), false));
+                        Convert.ToHexStringLower(prepared.PermissionDigest), false);
+                    var pending = domainRoot is null ? store.StageLongTermAdmission(record) :
+                        store.StageDomainAdmission(record, domainRoot.Sign(domainRoot.ReadPublicKey(), store.GetDomainEnrollmentMessage(record)));
                     Assert.False(Assert.Single(store.GetSnapshot().Admissions!).Confirmed);
                     Assert.False(store.IsCurrentConfirmedAdmission(pending));
                     return () =>

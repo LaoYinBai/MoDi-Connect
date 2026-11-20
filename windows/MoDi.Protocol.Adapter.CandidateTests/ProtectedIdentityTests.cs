@@ -54,6 +54,7 @@ public sealed partial class CandidateRecordReaderTests
             var deviceB = OpenIdentity(b);
             var rootB = OpenIdentity(b, trustDomainRoot: true);
             static byte[] Peer(byte[] key) => Candidate.HostIdentityCrypto.InitialPeerId(key);
+            static bool Verify(byte[] key, byte[] message, byte[] signature) => Candidate.HostIdentityCrypto.Verify(key, message, signature);
             Assert.Throws<ArgumentException>(() => NextCoreStateStore.OpenBound(a, deviceA, Peer, deviceA));
             Assert.Throws<ArgumentException>(() => NextCoreStateStore.OpenBound(a, deviceA, Peer, rootB));
             StoredTrustDomain domainA;
@@ -71,7 +72,7 @@ public sealed partial class CandidateRecordReaderTests
             Assert.NotEqual(domainA.AuthorityPeer, domainB.AuthorityPeer);
             Assert.Empty(stateB.GetSnapshot().Admissions!);
             Assert.Throws<InvalidDataException>(() => NextCoreStateStore.OpenBound(a, deviceA, Peer));
-            using var stateA = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA);
+            using var stateA = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA, Verify);
             var snapshot = stateA.GetSnapshot();
             Assert.Equal(3, snapshot.SchemaVersion);
             Assert.Equal(domainA, snapshot.TrustDomain);
@@ -86,6 +87,26 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Throws<InvalidOperationException>(() => stateA.BeginManualRecovery("protocol.test", remembered,
                 TransportProviderId.Parse("community.test")));
             Assert.Null(stateA.TryReserveAttempt("protocol.test"));
+            byte[] challenge = stateA.GetDomainEnrollmentMessage(raw);
+            Assert.Equal(347, challenge.Length);
+            byte[] foreign = rootB.Sign(rootB.ReadPublicKey(), challenge);
+            Assert.Throws<InvalidOperationException>(() => stateA.StageDomainAdmission(raw, foreign));
+            byte[] proof = rootA.Sign(rootA.ReadPublicKey(), challenge);
+            Assert.Throws<InvalidOperationException>(() => stateA.StageDomainAdmission(raw with { GrantRevision = 2 }, proof));
+            Assert.Throws<InvalidOperationException>(() => stateA.StageDomainAdmission(raw with { PermissionDigest = Hex(6, 32) }, proof));
+            Assert.Empty(stateA.GetSnapshot().Admissions!);
+            var granted = stateA.StageDomainAdmission(raw, proof);
+            Assert.False(stateA.IsCurrentConfirmedAdmission(granted));
+            Assert.Same(granted, stateA.StageDomainAdmission(raw, proof));
+            stateA.ConfirmLongTermAdmission(granted);
+            Assert.True(stateA.IsCurrentConfirmedAdmission(granted));
+            stateA.Dispose();
+            using var reopened = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA, Verify);
+            Assert.Equal(3, reopened.GetSnapshot().SchemaVersion);
+            Assert.False(reopened.IsCurrentConfirmedAdmission(granted));
+            Assert.Throws<InvalidOperationException>(() => reopened.StageDomainAdmission(raw, proof));
+            reopened.Revoke(remembered);
+            Assert.Throws<InvalidOperationException>(() => reopened.StageDomainAdmission(raw, proof));
         }
         finally { test.Delete(recursive: true); }
     }
