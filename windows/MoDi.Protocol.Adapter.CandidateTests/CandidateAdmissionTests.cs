@@ -3,6 +3,7 @@ using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
 using MoDi.App.Contracts.Transports;
+using MoDi.Desktop.Platform.Runtime;
 using MoDi.State;
 using Xunit;
 using Candidate = MoDi.Protocol;
@@ -95,11 +96,12 @@ public sealed partial class CandidateRecordReaderTests
     private static async Task DriveAdmissionAsync(NextCoreStateStore left, NextCoreStateStore right,
         ProtectedLocalIdentity leftIdentity, ProtectedLocalIdentity rightIdentity, bool temporary = false, bool revoke = false)
     {
+        ulong now = checked((ulong)WindowsProtocolClock.NowUs());
         var a = new AdmissionPeer(81, 0, left, leftIdentity, temporary);
         var b = new AdmissionPeer(82, 1, right, rightIdentity, temporary);
-        await a.StartAsync();
-        await b.StartAsync();
-        ulong now = 1;
+        await a.StartAsync(now);
+        await b.StartAsync(now);
+        now++;
         async Task UntilAsync(Func<bool> condition)
         {
             for (int turn = 0; turn < 64 && !condition(); turn++, now++)
@@ -258,9 +260,9 @@ public sealed partial class CandidateRecordReaderTests
             return Task.FromResult<ProtocolHostReceipt?>(null);
         }
 
-        internal async Task StartAsync() => Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(
+        internal async Task StartAsync(ulong now) => Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(
             _io.AddPath(_instance, Guid.NewGuid(), new(TransportProviderId.Parse("community.test"), TransportDeliveryMode.Message, 1200),
-                [1], _instance, 1), 0, 1)).Status);
+                [1], _instance, 1), now, 1)).Status);
 
         internal async Task TurnAsync(AdmissionPeer other, ulong now)
         {
