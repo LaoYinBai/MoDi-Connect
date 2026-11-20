@@ -34,6 +34,8 @@ internal class ProtocolHostEntropy(private val io: ProtocolHostIo) {
                 // Empty result settles the bounded native request without supplying entropy.
             } finally { material.fill(0) }
         }
-        return io.command(20, body.array().copyOf(body.position()))
+        val owned = body.array()
+        return try { io.command(20, if (body.position() == owned.size) owned else owned.copyOf(body.position())) }
+        finally { owned.fill(0) }
     }
 }

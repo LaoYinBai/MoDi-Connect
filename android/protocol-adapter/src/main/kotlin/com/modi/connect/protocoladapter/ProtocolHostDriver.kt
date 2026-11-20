@@ -48,7 +48,7 @@ internal class ProtocolHostDriver(
                 pending = when (opcode) {
                     1, 9 -> ProtocolHostReceipt(completeIo(output))
                     2 -> ProtocolHostReceipt(signer.complete(output, now))
-                    13 -> ProtocolHostReceipt(entropy.complete(output, now()))
+                    13 -> ProtocolHostReceipt(entropy.complete(output, now()), sensitive = true)
                     14 -> when {
                         qrConsumption != null && ProtocolHostQrConsumption.isConsume(output) -> qrConsumption.complete(output, now())
                         pakeVerifier != null && ProtocolHostPakeVerifier.isSetup(output) -> pakeVerifier.complete(output, now())

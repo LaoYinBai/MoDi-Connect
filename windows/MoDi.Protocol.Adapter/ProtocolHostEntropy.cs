@@ -20,19 +20,23 @@ internal sealed class ProtocolHostEntropy(ProtocolHostIo io, Action<byte[]>? fil
         var body = new byte[now < deadline ? 12 + count : 12];
         BinaryPrimitives.WriteUInt64LittleEndian(body, request);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(8), purpose);
-        if (body.Length > 12)
+        try
         {
-            byte[] bytes = new byte[count];
-            try
+            if (body.Length > 12)
             {
-                if (fill is null) RandomNumberGenerator.Fill(bytes); else fill(bytes);
-                if (bytes.AsSpan().IndexOfAnyExcept((byte)0) < 0) return io.Command(20, body.AsSpan(0, 12));
-                BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(10), (ushort)count);
-                bytes.CopyTo(body, 12);
+                byte[] bytes = new byte[count];
+                try
+                {
+                    if (fill is null) RandomNumberGenerator.Fill(bytes); else fill(bytes);
+                    if (bytes.AsSpan().IndexOfAnyExcept((byte)0) < 0) return io.Command(20, body.AsSpan(0, 12));
+                    BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(10), (ushort)count);
+                    bytes.CopyTo(body, 12);
+                }
+                catch (CryptographicException) { return io.Command(20, body.AsSpan(0, 12)); }
+                finally { CryptographicOperations.ZeroMemory(bytes); }
             }
-            catch (CryptographicException) { return io.Command(20, body.AsSpan(0, 12)); }
-            finally { CryptographicOperations.ZeroMemory(bytes); }
+            return io.Command(20, body);
         }
-        return io.Command(20, body);
+        finally { CryptographicOperations.ZeroMemory(body); }
     }
 }

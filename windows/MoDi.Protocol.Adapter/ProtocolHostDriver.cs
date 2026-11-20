@@ -51,7 +51,7 @@ internal sealed class ProtocolHostDriver(
                     {
                         1 or 9 => new(await CompleteIoAsync(output, token).ConfigureAwait(false)),
                         2 => new(await signer.CompleteAsync(output, now, token).ConfigureAwait(false)),
-                        13 => new(_entropy.Complete(output, now())),
+                        13 => new(_entropy.Complete(output, now()), Sensitive: true),
                         14 when qrConsumption is not null && ProtocolHostQrConsumption.IsConsume(output) =>
                             await qrConsumption.CompleteAsync(output, now(), token).ConfigureAwait(false),
                         14 when pakeVerifier is not null && ProtocolHostPakeVerifier.IsSetup(output) =>
