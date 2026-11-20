@@ -9,8 +9,8 @@ public sealed record StoredTrustDomain(
     [property: JsonRequired] string PublicKey,
     [property: JsonRequired] long RootRevision)
 {
-    internal bool IsValid(string devicePeer) => IsKey(Id) && RootRevision == 1 &&
-        AuthorityPeer != devicePeer && IsKey(AuthorityPeer) && IsKey(PublicKey);
+    internal bool IsValid(string devicePeer) => IsFingerprint(Id) && RootRevision == 1 &&
+        AuthorityPeer != devicePeer && IsFingerprint(AuthorityPeer) && IsFingerprint(PublicKey);
 
     internal byte[] EnrollmentMessage(StoredAdmission admission)
     {
@@ -38,6 +38,6 @@ public sealed record StoredTrustDomain(
     internal byte[] DelegationMessage(StoredAdmission admission, ReadOnlySpan<byte> issuerKey) =>
         [.. "MoDi.NextCore2.DomainDelegation.1"u8, .. issuerKey, .. EnrollmentMessage(admission)];
 
-    private static bool IsKey(string? value) => value?.Length == 64 &&
+    internal static bool IsFingerprint(string? value) => value?.Length == 64 &&
         value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') && value.Any(c => c != '0');
 }

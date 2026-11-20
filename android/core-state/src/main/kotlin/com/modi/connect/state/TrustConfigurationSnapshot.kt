@@ -11,3 +11,8 @@ data class TrustConfigurationGrant(val peerId: String, val issuerPeer: String, v
 data class TrustConfigurationSnapshot(val schemaVersion: Int, val sourcePeer: String, val sourceRevision: Long,
     val domain: StoredTrustDomain, val peers: List<TrustConfigurationPeer>, val grants: List<TrustConfigurationGrant>,
     val revokedPeers: List<String>)
+
+enum class TrustImportDisposition { ForeignDomain, StaleSource, PendingVerification }
+
+data class TrustImportPreview(val disposition: TrustImportDisposition, val pendingPeers: List<String>,
+    val blockedRevokedPeers: List<String>)

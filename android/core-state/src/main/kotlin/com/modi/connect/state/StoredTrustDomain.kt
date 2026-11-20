@@ -5,8 +5,8 @@ import java.nio.ByteOrder
 
 /** The local domain's first authority anchor. No secret or live permissions are stored here. */
 data class StoredTrustDomain(val id: String, val authorityPeer: String, val publicKey: String, val rootRevision: Long) {
-    internal fun isValid(devicePeer: String): Boolean = isKey(id) && rootRevision == 1L &&
-        authorityPeer != devicePeer && isKey(authorityPeer) && isKey(publicKey)
+    internal fun isValid(devicePeer: String): Boolean = isFingerprint(id) && rootRevision == 1L &&
+        authorityPeer != devicePeer && isFingerprint(authorityPeer) && isFingerprint(publicKey)
 
     internal fun enrollmentMessage(admission: StoredAdmission): ByteArray {
         val label = "MoDi.NextCore2.DomainEnrollment.1".encodeToByteArray()
@@ -29,6 +29,7 @@ data class StoredTrustDomain(val id: String, val authorityPeer: String, val publ
         hex.substring(index * 2, index * 2 + 2).toInt(16).toByte()
     }
 
-    private fun isKey(value: String) = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' } &&
-        value.any { it != '0' }
+    internal companion object {
+        fun isFingerprint(value: String) = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' } && value.any { it != '0' }
+    }
 }

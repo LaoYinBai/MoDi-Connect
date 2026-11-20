@@ -142,6 +142,16 @@ public sealed partial class CandidateRecordReaderTests
             Assert.DoesNotContain("BindingDigest", json, StringComparison.Ordinal);
             Assert.DoesNotContain("GrantDeadline", json, StringComparison.Ordinal);
             Assert.DoesNotContain("LogicalSession", json, StringComparison.Ordinal);
+            var stale = stateA.PreviewTrustConfiguration(beforeRevocation);
+            Assert.Equal(TrustImportDisposition.StaleSource, stale.Disposition);
+            Assert.Empty(stale.PendingPeers);
+            Assert.Equal(remembered.Value, Assert.Single(stale.BlockedRevokedPeers));
+            var unverified = stateA.PreviewTrustConfiguration(beforeRevocation with { SourcePeer = leaf.RemotePeer, SourceRevision = long.MaxValue });
+            Assert.Equal(TrustImportDisposition.PendingVerification, unverified.Disposition);
+            Assert.Equal(leaf.RemotePeer, Assert.Single(unverified.PendingPeers));
+            Assert.Equal(remembered.Value, Assert.Single(unverified.BlockedRevokedPeers));
+            Assert.Equal(TrustImportDisposition.ForeignDomain, stateA.PreviewTrustConfiguration(beforeRevocation with { Domain = domainB }).Disposition);
+            Assert.Equal(evidence.SourceRevision, stateA.GetSnapshot().Revision);
             stateA.Dispose();
             using var reopened = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA, Verify);
             Assert.Equal(3, reopened.GetSnapshot().SchemaVersion);

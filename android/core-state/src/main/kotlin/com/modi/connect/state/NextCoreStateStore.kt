@@ -153,6 +153,25 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
             Collections.unmodifiableList(grants), Collections.unmodifiableList(revocations))
     }
 
+    /** Shows a possible configuration import without granting authority or modifying the profile. */
+    fun previewTrustConfiguration(candidate: TrustConfigurationSnapshot): TrustImportPreview = synchronized(gate) {
+        ensureActive()
+        require(candidate.schemaVersion == 1 && candidate.sourceRevision > 0 && StoredTrustDomain.isFingerprint(candidate.sourcePeer) &&
+            candidate.peers.size <= 128 && candidate.grants.size <= 128 && candidate.revokedPeers.size <= 256 &&
+            candidate.peers.all { StoredTrustDomain.isFingerprint(it.peerId) }
+        ) { "Invalid trust configuration scope" }
+        if (state.trustDomain == null || state.trustDomain != candidate.domain)
+            return@synchronized TrustImportPreview(TrustImportDisposition.ForeignDomain, emptyList(), emptyList())
+        val presented = candidate.peers.map { it.peerId }.toSet()
+        val revoked = state.peers.filter { it.policy == RememberedPeerPolicy.Revoked }.map { it.id }
+        val blocked = presented.intersect(revoked).sorted()
+        if (candidate.sourcePeer == state.localPeer && candidate.sourceRevision < state.revision)
+            return@synchronized TrustImportPreview(TrustImportDisposition.StaleSource, emptyList(), Collections.unmodifiableList(blocked))
+        TrustImportPreview(TrustImportDisposition.PendingVerification, Collections.unmodifiableList((presented - blocked.toSet()).sorted()),
+            Collections.unmodifiableList(blocked))
+    }
+
+
     /** Trusted local policy calls this after consent and an exact prepared admission. */
     fun stageLongTermAdmission(admission: StoredAdmission): AdmissionJournalEntry = synchronized(gate) {
         ensureActive()

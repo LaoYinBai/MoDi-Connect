@@ -25,6 +25,7 @@ import com.modi.connect.state.NextCoreStateStore
 import com.modi.connect.state.ProtectedLocalIdentity
 import com.modi.connect.state.StoredAdmission
 import com.modi.connect.state.TrustBackupAvailability
+import com.modi.connect.state.TrustImportDisposition
 import com.modi.connect.state.TemporaryAuthorization
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -192,6 +193,17 @@ class CandidateRecordReaderTest {
                     assertEquals(remembered.value, evidence.revokedPeers.single())
                     assertEquals(leaf.remotePeer, evidence.peers.single().peerId)
                     assertEquals(domainA.authorityPeer, evidence.grants.single().issuerPeer)
+                    val stale = stateA.previewTrustConfiguration(beforeRevocation)
+                    assertEquals(TrustImportDisposition.StaleSource, stale.disposition)
+                    assertTrue(stale.pendingPeers.isEmpty())
+                    assertEquals(remembered.value, stale.blockedRevokedPeers.single())
+                    val unverified = stateA.previewTrustConfiguration(beforeRevocation.copy(sourcePeer = leaf.remotePeer, sourceRevision = Long.MAX_VALUE))
+                    assertEquals(TrustImportDisposition.PendingVerification, unverified.disposition)
+                    assertEquals(leaf.remotePeer, unverified.pendingPeers.single())
+                    assertEquals(remembered.value, unverified.blockedRevokedPeers.single())
+                    assertEquals(TrustImportDisposition.ForeignDomain,
+                        stateA.previewTrustConfiguration(beforeRevocation.copy(domain = domainB)).disposition)
+                    assertEquals(evidence.sourceRevision, stateA.getSnapshot().revision)
                     stateA.close()
                     NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA, HostIdentityCrypto::verify).use { reopened ->
                         assertEquals(3, reopened.getSnapshot().schemaVersion)

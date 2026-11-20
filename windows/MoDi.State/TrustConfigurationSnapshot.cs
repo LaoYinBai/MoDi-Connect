@@ -15,3 +15,8 @@ public sealed record TrustConfigurationGrant(string PeerId, string IssuerPeer, l
 public sealed record TrustConfigurationSnapshot(int SchemaVersion, string SourcePeer, long SourceRevision,
     StoredTrustDomain Domain, IReadOnlyList<TrustConfigurationPeer> Peers, IReadOnlyList<TrustConfigurationGrant> Grants,
     IReadOnlyList<string> RevokedPeers);
+
+public enum TrustImportDisposition { ForeignDomain, StaleSource, PendingVerification }
+
+public sealed record TrustImportPreview(TrustImportDisposition Disposition, IReadOnlyList<string> PendingPeers,
+    IReadOnlyList<string> BlockedRevokedPeers);

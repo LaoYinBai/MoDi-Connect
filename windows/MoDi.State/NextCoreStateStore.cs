@@ -195,6 +195,31 @@ public sealed class NextCoreStateStore : IDisposable
         }
     }
 
+    /// <summary>Shows a possible configuration import without granting authority or modifying the profile.</summary>
+    public TrustImportPreview PreviewTrustConfiguration(TrustConfigurationSnapshot candidate)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        lock (_gate)
+        {
+            EnsureActive();
+            if (candidate.SchemaVersion != 1 || candidate.SourceRevision <= 0 || !StoredTrustDomain.IsFingerprint(candidate.SourcePeer) ||
+                candidate.Peers is not { Count: <= 128 } || candidate.Grants is not { Count: <= 128 } ||
+                candidate.RevokedPeers is not { Count: <= 256 } || candidate.Peers.Any(item => item is null || !StoredTrustDomain.IsFingerprint(item.PeerId)))
+                throw new InvalidDataException("Invalid trust configuration scope");
+
+            if (_state.TrustDomain is not { } current || current != candidate.Domain)
+                return new(TrustImportDisposition.ForeignDomain, [], []);
+            var presented = candidate.Peers.Select(item => item.PeerId).ToHashSet(StringComparer.Ordinal);
+            var revoked = _state.Peers.Where(item => item.Policy == RememberedPeerPolicy.Revoked).Select(item => item.Id);
+            var blocked = presented.Intersect(revoked, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            if (candidate.SourcePeer == _state.LocalPeer && candidate.SourceRevision < _state.Revision)
+                return new(TrustImportDisposition.StaleSource, [], Array.AsReadOnly(blocked));
+            var pending = presented.Except(blocked, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            return new(TrustImportDisposition.PendingVerification, Array.AsReadOnly(pending), Array.AsReadOnly(blocked));
+        }
+    }
+
+
     /// <summary>Called by trusted local policy only after consent and an exact prepared admission.</summary>
     public AdmissionJournalEntry StageLongTermAdmission(StoredAdmission admission)
     {
