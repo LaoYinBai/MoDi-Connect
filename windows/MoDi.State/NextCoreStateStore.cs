@@ -282,7 +282,7 @@ public sealed class NextCoreStateStore : IDisposable
     }
     private static void ValidatePeer(string value)
     { if (!PeerId.TryParse(value, out _) || value.Any(char.IsControl)) throw new InvalidDataException("Invalid peer identity"); }
-    private static void CheckNoLinks(string path)
+    internal static void CheckNoLinks(string path)
     {
         for (var current = path; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
             if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)

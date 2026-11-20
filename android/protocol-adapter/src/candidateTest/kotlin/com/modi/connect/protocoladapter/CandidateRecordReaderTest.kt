@@ -1,6 +1,7 @@
 package com.modi.connect.protocoladapter
 
 import cn.modiconnect.protocol.ProtocolSession
+import cn.modiconnect.protocol.HostIdentityCrypto
 import com.modi.connect.core.transports.TransportDeliveryMode
 import com.modi.connect.core.transports.TransportSendReceipt
 import com.modi.connect.core.transports.TransportProviderDescriptor
@@ -20,6 +21,7 @@ import com.modi.connect.sessions.ConnectionLeasePool
 import com.modi.connect.sessions.SessionDirectoryPlugin
 import com.modi.connect.sessions.SessionRegistry
 import com.modi.connect.state.NextCoreStateStore
+import com.modi.connect.state.ProtectedLocalIdentity
 import com.modi.connect.state.StoredAdmission
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -38,15 +40,16 @@ import org.junit.Test
 import java.util.HexFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.security.KeyPairGenerator
 import java.security.MessageDigest
-import java.security.Signature
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.io.File
 import java.nio.file.Files
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
 
 class CandidateRecordReaderTest {
     private fun packet(capacity: Int, write: ByteBuffer.() -> Unit): ByteArray =
@@ -86,8 +89,10 @@ class CandidateRecordReaderTest {
         try {
             val left = File(root, "left")
             val right = File(root, "right")
+            val leftIdentity = protectedIdentity(left)
+            val rightIdentity = protectedIdentity(right)
             NextCoreStateStore.open(left).use { a ->
-                NextCoreStateStore.open(right).use { b -> runHandshake(accept, sockets, temporary, a, b) }
+                NextCoreStateStore.open(right).use { b -> runHandshake(accept, sockets, temporary, a, b, leftIdentity, rightIdentity) }
             }
             for (path in listOf(left, right)) {
                 NextCoreStateStore.open(path).use { reopened ->
@@ -97,15 +102,37 @@ class CandidateRecordReaderTest {
                     assertTrue(state.peers.isEmpty())
                 }
             }
+            for (identity in listOf(leftIdentity, rightIdentity)) {
+                assertEquals(32, identity.readPublicKey().size)
+                assertTrue(runCatching { identity.initialize() }.isFailure)
+            }
         } finally { check(root.deleteRecursively()) }
     }
 
+    private fun protectedIdentity(root: File): ProtectedLocalIdentity {
+        // The JVM fixture has no Android KeyStore. Real Android wrapping uses the platform host.
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        return ProtectedLocalIdentity(root,
+            protect = { seed ->
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, wrappingKey) }
+                cipher.iv + cipher.doFinal(seed)
+            },
+            unprotect = { blob ->
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, wrappingKey, GCMParameterSpec(128, blob, 0, 12))
+                cipher.doFinal(blob, 12, blob.size - 12)
+            },
+            derivePublicKey = HostIdentityCrypto::publicKey,
+            signExact = HostIdentityCrypto::sign,
+        )
+    }
+
     private suspend fun runHandshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>?, temporary: Boolean,
-        left: NextCoreStateStore, right: NextCoreStateStore) {
-        class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?, private val store: NextCoreStateStore) {
-            val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        left: NextCoreStateStore, right: NextCoreStateStore, leftIdentity: ProtectedLocalIdentity, rightIdentity: ProtectedLocalIdentity) {
+        class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?, private val store: NextCoreStateStore,
+            private val identityOwner: ProtectedLocalIdentity) {
             val keyReference = byteArrayOf(id, 1)
-            val public = pair.public.encoded.takeLast(32).toByteArray()
+            val public = identityOwner.initialize()
             val domain = "MoDi/peer-id/1".encodeToByteArray()
             val transcript = ByteBuffer.allocate(12 + domain.size + 2 + 32).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(domain.size).put(domain).putInt(2).putShort(1).putInt(32).put(public).array()
@@ -142,7 +169,7 @@ class CandidateRecordReaderTest {
             val io = ProtocolHostIo(instance, 1, 2, send = ownership::send, release = ownership::release)
             val signer = ProtocolHostSignature(io, instance, keyReference) { bytes ->
                 signed++
-                Signature.getInstance("Ed25519").run { initSign(pair.private); update(bytes); sign() }
+                identityOwner.sign(public, bytes)
             }
             val admission = ProtocolHostAdmission(io, instance)
             val confirmation = ProtocolHostConfirmation(io)
@@ -301,8 +328,8 @@ class CandidateRecordReaderTest {
                 native.close()
             }
         }
-        val a = Peer(41, 0, sockets?.first, left)
-        val b = Peer(42, 1, sockets?.second, right)
+        val a = Peer(41, 0, sockets?.first, left, leftIdentity)
+        val b = Peer(42, 1, sockets?.second, right, rightIdentity)
         for (peer in listOf(a, b)) assertEquals(ProtocolSession.OK, peer.native.drive(peer.path(), 0, 1).status)
         suspend fun turn(now: Long) {
             for ((peer, other) in listOf(a to b, b to a)) {

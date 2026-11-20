@@ -31,7 +31,7 @@ class NextCoreStateStore private constructor(profileRoot: File) : AutoCloseable 
     private var poisoned = false
     companion object {
         fun open(profileRoot: File) = NextCoreStateStore(profileRoot)
-        private fun checkNoLinks(path: File) {
+        internal fun checkNoLinks(path: File) {
             generateSequence(path.toPath().toAbsolutePath()) { it.parent }.forEach { check(!Files.isSymbolicLink(it)) { "Linked state paths are not admitted" } }
         }
     }

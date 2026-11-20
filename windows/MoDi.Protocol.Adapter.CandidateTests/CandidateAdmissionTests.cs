@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
@@ -23,7 +22,7 @@ public sealed partial class CandidateRecordReaderTests
             string right = Path.Combine(root.FullName, "right");
             using (var a = NextCoreStateStore.Open(left))
             using (var b = NextCoreStateStore.Open(right))
-                await DriveAdmissionAsync(a, b);
+                await DriveAdmissionAsync(a, b, OpenIdentity(left), OpenIdentity(right));
             foreach (string path in new[] { left, right })
             {
                 using var reopened = NextCoreStateStore.Open(path);
@@ -34,10 +33,11 @@ public sealed partial class CandidateRecordReaderTests
         finally { root.Delete(recursive: true); }
     }
 
-    private static async Task DriveAdmissionAsync(NextCoreStateStore left, NextCoreStateStore right)
+    private static async Task DriveAdmissionAsync(NextCoreStateStore left, NextCoreStateStore right,
+        ProtectedLocalIdentity leftIdentity, ProtectedLocalIdentity rightIdentity)
     {
-        var a = new AdmissionPeer(81, 0, left);
-        var b = new AdmissionPeer(82, 1, right);
+        var a = new AdmissionPeer(81, 0, left, leftIdentity);
+        var b = new AdmissionPeer(82, 1, right, rightIdentity);
         await a.StartAsync();
         await b.StartAsync();
         ulong now = 1;
@@ -85,10 +85,10 @@ public sealed partial class CandidateRecordReaderTests
         private int _releases;
         private bool _consented;
 
-        internal AdmissionPeer(byte id, byte role, NextCoreStateStore store)
+        internal AdmissionPeer(byte id, byte role, NextCoreStateStore store, ProtectedLocalIdentity identity)
         {
             _instance = Enumerable.Repeat(id, 16).ToArray();
-            var publicKey = SignFixture(id, null);
+            byte[] publicKey = identity.Initialize();
             Assert.Equal(32, publicKey.Length);
             var verifyIdentity = Encode(writer =>
             {
@@ -138,7 +138,7 @@ public sealed partial class CandidateRecordReaderTests
                     };
                 });
             _confirmation = new(_io);
-            var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(SignFixture(id, bytes)));
+            var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(identity.Sign(publicKey, bytes)));
             _driver = new(_io, signer, _native.TryPoll, (bytes, now) => (int)_native.DriveAsync(bytes, now, 1).Result.Status,
                 () => _now, CompleteHostAsync);
         }
@@ -197,29 +197,5 @@ public sealed partial class CandidateRecordReaderTests
             return buffer.ToArray();
         }
 
-        private static byte[] SignFixture(byte id, ReadOnlyMemory<byte>? message)
-        {
-            // Only deterministic fixture keys enter this helper. Production has its own key-custody port.
-            const string script = """
-                const c=require('node:crypto');
-                const seed=Buffer.alloc(32,Number(process.argv[1]));
-                const key=c.createPrivateKey({key:Buffer.concat([Buffer.from('302e020100300506032b657004220420','hex'),seed]),format:'der',type:'pkcs8'});
-                const value=process.argv[2]===undefined?c.createPublicKey(key).export({format:'der',type:'spki'}).subarray(-32):c.sign(null,Buffer.from(process.argv[2],'base64'),key);
-                process.stdout.write(value.toString('hex'));
-                """;
-            var start = new ProcessStartInfo("node") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-            start.ArgumentList.Add("-e");
-            start.ArgumentList.Add(script);
-            start.ArgumentList.Add(id.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if (message.HasValue) start.ArgumentList.Add(Convert.ToBase64String(message.Value.Span));
-            using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start fixture signer");
-            if (!process.WaitForExit(5_000))
-            {
-                process.Kill();
-                throw new TimeoutException("Fixture signer did not exit");
-            }
-            Assert.Equal(0, process.ExitCode);
-            return Convert.FromHexString(process.StandardOutput.ReadToEnd());
-        }
     }
 }

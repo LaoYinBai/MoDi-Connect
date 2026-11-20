@@ -44,6 +44,7 @@
     <ProjectReference Include="..\MoDi.Plugins.Audio\MoDi.Plugins.Audio.csproj" />
     <ProjectReference Include="..\MoDi.Plugins.Audio.Windows\MoDi.Plugins.Audio.Windows.csproj" />
     <PackageReference Include="InTheHand.Net.Bluetooth" Version="4.2.4" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.12" />
     <!-- UI 框架 -->
     <PackageReference Include="Avalonia" Version="12.1.0" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.0" />
