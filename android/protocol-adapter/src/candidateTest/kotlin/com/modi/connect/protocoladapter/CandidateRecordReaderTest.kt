@@ -24,6 +24,7 @@ import com.modi.connect.sessions.SessionRegistry
 import com.modi.connect.state.NextCoreStateStore
 import com.modi.connect.state.ProtectedLocalIdentity
 import com.modi.connect.state.StoredAdmission
+import com.modi.connect.state.TrustBackupAvailability
 import com.modi.connect.state.TemporaryAuthorization
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -111,6 +112,8 @@ class CandidateRecordReaderTest {
             }
             val domainA = NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA).use { state ->
                 assertNull(state.getSnapshot().trustDomain)
+                assertEquals(TrustBackupAvailability.Unavailable, state.getTrustBackupAvailability())
+                assertThrows(IllegalStateException::class.java) { state.captureTrustConfiguration() }
                 state.createFirstTrustDomain().also { domain ->
                     assertNotEquals(domain.authorityPeer, state.getSnapshot().localPeer)
                     assertFalse(deviceA.readPublicKey().contentEquals(rootA.readPublicKey()))
@@ -164,13 +167,17 @@ class CandidateRecordReaderTest {
                     stateA.confirmLongTermAdmission(scoped)
                     assertTrue(stateA.isCurrentConfirmedAdmission(scoped))
                     assertEquals(raw.remotePeer, stateA.getSnapshot().admissions!!.single { it.instance == leaf.instance }.issuerPeer)
-                    val pendingLeaf = leaf.copy(instance = "07".repeat(16), authorization = "07".repeat(16))
+                    val pendingLeaf = leaf.copy(instance = "07".repeat(16), authorization = "07".repeat(16), grantRevision = 3)
                     assertThrows(IllegalStateException::class.java) {
                         stateA.stageDelegatedDomainAdmission(pendingLeaf, issuerKey, rootProof, issuerProof)
                     }
                     val pending = stateA.stageDelegatedDomainAdmission(pendingLeaf, issuerKey,
                         rootA.sign(rootA.readPublicKey(), stateA.getDomainDelegationMessage(pendingLeaf, issuerKey)),
                         deviceB.sign(issuerKey, stateA.getDomainEnrollmentMessage(pendingLeaf)))
+                    assertEquals(TrustBackupAvailability.ConfigurationOnly, stateA.getTrustBackupAvailability())
+                    val beforeRevocation = stateA.captureTrustConfiguration()
+                    assertTrue(beforeRevocation.grants.none { it.revision == 3L })
+                    assertTrue(beforeRevocation.grants.any { it.issuerPeer == raw.remotePeer && it.peerId == leaf.remotePeer })
                     val independent = leaf.copy(instance = "08".repeat(16), authorization = "08".repeat(16))
                     val independentProof = rootA.sign(rootA.readPublicKey(), stateA.getDomainEnrollmentMessage(independent))
                     val independentGrant = stateA.stageDomainAdmission(independent, independentProof)
@@ -179,6 +186,12 @@ class CandidateRecordReaderTest {
                     assertFalse(stateA.isCurrentConfirmedAdmission(scoped))
                     assertThrows(IllegalStateException::class.java) { stateA.confirmLongTermAdmission(pending) }
                     assertTrue(stateA.isCurrentConfirmedAdmission(independentGrant))
+                    val evidence = stateA.captureTrustConfiguration()
+                    assertEquals(stateA.getSnapshot().revision, evidence.sourceRevision)
+                    assertEquals(domainA, evidence.domain)
+                    assertEquals(remembered.value, evidence.revokedPeers.single())
+                    assertEquals(leaf.remotePeer, evidence.peers.single().peerId)
+                    assertEquals(domainA.authorityPeer, evidence.grants.single().issuerPeer)
                     stateA.close()
                     NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA, HostIdentityCrypto::verify).use { reopened ->
                         assertEquals(3, reopened.getSnapshot().schemaVersion)

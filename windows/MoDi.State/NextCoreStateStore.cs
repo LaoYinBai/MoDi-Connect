@@ -160,6 +160,39 @@ public sealed class NextCoreStateStore : IDisposable
         }
     }
 
+    public TrustBackupAvailability GetTrustBackupAvailability()
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            return _state.TrustDomain is null ? TrustBackupAvailability.Unavailable : TrustBackupAvailability.ConfigurationOnly;
+        }
+    }
+
+    /// <summary>Trusted host only, after authorizing the user's request. A distribution container must protect this snapshot.</summary>
+    public TrustConfigurationSnapshot CaptureTrustConfiguration()
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            var domain = _state.TrustDomain ?? throw new InvalidOperationException("No active trust domain to capture");
+            if (_identity?.Matches(domain) != true)
+                throw new InvalidOperationException("Protected domain authority is unavailable");
+            var confirmed = _state.Admissions!.Where(item => item.Confirmed).ToArray();
+            var aliases = _state.Peers.ToDictionary(item => item.Id, item => item.Alias, StringComparer.Ordinal);
+            var peers = confirmed.Select(item => new TrustConfigurationPeer(item.RemotePeer, item.IdentityAlgorithm, item.PublicKey,
+                    aliases.GetValueOrDefault(item.RemotePeer)))
+                .Distinct().OrderBy(item => item.PeerId, StringComparer.Ordinal).ToArray();
+            var grants = confirmed.Select(item => new TrustConfigurationGrant(item.RemotePeer, item.IssuerPeer ?? domain.AuthorityPeer,
+                    item.GrantRevision, item.PermissionDigest))
+                .Distinct().OrderBy(item => item.PeerId, StringComparer.Ordinal).ThenBy(item => item.IssuerPeer, StringComparer.Ordinal)
+                .ThenBy(item => item.Revision).ThenBy(item => item.PermissionDigest, StringComparer.Ordinal).ToArray();
+            string[] revocations = _state.Peers.Where(item => item.Policy == RememberedPeerPolicy.Revoked)
+                .Select(item => item.Id).Order(StringComparer.Ordinal).ToArray();
+            return new(1, _state.LocalPeer, _state.Revision, domain, Array.AsReadOnly(peers), Array.AsReadOnly(grants), Array.AsReadOnly(revocations));
+        }
+    }
+
     /// <summary>Called by trusted local policy only after consent and an exact prepared admission.</summary>
     public AdmissionJournalEntry StageLongTermAdmission(StoredAdmission admission)
     {

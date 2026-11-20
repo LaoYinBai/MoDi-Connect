@@ -61,6 +61,8 @@ public sealed partial class CandidateRecordReaderTests
             using (var before = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA))
             {
                 Assert.Null(before.GetSnapshot().TrustDomain);
+                Assert.Equal(TrustBackupAvailability.Unavailable, before.GetTrustBackupAvailability());
+                Assert.Throws<InvalidOperationException>(() => before.CaptureTrustConfiguration());
                 domainA = before.CreateFirstTrustDomain();
                 Assert.NotEqual(domainA.AuthorityPeer, before.GetSnapshot().LocalPeer);
                 Assert.NotEqual(deviceA.ReadPublicKey(), rootA.ReadPublicKey());
@@ -113,11 +115,15 @@ public sealed partial class CandidateRecordReaderTests
             stateA.ConfirmLongTermAdmission(scoped);
             Assert.True(stateA.IsCurrentConfirmedAdmission(scoped));
             Assert.Equal(raw.RemotePeer, stateA.GetSnapshot().Admissions!.Single(entry => entry.Instance == leaf.Instance).IssuerPeer);
-            var pendingLeaf = leaf with { Instance = Hex(7, 16), Authorization = Hex(7, 16) };
+            var pendingLeaf = leaf with { Instance = Hex(7, 16), Authorization = Hex(7, 16), GrantRevision = 3 };
             Assert.Throws<InvalidOperationException>(() => stateA.StageDelegatedDomainAdmission(pendingLeaf, issuerKey, rootProof, issuerProof));
             var pending = stateA.StageDelegatedDomainAdmission(pendingLeaf, issuerKey,
                 rootA.Sign(rootA.ReadPublicKey(), stateA.GetDomainDelegationMessage(pendingLeaf, issuerKey)),
                 deviceB.Sign(issuerKey, stateA.GetDomainEnrollmentMessage(pendingLeaf)));
+            Assert.Equal(TrustBackupAvailability.ConfigurationOnly, stateA.GetTrustBackupAvailability());
+            var beforeRevocation = stateA.CaptureTrustConfiguration();
+            Assert.DoesNotContain(beforeRevocation.Grants, grant => grant.Revision == 3);
+            Assert.Contains(beforeRevocation.Grants, grant => grant.IssuerPeer == raw.RemotePeer && grant.PeerId == leaf.RemotePeer);
             var independent = leaf with { Instance = Hex(8, 16), Authorization = Hex(8, 16) };
             byte[] independentProof = rootA.Sign(rootA.ReadPublicKey(), stateA.GetDomainEnrollmentMessage(independent));
             var independentGrant = stateA.StageDomainAdmission(independent, independentProof);
@@ -126,6 +132,16 @@ public sealed partial class CandidateRecordReaderTests
             Assert.False(stateA.IsCurrentConfirmedAdmission(scoped));
             Assert.Throws<InvalidOperationException>(() => stateA.ConfirmLongTermAdmission(pending));
             Assert.True(stateA.IsCurrentConfirmedAdmission(independentGrant));
+            var evidence = stateA.CaptureTrustConfiguration();
+            Assert.Equal(stateA.GetSnapshot().Revision, evidence.SourceRevision);
+            Assert.Equal(domainA, evidence.Domain);
+            Assert.Equal(remembered.Value, Assert.Single(evidence.RevokedPeers));
+            Assert.Equal(leaf.RemotePeer, Assert.Single(evidence.Peers).PeerId);
+            Assert.Equal(domainA.AuthorityPeer, Assert.Single(evidence.Grants).IssuerPeer);
+            string json = System.Text.Json.JsonSerializer.Serialize(evidence);
+            Assert.DoesNotContain("BindingDigest", json, StringComparison.Ordinal);
+            Assert.DoesNotContain("GrantDeadline", json, StringComparison.Ordinal);
+            Assert.DoesNotContain("LogicalSession", json, StringComparison.Ordinal);
             stateA.Dispose();
             using var reopened = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA, Verify);
             Assert.Equal(3, reopened.GetSnapshot().SchemaVersion);

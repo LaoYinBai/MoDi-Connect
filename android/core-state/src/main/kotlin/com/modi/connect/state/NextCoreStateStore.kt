@@ -131,6 +131,27 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         )
     }
 
+    fun getTrustBackupAvailability(): TrustBackupAvailability = synchronized(gate) {
+        ensureActive()
+        if (state.trustDomain == null) TrustBackupAvailability.Unavailable else TrustBackupAvailability.ConfigurationOnly
+    }
+
+    /** Trusted host only, after authorizing the user's request. A distribution container must protect this snapshot. */
+    fun captureTrustConfiguration(): TrustConfigurationSnapshot = synchronized(gate) {
+        ensureActive()
+        val domain = checkNotNull(state.trustDomain) { "No active trust domain to capture" }
+        check(identity?.matches(domain) == true) { "Protected domain authority is unavailable" }
+        val confirmed = state.admissions.orEmpty().filter { it.confirmed }
+        val aliases = state.peers.associate { it.id to it.alias }
+        val peers = confirmed.map { TrustConfigurationPeer(it.remotePeer, it.identityAlgorithm, it.publicKey, aliases[it.remotePeer]) }
+            .distinct().sortedBy { it.peerId }
+        val grants = confirmed.map { TrustConfigurationGrant(it.remotePeer, it.issuerPeer ?: domain.authorityPeer, it.grantRevision, it.permissionDigest) }
+            .distinct().sortedWith(compareBy({ it.peerId }, { it.issuerPeer }, { it.revision }, { it.permissionDigest }))
+        val revocations = state.peers.filter { it.policy == RememberedPeerPolicy.Revoked }.map { it.id }.sorted()
+        TrustConfigurationSnapshot(1, state.localPeer, state.revision, domain, Collections.unmodifiableList(peers),
+            Collections.unmodifiableList(grants), Collections.unmodifiableList(revocations))
+    }
+
     /** Trusted local policy calls this after consent and an exact prepared admission. */
     fun stageLongTermAdmission(admission: StoredAdmission): AdmissionJournalEntry = synchronized(gate) {
         ensureActive()
