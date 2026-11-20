@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.SecureRandom
+import java.util.UUID
 
 /** Session state derives from this owner, the local commit receipt and a schedulable native Path. */
 internal class ProtocolHostSessionState(instance: ByteArray) {
@@ -18,6 +20,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var peer: PeerId? = null
     private var mode: ProtocolAuthorizationMode? = null
     private var revision = 0L
+    private var grantDeadline = 0L
     private var nativePhase = 0
     private var recovering = false
     private var withdrawn = false
@@ -56,6 +59,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         authorization = grant.authorization.copyOf()
         mode = if (request.mode == 1) ProtocolAuthorizationMode.LongTerm else ProtocolAuthorizationMode.Temporary
         revision = grant.revision
+        grantDeadline = grant.deadlineUs
         confirmAdmission = confirm
         states.value = phase
     }
@@ -73,6 +77,32 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             "Session cannot track this recovery operation"
         }
         expectedRecovery = Recovery(mode, cycle.copyOf(), submittedAt, complete)
+    }
+
+    // The host supplies the current identity pin and exact still-owned Channel budgets.
+    @Synchronized
+    fun prepareFreshRecovery(io: ProtocolHostIo, cycle: ByteArray, submittedAt: Long, peerKey: ByteArray,
+        keyRevision: Long, budgets: List<Pair<UUID, Long>>, complete: (Long, Long) -> Unit): ProtocolHostReceipt {
+        require(io.owns(owner) && cycle.size == 16 && cycle.any { it != 0.toByte() } && peerKey.size == 32 &&
+            peerKey.any { it != 0.toByte() } && keyRevision != 0L && budgets.size <= 256
+        ) { "Invalid retained Session recovery association" }
+        check(nativePhase == 7 && phase == ProtocolSessionPhase.Recovering && expectedRecovery == null) {
+            "Session cannot start retained recovery"
+        }
+        val operation = cycle.copyOf()
+        val random = SecureRandom()
+        val body = ByteBuffer.allocate(123 + 24 * budgets.size).order(ByteOrder.LITTLE_ENDIAN)
+        val deadline = nativeTemporaryDeadline ?: grantDeadline
+        body.put(2).put(operation).put(checkNotNull(authorization)).putLong(revision)
+            .put(ByteArray(16).also(random::nextBytes)).put(ByteArray(16).also(random::nextBytes))
+            .putLong(keyRevision).put(peerKey).putLong(if (deadline == -1L) 0 else deadline).putShort(budgets.size.toShort())
+        val seen = mutableSetOf<Pair<UUID, Long>>()
+        for ((id, generation) in budgets) {
+            require(id != UUID(0, 0) && generation != 0L && seen.add(id to generation)) { "Invalid retained Channel budget" }
+            body.order(ByteOrder.BIG_ENDIAN).putLong(id.mostSignificantBits).putLong(id.leastSignificantBits)
+            body.order(ByteOrder.LITTLE_ENDIAN).putLong(generation)
+        }
+        return ProtocolHostReceipt(io.command(14, body.array())) { trackAcceptedRecovery(2, operation, submittedAt, complete) }
     }
 
     @Synchronized

@@ -43,7 +43,6 @@ import java.util.HexFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -178,6 +177,7 @@ class CandidateRecordReaderTest {
             val io = ProtocolHostIo(instance, 1, 2, send = ownership::send, release = { ownership.release(); releases++ })
             private var recoveryIo: ProtocolHostIo? = null
             private var primaryPath: ByteArray? = null
+            private var activeAlias = 1
             private var window: TemporaryAuthorization? = null
             val deadline get() = window?.deadlineUs
             val signer = ProtocolHostSignature(io, instance, keyReference) { bytes ->
@@ -254,7 +254,7 @@ class CandidateRecordReaderTest {
                     }
                 },
                 { clock },
-                { alias, generation -> recoveryIo.takeIf { alias == 2 && generation == 3L } },
+                { alias, generation -> recoveryIo.takeIf { alias == activeAlias && generation == alias + 1L } },
                 { projection.maintainTemporaryLifetime(io, clock) },
             ) { opcode, output, now ->
                     when (opcode) {
@@ -289,7 +289,9 @@ class CandidateRecordReaderTest {
                             }
                         }
                         7, 10, 16, 17 -> {
-                            if (opcode == 16 && output[32] == 1.toByte() && output[76] == 4.toByte())
+                            if (opcode == 16 && output[76] == 4.toByte() &&
+                                ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getInt(32) == activeAlias
+                            )
                                 primaryPath = output.copyOfRange(32, 52)
                             projection.observe(output, now)
                             null
@@ -340,28 +342,27 @@ class CandidateRecordReaderTest {
                 val revoke = packet(22) { put(checkNotNull(primaryPath)); putShort(0) }
                 assertEquals(ProtocolSession.OK, native.drive(io.command(3, revoke), now, 1).status)
                 outputs(now)
-                assertEquals(1, releases)
+                assertEquals(activeAlias, releases)
                 assertEquals(ProtocolSessionPhase.Recovering, projection.phase)
             }
 
             fun beginRecovery(remote: Peer, now: Long) {
                 val peer = remote.identity.toProtocolPeerId()
                 val logical = SessionId.parse(HexFormat.of().formatHex(ByteArray(16) { 9 }))
-                val authorization = TemporaryAuthorization(peer, logical) { clock }.also { window = it }
-                projection.bindTemporaryLifetime({ authorization.isActive }, { authorization.deadlineUs })
-                val cycle = ByteArray(16) { 67 }
-                val random = SecureRandom()
-                val command = packet(128) {
-                    put(2); put(cycle); put(instance); putLong(2)
-                    put(ByteArray(16).also(random::nextBytes)); put(ByteArray(16).also(random::nextBytes))
-                    putLong(1); put(remote.public); putLong(0); putShort(0)
+                val authorization = window ?: TemporaryAuthorization(peer, logical) { clock }.also {
+                    window = it
+                    projection.bindTemporaryLifetime({ it.isActive }, { it.deadlineUs })
                 }
-                assertEquals(ProtocolSession.OK, native.drive(io.command(14, command), now, 1).status)
-                projection.trackAcceptedRecovery(2, cycle, now) { generation, completedAt ->
+                val alias = activeAlias + 1
+                val cycle = ByteArray(16) { (65 + alias).toByte() }
+                val request = projection.prepareFreshRecovery(io, cycle, now, remote.public, 1, emptyList()) { generation, completedAt ->
                     assertTrue(authorization.recordVerifiedReconnect(peer, logical, generation, completedAt))
                 }
-                val usage = ByteArray(16) { (id + 10).toByte() }
-                val owner = ProtocolHostIo(instance, 2, 3, send = ::write, release = { releases++ })
+                assertEquals(ProtocolSession.OK, native.drive(request.command, now, 1).status)
+                request.accepted?.invoke()
+                activeAlias = alias
+                val usage = ByteArray(16) { (id + 10 + alias).toByte() }
+                val owner = ProtocolHostIo(instance, alias, alias + 1L, send = ::write, release = { releases++ })
                 recoveryIo = owner
                 val path = owner.addPath(usage, ConnectionId.new().value, descriptor, byteArrayOf(2), usage, 1)
                 assertEquals(ProtocolSession.OK, native.drive(path, now, 1).status)
@@ -378,7 +379,7 @@ class CandidateRecordReaderTest {
                 assertNull(projection.verifiedPeer())
                 assertEquals(ProtocolSession.OK, native.drive(ByteArray(0), now, 1).status)
                 outputs(now)
-                assertEquals(2, releases)
+                assertEquals(activeAlias, releases)
             }
 
             suspend fun close(now: Long = 102) {
@@ -451,20 +452,26 @@ class CandidateRecordReaderTest {
             if (recover) {
                 finishAdmission()
                 for (now in 71L..75L) turn(now)
-                a.losePath(76)
-                b.losePath(76)
                 assertNull(a.deadline)
                 assertNull(b.deadline)
-                a.beginRecovery(b, 77)
-                b.beginRecovery(a, 77)
-                for (now in 77L..100L) {
-                    turn(now)
-                    if (a.projection.verifiedPeer() != null && b.projection.verifiedPeer() != null) break
+                suspend fun restore(start: Long) {
+                    a.losePath(start)
+                    b.losePath(start)
+                    a.beginRecovery(b, start + 1)
+                    b.beginRecovery(a, start + 1)
+                    for (now in start + 1..start + 24) {
+                        turn(now)
+                        if (a.projection.verifiedPeer() != null && b.projection.verifiedPeer() != null) break
+                    }
+                    for (peer in listOf(a, b)) assertEquals(ProtocolAuthorizationMode.Temporary, peer.projection.authorizationMode())
                 }
+                restore(76)
                 val deadlines = listOf(a, b).map { peer ->
-                    assertEquals(ProtocolAuthorizationMode.Temporary, peer.projection.authorizationMode())
                     checkNotNull(peer.deadline).also { assertTrue(it - TemporaryAuthorization.WindowUs in 77L..100L) }
                 }
+                turn(101)
+                restore(102)
+                assertEquals(deadlines, listOf(a.deadline, b.deadline))
                 val expiredAt = deadlines.max()
                 for ((peer, deadline) in listOf(a, b).zip(deadlines)) {
                     peer.expire(deadline)

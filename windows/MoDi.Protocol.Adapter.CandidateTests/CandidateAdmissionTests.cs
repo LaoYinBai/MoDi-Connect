@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
@@ -97,6 +98,16 @@ public sealed partial class CandidateRecordReaderTests
             Assert.NotNull(b.Deadline);
             Assert.InRange(a.Deadline.Value - TemporaryAuthorization.WindowUs, 1, checked((long)now));
             Assert.InRange(b.Deadline.Value - TemporaryAuthorization.WindowUs, 1, checked((long)now));
+            (long leftDeadline, long rightDeadline) = (a.Deadline.Value, b.Deadline.Value);
+            await a.TurnAsync(b, now);
+            await b.TurnAsync(a, now);
+            await a.LosePathAsync(++now);
+            await b.LosePathAsync(now);
+            await a.BeginRecoveryAsync(b, ++now);
+            await b.BeginRecoveryAsync(a, now);
+            await UntilAsync(() => a.State.VerifiedPeer is not null && b.State.VerifiedPeer is not null);
+            Assert.Equal(leftDeadline, a.Deadline);
+            Assert.Equal(rightDeadline, b.Deadline);
             now = checked((ulong)Math.Max(a.Deadline.Value, b.Deadline.Value));
             await a.ExpireAsync(checked((ulong)a.Deadline.Value));
             await b.ExpireAsync(checked((ulong)b.Deadline.Value));
@@ -117,6 +128,7 @@ public sealed partial class CandidateRecordReaderTests
         private readonly byte[] _instance;
         private readonly byte[] _publicKey;
         private readonly byte _id;
+        private uint _activeAlias = 1;
         private byte[]? _primaryPath;
         private TemporaryAuthorization? _temporary;
         private ulong _now;
@@ -184,7 +196,7 @@ public sealed partial class CandidateRecordReaderTests
             _confirmation = new(_io);
             var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(identity.Sign(publicKey, bytes)));
             _driver = new(_io, signer, _native.TryPoll, (bytes, now) => (int)_native.DriveAsync(bytes, now, 1).Result.Status,
-                () => _now, CompleteHostAsync, (alias, generation) => alias == 2 && generation == 2 ? _recoveryIo : null,
+                () => _now, CompleteHostAsync, (alias, generation) => alias == _activeAlias && generation == alias ? _recoveryIo : null,
                 () => State.MaintainTemporaryLifetime(_io, _now));
         }
 
@@ -194,7 +206,8 @@ public sealed partial class CandidateRecordReaderTests
             if (opcode == 4) Consent = _confirmation.Read(output);
             else if (opcode is 7 or 10 or 16 or 17)
             {
-                if (opcode == 16 && output[32] == 1 && output[76] == 4) _primaryPath = output[32..52];
+                if (opcode == 16 && BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(32)) == _activeAlias && output[76] == 4)
+                    _primaryPath = output[32..52];
                 State.Observe(output, now);
             }
             else if (opcode == 3) return Task.FromResult<ProtocolHostReceipt?>(_admission.Complete(output, now));
@@ -233,31 +246,31 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(_io.Command(3, revoke), now, 1)).Status);
             Assert.False(await _driver.DrainAsync(32, default));
             Assert.Equal(ProtocolSessionPhase.Recovering, State.Phase);
-            Assert.Equal(1, _releases);
+            Assert.Equal(checked((int)_activeAlias), _releases);
         }
 
         internal async Task BeginRecoveryAsync(AdmissionPeer remote, ulong now)
         {
             _now = now;
             var logical = SessionId.Parse(Convert.ToHexStringLower(Enumerable.Repeat((byte)9, 16).ToArray()));
-            var window = _temporary = new(remote.Peer, logical, () => checked((long)_now));
-            State.BindTemporaryLifetime(() => window.IsActive, () => (ulong?)window.DeadlineUs);
-            byte[] cycle = Enumerable.Repeat((byte)67, 16).ToArray();
-            var request = Encode(writer =>
+            if (_temporary is null)
             {
-                writer.Write((byte)2); writer.Write(cycle); writer.Write(_instance); writer.Write(2UL);
-                writer.Write(RandomNumberGenerator.GetBytes(16)); writer.Write(RandomNumberGenerator.GetBytes(16));
-                writer.Write(1UL); writer.Write(remote._publicKey); writer.Write(0UL); writer.Write((ushort)0);
-            });
-            Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(_io.Command(14, request), now, 1)).Status);
-            State.TrackAcceptedRecovery(2, cycle, now, (generation, completedAt) =>
-                Assert.True(window.RecordVerifiedReconnect(remote.Peer, logical, checked((long)generation), checked((long)completedAt))));
-            _recoveryIo = new(_instance, 2, 2, (bytes, _) =>
+                _temporary = new(remote.Peer, logical, () => checked((long)_now));
+                State.BindTemporaryLifetime(() => _temporary.IsActive, () => (ulong?)_temporary.DeadlineUs);
+            }
+            uint alias = _activeAlias + 1;
+            byte[] cycle = Enumerable.Repeat(checked((byte)(65 + alias)), 16).ToArray();
+            var request = State.PrepareFreshRecovery(_io, cycle, now, remote._publicKey, 1, [], (generation, completedAt) =>
+                Assert.True(_temporary.RecordVerifiedReconnect(remote.Peer, logical, checked((long)generation), checked((long)completedAt))));
+            Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(request.Command, now, 1)).Status);
+            request.Accepted?.Invoke();
+            _activeAlias = alias;
+            _recoveryIo = new(_instance, alias, alias, (bytes, _) =>
             {
                 _outbound.Enqueue(bytes.ToArray());
                 return Task.FromResult(new TransportSendReceipt(bytes.Length));
             }, _ => { _releases++; return Task.CompletedTask; });
-            var usage = Enumerable.Repeat((byte)(_id + 10), 16).ToArray();
+            var usage = Enumerable.Repeat(checked((byte)(_id + 10 + alias)), 16).ToArray();
             var path = _recoveryIo.AddPath(usage, Guid.NewGuid(),
                 new(TransportProviderId.Parse("community.test"), TransportDeliveryMode.Message, 1200), [2], usage, 1);
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(path, now, 1)).Status);
@@ -275,7 +288,7 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Null(State.VerifiedPeer);
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, now, 1)).Status);
             Assert.False(await _driver.DrainAsync(32, default));
-            Assert.Equal(2, _releases);
+            Assert.Equal(checked((int)_activeAlias), _releases);
         }
 
         internal async Task StopAsync(ulong now)
@@ -286,7 +299,7 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, now, 1)).Status);
             Assert.False(await _driver.DrainAsync(32, default));
             Assert.Equal(ProtocolSessionPhase.Closed, State.Phase);
-            Assert.Equal(_recoveryIo is null ? 1 : 2, _releases);
+            Assert.Equal(checked((int)_activeAlias), _releases);
             await _native.DisposeAsync();
         }
 

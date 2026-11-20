@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Protocols;
 
@@ -16,6 +17,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private PeerId? _peer;
     private ProtocolAuthorizationMode _mode;
     private ulong _revision;
+    private ulong _grantDeadline;
     private ulong _lastEvent;
     private int _nativePhase;
     private bool _recovering;
@@ -59,6 +61,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             _mode = request.Mode == 1 ? ProtocolAuthorizationMode.LongTerm : ProtocolAuthorizationMode.Temporary;
             _authorization = grant.Authorization;
             _revision = grant.Revision;
+            _grantDeadline = grant.DeadlineUs;
             _confirmAdmission = confirm;
         }
     }
@@ -84,6 +87,46 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             if (_nativePhase != 7 || Phase != ProtocolSessionPhase.Recovering || _expectedRecovery is not null)
                 throw new InvalidOperationException("Session cannot track this recovery operation");
             _expectedRecovery = new(mode, cycle.ToArray(), submittedAt, complete);
+        }
+    }
+
+    // The host supplies the current identity pin and exact still-owned Channel budgets.
+    internal ProtocolHostReceipt PrepareFreshRecovery(ProtocolHostIo io, ReadOnlySpan<byte> cycle, ulong submittedAt,
+        ReadOnlySpan<byte> peerKey, ulong keyRevision, IReadOnlyList<(Guid Id, ulong Generation)> budgets,
+        Action<ulong, ulong> complete)
+    {
+        if (!io.Owns(_instance) || cycle.Length != 16 || cycle.IndexOfAnyExcept((byte)0) < 0 ||
+            peerKey.Length != 32 || peerKey.IndexOfAnyExcept((byte)0) < 0 || keyRevision == 0 || budgets.Count > 256)
+            throw new ArgumentException("Invalid retained Session recovery association");
+        ArgumentNullException.ThrowIfNull(complete);
+        lock (_gate)
+        {
+            if (_nativePhase != 7 || Phase != ProtocolSessionPhase.Recovering || _expectedRecovery is not null ||
+                _authorization is not { } id)
+                throw new InvalidOperationException("Session cannot start retained recovery");
+            byte[] operation = cycle.ToArray();
+            using var body = new MemoryStream(123 + 24 * budgets.Count);
+            using var writer = new BinaryWriter(body);
+            writer.Write((byte)2);
+            writer.Write(operation);
+            writer.Write(id);
+            writer.Write(_revision);
+            writer.Write(RandomNumberGenerator.GetBytes(16));
+            writer.Write(RandomNumberGenerator.GetBytes(16));
+            writer.Write(keyRevision);
+            writer.Write(peerKey);
+            ulong deadline = _nativeTemporaryDeadline ?? _grantDeadline;
+            writer.Write(deadline == ulong.MaxValue ? 0 : deadline);
+            writer.Write(checked((ushort)budgets.Count));
+            var seen = new HashSet<(Guid, ulong)>();
+            foreach (var budget in budgets)
+            {
+                if (budget.Id == Guid.Empty || budget.Generation == 0 || !seen.Add(budget))
+                    throw new ArgumentException("Invalid retained Channel budget", nameof(budgets));
+                writer.Write(budget.Id.ToByteArray(bigEndian: true));
+                writer.Write(budget.Generation);
+            }
+            return new(io.Command(14, body.ToArray()), () => TrackAcceptedRecovery(2, operation, submittedAt, complete));
         }
     }
 
