@@ -47,6 +47,17 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         internal fun checkNoLinks(path: File) {
             generateSequence(path.toPath().toAbsolutePath()) { it.parent }.forEach { check(!Files.isSymbolicLink(it)) { "Linked state paths are not admitted" } }
         }
+
+        internal fun writeOwnedDocument(path: File, bytes: ByteArray) {
+            val temporary = File(path.path + ".new")
+            checkNoLinks(path); checkNoLinks(temporary)
+            FileChannel.open(temporary.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
+                val buffer = java.nio.ByteBuffer.wrap(bytes)
+                while (buffer.hasRemaining()) output.write(buffer)
+                output.force(true)
+            }
+            Files.move(temporary.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        }
     }
     init {
         require(profileRoot.isAbsolute) { "Absolute owned profile root required" }
@@ -147,6 +158,15 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     fun getTrustBackupAvailability(): TrustBackupAvailability = synchronized(gate) {
         ensureActive()
         if (state.trustDomain == null) TrustBackupAvailability.Unavailable else TrustBackupAvailability.ConfigurationOnly
+    }
+
+    /** Called by the trusted QR responder after verifying the native request and current local consent. */
+    fun tryConsumeQrInvitation(use: QrInvitationUse, nowUnixSeconds: Long): Boolean = synchronized(gate) {
+        ensureActive()
+        if (use.verifiedPeer == state.localPeer ||
+            state.peers.any { it.id == use.verifiedPeer && it.policy == RememberedPeerPolicy.Revoked }
+        ) return@synchronized false
+        QrInvitationJournal.tryConsume(File(path.parentFile, "qr-consumption.bin"), use, nowUnixSeconds)
     }
 
     /** Trusted host only, after authorizing the user's request. A distribution container must protect this snapshot. */
@@ -480,11 +500,7 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     }
     private fun write(snapshot: NextCoreStateSnapshot) {
         validate(snapshot); val bytes = NextCoreStateCodec.encode(snapshot); check(bytes.size <= 262144)
-        val temporary = File(path.path + ".new"); checkNoLinks(path); checkNoLinks(temporary)
-        FileChannel.open(temporary.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
-            val buffer = java.nio.ByteBuffer.wrap(bytes); while (buffer.hasRemaining()) output.write(buffer); output.force(true)
-        }
-        Files.move(temporary.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        writeOwnedDocument(path, bytes)
     }
     private fun ensureActive() { check(!closed) { "State owner closed" }; check(!poisoned) { "State write outcome requires reopening and validation" } }
     override fun close(): Unit = synchronized(gate) { if (!closed) { closed = true; try { writerLock.release() } finally { writer.close() } } }

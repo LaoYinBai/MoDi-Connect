@@ -11,6 +11,34 @@ import java.io.File
 import java.nio.file.Files
 
 class NextCoreStateStoreTest {
+    @Test fun qrConsumptionHasOneOwnerAndPreservesTheOutcomeOnReopen() = withRoot { root ->
+        val first = QrInvitationUse("1".repeat(32), "2".repeat(64), "3".repeat(32), "4".repeat(64), 1, 1_120)
+        val other = first.copy(verifiedPeer = "5".repeat(64), attempt = "6".repeat(32), bindingDigest = "7".repeat(64))
+        val firstAccepted = NextCoreStateStore.open(root).use { store ->
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                val a = pool.submit<Boolean> { store.tryConsumeQrInvitation(first, 1_100) }
+                val b = pool.submit<Boolean> { store.tryConsumeQrInvitation(other, 1_100) }
+                val won = a.get()
+                assertNotEquals(won, b.get())
+                won
+            } finally { pool.shutdown() }
+        }
+        val (accepted, denied) = if (firstAccepted) first to other else other to first
+        NextCoreStateStore.open(root).use { store ->
+            assertTrue(store.tryConsumeQrInvitation(accepted, 1_105))
+            assertFalse(store.tryConsumeQrInvitation(denied, 1_105))
+            assertFalse(store.tryConsumeQrInvitation(accepted.copy(mode = 2), 1_105))
+            assertFalse(store.tryConsumeQrInvitation(accepted, 1_120))
+            val next = accepted.copy(invitationId = "8".repeat(32), expiresAt = 1_240)
+            assertTrue(store.tryConsumeQrInvitation(next, 1_121))
+            assertFalse(store.tryConsumeQrInvitation(accepted, 1_105))
+            store.revoke(PeerId.parse(next.verifiedPeer))
+            assertFalse(store.tryConsumeQrInvitation(next, 1_122))
+            assertNull(store.getSnapshot().admissions)
+        }
+    }
+
     @Test fun `stale recovery worker cannot charge an explicitly replaced cycle`() = withRoot { root ->
         val peer = PeerId.parse("remote")
         val provider = TransportProviderId.parse("transport.lan")

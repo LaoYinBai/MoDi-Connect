@@ -10,6 +10,34 @@ namespace MoDi.Runtime.Tests;
 public sealed class NextCoreStateStoreTests
 {
     [Fact]
+    public async Task Qr_consumption_has_one_owner_and_preserves_the_outcome_on_reopen()
+    {
+        using var root = new TestRoot();
+        var first = new QrInvitationUse(Hex('1', 32), Hex('2'), Hex('3', 32), Hex('4'), 1, 1_120);
+        var other = first with { VerifiedPeer = Hex('5'), Attempt = Hex('6', 32), BindingDigest = Hex('7') };
+        QrInvitationUse accepted, denied;
+        using (var store = NextCoreStateStore.Open(root.Path))
+        {
+            var outcomes = await Task.WhenAll(
+                Task.Run(() => store.TryConsumeQrInvitation(first, 1_100)),
+                Task.Run(() => store.TryConsumeQrInvitation(other, 1_100)));
+            Assert.Single(outcomes, outcome => outcome);
+            (accepted, denied) = outcomes[0] ? (first, other) : (other, first);
+        }
+        using var reopened = NextCoreStateStore.Open(root.Path);
+        Assert.True(reopened.TryConsumeQrInvitation(accepted, 1_105));
+        Assert.False(reopened.TryConsumeQrInvitation(denied, 1_105));
+        Assert.False(reopened.TryConsumeQrInvitation(accepted with { Mode = 2 }, 1_105));
+        Assert.False(reopened.TryConsumeQrInvitation(accepted, 1_120));
+        var next = accepted with { InvitationId = Hex('8', 32), ExpiresAt = 1_240 };
+        Assert.True(reopened.TryConsumeQrInvitation(next, 1_121));
+        Assert.False(reopened.TryConsumeQrInvitation(accepted, 1_105));
+        reopened.Revoke(PeerId.Parse(next.VerifiedPeer));
+        Assert.False(reopened.TryConsumeQrInvitation(next, 1_122));
+        Assert.Null(reopened.GetSnapshot().Admissions);
+    }
+
+    [Fact]
     public void Pending_admission_survives_restart_and_only_its_live_owner_can_confirm()
     {
         using var root = new TestRoot();

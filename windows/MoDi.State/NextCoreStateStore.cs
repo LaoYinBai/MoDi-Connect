@@ -182,6 +182,20 @@ public sealed class NextCoreStateStore : IDisposable
         }
     }
 
+    /// <summary>Called by the trusted QR responder after verifying the native request and current local consent.</summary>
+    public bool TryConsumeQrInvitation(QrInvitationUse use, long nowUnixSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(use);
+        lock (_gate)
+        {
+            EnsureActive();
+            if (use.VerifiedPeer == _state.LocalPeer ||
+                _state.Peers.Any(peer => peer.Id == use.VerifiedPeer && peer.Policy == RememberedPeerPolicy.Revoked))
+                return false;
+            return QrInvitationJournal.TryConsume(Path.Combine(Path.GetDirectoryName(_path)!, "qr-consumption.bin"), use, nowUnixSeconds);
+        }
+    }
+
     /// <summary>Trusted host only, after authorizing the user's request. A distribution container must protect this snapshot.</summary>
     public TrustConfigurationSnapshot CaptureTrustConfiguration()
     {
@@ -626,10 +640,15 @@ public sealed class NextCoreStateStore : IDisposable
     private void WriteDocument(NextCoreStateSnapshot state)
     {
         Validate(state); var bytes = JsonSerializer.SerializeToUtf8Bytes(state, Json); if (bytes.Length > MaximumBytes) throw new InvalidDataException("State budget exceeded");
-        CheckNoLinks(_path); CheckNoLinks(_path + ".new");
-        using (var output = new FileStream(_path + ".new", FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+        WriteOwnedDocument(_path, bytes);
+    }
+
+    internal static void WriteOwnedDocument(string path, byte[] bytes)
+    {
+        CheckNoLinks(path); CheckNoLinks(path + ".new");
+        using (var output = new FileStream(path + ".new", FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
         { output.Write(bytes); output.Flush(flushToDisk: true); }
-        File.Move(_path + ".new", _path, overwrite: true);
+        File.Move(path + ".new", path, overwrite: true);
     }
     private static NextCoreStateSnapshot ReadDocument(string path)
     {
