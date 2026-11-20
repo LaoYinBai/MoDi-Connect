@@ -7,3 +7,7 @@ dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
     testImplementation("junit:junit:4.13.2")
 }
+
+tasks.processTestResources {
+    from(rootProject.file("../scripts/architecture/nextcore2-trust-enrollment-vector.json"))
+}

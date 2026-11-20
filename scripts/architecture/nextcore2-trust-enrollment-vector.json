@@ -1,0 +1,21 @@
+{
+  "domainId": "00112233-4455-6677-8899-aabbccddeeff",
+  "rootRevision": 1,
+  "authorityPeerByte": "91",
+  "authorityPublicKeyByte": "aa",
+  "instanceByte": "11",
+  "logicalSessionByte": "22",
+  "localPeerByte": "33",
+  "remotePeerByte": "44",
+  "identityAlgorithm": 1,
+  "publicKeyByte": "55",
+  "bindingDigestByte": "66",
+  "mechanismDigestByte": "77",
+  "authorizationByte": "88",
+  "grantRevisionHex": "0102030405060708",
+  "grantDeadlineHex": "1020304050607080",
+  "permissionDigestByte": "99",
+  "issuerKeyByte": "ab",
+  "enrollmentSha256": "cd64c75dec2cee3d8579765efd220a631a1ccb59e007b080c1a6e287d9b55809",
+  "delegationSha256": "e8f0a716b8b75ecc7c7e15a1ec312da3973cdad8d59ea9f293bfad03f4880932"
+}
