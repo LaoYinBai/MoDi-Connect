@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Security.Cryptography;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
@@ -21,14 +20,25 @@ public sealed partial class CandidateRecordReaderTests
         {
             string left = Path.Combine(root.FullName, "left");
             string right = Path.Combine(root.FullName, "right");
-            using (var a = NextCoreStateStore.Open(left))
-            using (var b = NextCoreStateStore.Open(right))
-                await DriveAdmissionAsync(a, b, OpenIdentity(left), OpenIdentity(right));
-            foreach (string path in new[] { left, right })
+            var leftIdentity = OpenIdentity(left);
+            var rightIdentity = OpenIdentity(right);
+            Assert.Throws<ArgumentException>(() => OpenBound(left, rightIdentity));
+            using (var a = OpenBound(left, leftIdentity))
+            using (var b = OpenBound(right, rightIdentity))
+                await DriveAdmissionAsync(a, b, leftIdentity, rightIdentity);
+            foreach (var (path, identity) in new[] { (left, leftIdentity), (right, rightIdentity) })
             {
-                using var reopened = NextCoreStateStore.Open(path);
-                Assert.True(Assert.Single(reopened.GetSnapshot().Admissions!).Confirmed);
-                Assert.Empty(reopened.GetSnapshot().Peers);
+                Assert.Throws<InvalidDataException>(() => NextCoreStateStore.Open(path));
+                using var reopened = OpenBound(path, identity);
+                var saved = reopened.GetSnapshot();
+                var admission = Assert.Single(saved.Admissions!);
+                Assert.Equal(saved.LocalPeer, admission.LocalPeer);
+                Assert.True(admission.Confirmed);
+                Assert.Empty(saved.Peers);
+                Assert.Throws<ArgumentException>(() => reopened.StageLongTermAdmission(admission with
+                {
+                    LocalPeer = new('f', 64), Confirmed = false, Instance = new('f', 32), Authorization = new('f', 32)
+                }));
             }
         }
         finally { root.Delete(recursive: true); }
@@ -43,14 +53,19 @@ public sealed partial class CandidateRecordReaderTests
         {
             string left = Path.Combine(root.FullName, "left");
             string right = Path.Combine(root.FullName, "right");
-            using var a = NextCoreStateStore.Open(left);
-            using var b = NextCoreStateStore.Open(right);
-            await DriveAdmissionAsync(a, b, OpenIdentity(left), OpenIdentity(right), temporary: true);
+            var leftIdentity = OpenIdentity(left);
+            var rightIdentity = OpenIdentity(right);
+            using var a = OpenBound(left, leftIdentity);
+            using var b = OpenBound(right, rightIdentity);
+            await DriveAdmissionAsync(a, b, leftIdentity, rightIdentity, temporary: true);
             Assert.Empty(a.GetSnapshot().Admissions ?? []);
             Assert.Empty(b.GetSnapshot().Admissions ?? []);
         }
         finally { root.Delete(recursive: true); }
     }
+
+    private static NextCoreStateStore OpenBound(string path, ProtectedLocalIdentity identity) =>
+        NextCoreStateStore.OpenBound(path, identity, key => Candidate.HostIdentityCrypto.InitialPeerId(key));
 
     private static async Task DriveAdmissionAsync(NextCoreStateStore left, NextCoreStateStore right,
         ProtectedLocalIdentity leftIdentity, ProtectedLocalIdentity rightIdentity, bool temporary = false)
@@ -144,17 +159,11 @@ public sealed partial class CandidateRecordReaderTests
         {
             _id = id;
             _instance = Enumerable.Repeat(id, 16).ToArray();
-            byte[] publicKey = _publicKey = identity.Initialize();
+            byte[] publicKey = _publicKey = identity.ReadPublicKey();
             Assert.Equal(32, publicKey.Length);
-            var verifyIdentity = Encode(writer =>
-            {
-                var domain = "MoDi/peer-id/1"u8;
-                writer.Write(domain.Length); writer.Write(domain);
-                writer.Write(2); writer.Write((ushort)1);
-                writer.Write(publicKey.Length); writer.Write(publicKey);
-            });
-            byte[] peer = SHA256.HashData(verifyIdentity);
+            byte[] peer = Candidate.HostIdentityCrypto.InitialPeerId(publicKey);
             Peer = PeerId.Parse(Convert.ToHexStringLower(peer));
+            Assert.Equal(store.GetSnapshot().LocalPeer, Peer.Value);
             _native = Candidate.ProtocolSession.Create(Encode(writer =>
             {
                 writer.Write((ushort)1); writer.Write(role); writer.Write((byte)2); writer.Write(temporary ? (byte)2 : (byte)1);

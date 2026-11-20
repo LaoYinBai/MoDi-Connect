@@ -22,6 +22,9 @@ class ProtectedLocalIdentity(
 
     init { require(profileRoot.isAbsolute) { "An absolute owned profile root is required" } }
 
+    internal fun ownsProfile(root: File): Boolean = root.isAbsolute &&
+        path.toPath() == root.toPath().normalize().resolve("nextcore2/identity.bin")
+
     fun initialize(): ByteArray {
         val staging = File(path.path + ".new")
         val marker = File(path.path + ".created")

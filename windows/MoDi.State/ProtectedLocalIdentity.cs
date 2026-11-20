@@ -17,6 +17,9 @@ public sealed class ProtectedLocalIdentity(
         ? Path.Combine(Path.GetFullPath(profileRoot), "nextcore2", "identity.bin")
         : throw new ArgumentException("An absolute owned profile root is required", nameof(profileRoot));
 
+    internal bool OwnsProfile(string root) => Path.IsPathFullyQualified(root) && string.Equals(_path,
+        Path.Combine(Path.GetFullPath(root), "nextcore2", "identity.bin"), StringComparison.Ordinal);
+
     public byte[] Initialize()
     {
         string staging = _path + ".new";

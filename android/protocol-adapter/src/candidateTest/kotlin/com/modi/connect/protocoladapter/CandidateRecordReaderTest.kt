@@ -42,12 +42,12 @@ import org.junit.Test
 import java.util.HexFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.security.MessageDigest
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -98,14 +98,27 @@ class CandidateRecordReaderTest {
             val right = File(root, "right")
             val leftIdentity = protectedIdentity(left)
             val rightIdentity = protectedIdentity(right)
-            NextCoreStateStore.open(left).use { a ->
-                NextCoreStateStore.open(right).use { b -> runHandshake(accept, sockets, temporary, recover, a, b, leftIdentity, rightIdentity) }
+            assertThrows(IllegalArgumentException::class.java) {
+                NextCoreStateStore.openBound(left, rightIdentity, HostIdentityCrypto::initialPeerId).close()
             }
-            for (path in listOf(left, right)) {
-                NextCoreStateStore.open(path).use { reopened ->
+            NextCoreStateStore.openBound(left, leftIdentity, HostIdentityCrypto::initialPeerId).use { a ->
+                NextCoreStateStore.openBound(right, rightIdentity, HostIdentityCrypto::initialPeerId).use { b ->
+                    runHandshake(accept, sockets, temporary, recover, a, b, leftIdentity, rightIdentity)
+                }
+            }
+            for ((path, identity) in listOf(left to leftIdentity, right to rightIdentity)) {
+                assertThrows(IOException::class.java) { NextCoreStateStore.open(path).close() }
+                NextCoreStateStore.openBound(path, identity, HostIdentityCrypto::initialPeerId).use { reopened ->
                     val state = reopened.getSnapshot()
-                    if (accept && !temporary) assertTrue(state.admissions!!.single().confirmed)
-                    else assertNull(state.admissions)
+                    if (accept && !temporary) {
+                        val admission = state.admissions!!.single()
+                        assertEquals(state.localPeer, admission.localPeer)
+                        assertTrue(admission.confirmed)
+                        assertThrows(IllegalArgumentException::class.java) {
+                            reopened.stageLongTermAdmission(admission.copy(localPeer = "f".repeat(64), confirmed = false,
+                                instance = "f".repeat(32), authorization = "f".repeat(32)))
+                        }
+                    } else assertNull(state.admissions)
                     assertTrue(state.peers.isEmpty())
                 }
             }
@@ -139,11 +152,9 @@ class CandidateRecordReaderTest {
         class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?, private val store: NextCoreStateStore,
             private val identityOwner: ProtectedLocalIdentity) {
             val keyReference = byteArrayOf(id, 1)
-            val public = identityOwner.initialize()
-            val domain = "MoDi/peer-id/1".encodeToByteArray()
-            val transcript = ByteBuffer.allocate(12 + domain.size + 2 + 32).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(domain.size).put(domain).putInt(2).putShort(1).putInt(32).put(public).array()
-            val identity = MessageDigest.getInstance("SHA-256").digest(transcript)
+            val public = identityOwner.readPublicKey()
+            val identity = HostIdentityCrypto.initialPeerId(public)
+            init { assertEquals(store.getSnapshot().localPeer, identity.toProtocolPeerId().value) }
             val instance = ByteArray(16) { id }
             val incoming = ArrayDeque<ByteArray>()
             val outgoing = ArrayDeque<ByteArray>()
