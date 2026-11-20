@@ -22,6 +22,7 @@ internal object TrustConfigurationBackup {
     private const val signatureBytes = 64
     private const val tagBytes = 16
     private const val signedOverhead = signedHeaderBytes + 2 + signatureBytes
+    const val maxFileBytes = headerBytes + signedOverhead + maxPayload + tagBytes
     private val magic = "MTCB".encodeToByteArray()
     private val random = SecureRandom()
 
@@ -47,7 +48,7 @@ internal object TrustConfigurationBackup {
     fun open(file: ByteArray, backupKey: ByteArray, pinnedDomain: StoredTrustDomain,
         verify: (ByteArray, ByteArray, ByteArray) -> Boolean): TrustConfigurationSnapshot {
         checkKey(backupKey)
-        if (file.size !in (headerBytes + signedOverhead + tagBytes)..(headerBytes + signedOverhead + maxPayload + tagBytes) ||
+        if (file.size !in (headerBytes + signedOverhead + tagBytes)..maxFileBytes ||
             !file.copyOfRange(0, 4).contentEquals(magic) || file[4] != 1.toByte() || file[5] != 1.toByte()
         ) throw IOException("Unsupported trust configuration backup")
         val length = buffer(file).getInt(50)

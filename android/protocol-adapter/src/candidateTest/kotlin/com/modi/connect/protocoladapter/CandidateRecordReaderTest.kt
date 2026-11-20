@@ -99,12 +99,17 @@ class CandidateRecordReaderTest {
     @Test fun protectedConfigurationBackupChecksKeyBytesAndCurrentDomainBeforePreview() {
         val test = Files.createTempDirectory("modi-config-backup-").toFile()
         try {
+            val sourceDirectory = File(test, "source")
+            val sourceIdentity = protectedIdentity(sourceDirectory)
+            val sourceRoot = protectedIdentity(sourceDirectory, trustDomainRoot = true)
+            fun openSource() = NextCoreStateStore.openBound(sourceDirectory, sourceIdentity,
+                HostIdentityCrypto::initialPeerId, sourceRoot, HostIdentityCrypto::verify)
             fun open(name: String): NextCoreStateStore {
                 val dir = File(test, name)
                 return NextCoreStateStore.openBound(dir, protectedIdentity(dir), HostIdentityCrypto::initialPeerId,
                     protectedIdentity(dir, trustDomainRoot = true), HostIdentityCrypto::verify)
             }
-            open("source").use { source -> open("other").use { other ->
+            openSource().use { source -> open("other").use { other ->
                 val domain = source.createFirstTrustDomain()
                 other.createFirstTrustDomain()
                 val before = source.getSnapshot()
@@ -122,6 +127,30 @@ class CandidateRecordReaderTest {
                 assertThrows(java.security.GeneralSecurityException::class.java) { source.openTrustConfigurationBackup(tampered, key) }
                 assertThrows(IOException::class.java) { source.openTrustConfigurationBackup(backup.copyOf(backup.size - 1), key) }
                 assertEquals(before.revision, source.getSnapshot().revision)
+
+                val staged = source.stageTrustConfigurationImport(backup, key)
+                assertThrows(IllegalStateException::class.java) { other.commitTrustConfigurationImport(staged) }
+                assertEquals(before.revision, source.getSnapshot().revision)
+                val receipt = source.commitTrustConfigurationImport(staged)
+                assertEquals(before.revision, receipt.sourceRevision)
+                assertTrue(source.getSnapshot().admissions!!.isEmpty())
+                assertThrows(IllegalStateException::class.java) { source.commitTrustConfigurationImport(staged) }
+                assertThrows(IllegalStateException::class.java) { source.stageTrustConfigurationImport(backup, key) }
+
+                val newer = source.sealTrustConfigurationBackup(key)
+                val interrupted = source.stageTrustConfigurationImport(newer, key)
+                val path = File(test, "source/nextcore2/state.json")
+                val staging = File(path.path + ".new")
+                val committed = path.readBytes()
+                staging.writeText("interrupted test staging")
+                assertThrows(IOException::class.java) { source.commitTrustConfigurationImport(interrupted) }
+                assertTrue(committed.contentEquals(path.readBytes()))
+                source.close()
+                openSource().use { reopened ->
+                    assertEquals(receipt.sourceRevision, reopened.getSnapshot().pendingTrustImport!!.sourceRevision)
+                    assertFalse(staging.exists())
+                    assertTrue(reopened.getSnapshot().admissions!!.isEmpty())
+                }
             } }
         } finally { check(test.deleteRecursively()) }
     }
@@ -213,7 +242,16 @@ class CandidateRecordReaderTest {
                     val independentProof = rootA.sign(rootA.readPublicKey(), stateA.getDomainEnrollmentMessage(independent))
                     val independentGrant = stateA.stageDomainAdmission(independent, independentProof)
                     stateA.confirmLongTermAdmission(independentGrant)
+                    val importKey = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
+                    val stagedFirst = stateA.stageTrustConfigurationImport(stateA.sealTrustConfigurationBackup(importKey), importKey)
+                    assertTrue(raw.remotePeer in stateA.commitTrustConfigurationImport(stagedFirst).pendingPeers)
+                    val stagedBeforeRevocation = stateA.stageTrustConfigurationImport(
+                        stateA.sealTrustConfigurationBackup(importKey), importKey)
+                    importKey.fill(0)
+                    assertTrue(raw.remotePeer in stagedBeforeRevocation.preview.pendingPeers)
                     stateA.revoke(remembered)
+                    assertThrows(IllegalStateException::class.java) { stateA.commitTrustConfigurationImport(stagedBeforeRevocation) }
+                    assertEquals(leaf.remotePeer, stateA.getSnapshot().pendingTrustImport!!.pendingPeers.single())
                     assertFalse(stateA.isCurrentConfirmedAdmission(scoped))
                     assertThrows(IllegalStateException::class.java) { stateA.confirmLongTermAdmission(pending) }
                     assertTrue(stateA.isCurrentConfirmedAdmission(independentGrant))
@@ -241,7 +279,8 @@ class CandidateRecordReaderTest {
                     } finally { exportKey.fill(0) }
                     stateA.close()
                     NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA, HostIdentityCrypto::verify).use { reopened ->
-                        assertEquals(3, reopened.getSnapshot().schemaVersion)
+                        assertEquals(4, reopened.getSnapshot().schemaVersion)
+                        assertEquals(leaf.remotePeer, reopened.getSnapshot().pendingTrustImport!!.pendingPeers.single())
                         assertFalse(reopened.isCurrentConfirmedAdmission(granted))
                         assertEquals(independent.instance, reopened.getSnapshot().admissions!!.single().instance)
                         assertThrows(IllegalStateException::class.java) { reopened.stageDomainAdmission(independent, independentProof) }

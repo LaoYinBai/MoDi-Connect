@@ -10,6 +10,7 @@ internal static class TrustConfigurationBackup
     private const int HeaderBytes = 54, SaltBytes = 32, NonceBytes = 12, TagBytes = 16;
     private const int MaxPayload = 131072, SignedHeaderBytes = 135, SignatureBytes = 64;
     private const int MaxSignedBytes = SignedHeaderBytes + MaxPayload + 2 + SignatureBytes;
+    internal const int MaxFileBytes = HeaderBytes + MaxSignedBytes + TagBytes;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     internal static byte[] Seal(TrustConfigurationSnapshot snapshot, ReadOnlySpan<byte> backupKey, Func<byte[], byte[]> sign)
@@ -63,7 +64,7 @@ internal static class TrustConfigurationBackup
     {
         CheckKey(backupKey);
         if (file.Length < HeaderBytes + SignedHeaderBytes + 2 + SignatureBytes + TagBytes ||
-            file.Length > HeaderBytes + MaxSignedBytes + TagBytes || !file[..4].SequenceEqual("MTCB"u8) || file[4] != 1 || file[5] != 1)
+            file.Length > MaxFileBytes || !file[..4].SequenceEqual("MTCB"u8) || file[4] != 1 || file[5] != 1)
             throw new InvalidDataException("Unsupported trust configuration backup");
         int length = BinaryPrimitives.ReadInt32LittleEndian(file[50..]);
         if (length != file.Length - HeaderBytes - TagBytes) throw new InvalidDataException("Trust backup length mismatch");

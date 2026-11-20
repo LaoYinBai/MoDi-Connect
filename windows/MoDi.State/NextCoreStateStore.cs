@@ -14,7 +14,8 @@ public sealed record StoredRecovery([property: JsonRequired] string Scope, [prop
 public sealed record NextCoreStateSnapshot([property: JsonRequired] int SchemaVersion, [property: JsonRequired] long Revision,
     [property: JsonRequired] string LocalPeer, [property: JsonRequired] IReadOnlyList<StoredPeer> Peers, [property: JsonRequired] IReadOnlyList<StoredRecovery> Recoveries,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<StoredAdmission>? Admissions = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StoredTrustDomain? TrustDomain = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StoredTrustDomain? TrustDomain = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PendingTrustConfigurationImport? PendingTrustImport = null);
 public sealed class RecoveryAttempt
 {
     internal RecoveryAttempt(NextCoreStateStore owner, StoredRecovery record) { Owner = owner; Record = record; }
@@ -161,7 +162,9 @@ public sealed class NextCoreStateStore : IDisposable
             return _state with {
                 Peers = Array.AsReadOnly(_state.Peers.ToArray()),
                 Recoveries = Array.AsReadOnly(_state.Recoveries.ToArray()),
-                Admissions = _state.Admissions is { } admissions ? Array.AsReadOnly(admissions.ToArray()) : null
+                Admissions = _state.Admissions is { } admissions ? Array.AsReadOnly(admissions.ToArray()) : null,
+                PendingTrustImport = _state.PendingTrustImport is { } pending
+                    ? pending with { PendingPeers = Array.AsReadOnly(pending.PendingPeers.ToArray()) } : null
             };
         }
     }
@@ -238,8 +241,41 @@ public sealed class NextCoreStateStore : IDisposable
             var blocked = presented.Intersect(revoked, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             if (candidate.SourcePeer == _state.LocalPeer && candidate.SourceRevision < _state.Revision)
                 return new(TrustImportDisposition.StaleSource, [], Array.AsReadOnly(blocked));
-            var pending = presented.Except(blocked, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            var pending = presented.Except(blocked, StringComparer.Ordinal).Except(candidate.RevokedPeers, StringComparer.Ordinal)
+                .Where(peer => peer != _state.LocalPeer).Order(StringComparer.Ordinal).ToArray();
             return new(TrustImportDisposition.PendingVerification, Array.AsReadOnly(pending), Array.AsReadOnly(blocked));
+        }
+    }
+
+    /// <summary>Trusted host only. Stage the authenticated file for an explicit confirmation without retaining its key.</summary>
+    public StagedTrustConfigurationImport StageTrustConfigurationImport(ReadOnlySpan<byte> file, ReadOnlySpan<byte> backupKey)
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            if (file.Length > TrustConfigurationBackup.MaxFileBytes) throw new InvalidDataException("Backup exceeds its file budget");
+            byte[] document = file.ToArray();
+            var candidate = OpenTrustConfigurationBackup(document, backupKey);
+            var preview = PreviewTrustConfiguration(candidate);
+            if (preview.Disposition != TrustImportDisposition.PendingVerification)
+                throw new InvalidOperationException("Trust configuration cannot be staged in this profile");
+            var receipt = new PendingTrustConfigurationImport(Convert.ToHexStringLower(SHA256.HashData(document)),
+                candidate.SourcePeer, candidate.SourceRevision, preview.PendingPeers);
+            return new(this, _state.Revision, receipt, preview);
+        }
+    }
+
+    /// <summary>Commits review metadata only. Active trust remains under the enrollment and revocation owner.</summary>
+    public PendingTrustConfigurationImport CommitTrustConfigurationImport(StagedTrustConfigurationImport staged)
+    {
+        ArgumentNullException.ThrowIfNull(staged);
+        lock (_gate)
+        {
+            EnsureActive();
+            if (!ReferenceEquals(staged.Owner, this) || staged.Revision != _state.Revision)
+                throw new InvalidOperationException("Trust configuration preview no longer matches this owner and revision");
+            Commit(_state with { SchemaVersion = 4, PendingTrustImport = staged.Receipt });
+            return staged.Receipt;
         }
     }
 
@@ -403,7 +439,8 @@ public sealed class NextCoreStateStore : IDisposable
                 Peers = _state.Peers.Where(item => item.Id != peer.Value).Append(new(peer.Value,
                     _state.Peers.SingleOrDefault(item => item.Id == peer.Value)?.Alias, RememberedPeerPolicy.Revoked)).ToArray(),
                 Recoveries = _state.Recoveries.Select(item => item.Peer == peer.Value && item.Phase != RecoveryPhase.CleanupBlocked ? item with { Phase = RecoveryPhase.Revoked } : item).ToArray(),
-                Admissions = _state.Admissions?.Where(item => item.RemotePeer != peer.Value && item.IssuerPeer != peer.Value).ToArray() });
+                Admissions = _state.Admissions?.Where(item => item.RemotePeer != peer.Value && item.IssuerPeer != peer.Value).ToArray(),
+                PendingTrustImport = _state.PendingTrustImport?.WithoutPeer(peer.Value) });
             foreach (var instance in _liveAdmissions.Values.Where(entry => entry.Admission.RemotePeer == peer.Value || entry.Admission.IssuerPeer == peer.Value)
                 .Select(entry => entry.Admission.Instance).ToArray())
                 _liveAdmissions.Remove(instance);
@@ -502,7 +539,8 @@ public sealed class NextCoreStateStore : IDisposable
             using var document = JsonDocument.Parse(input, new() { MaxDepth = 8 }); RejectDuplicateProperties(document.RootElement);
             var state = document.RootElement.Deserialize<NextCoreStateSnapshot>(Json) ?? throw new InvalidDataException("Missing state");
             if (document.RootElement.TryGetProperty("admissions", out _) != (state.SchemaVersion >= 2) ||
-                document.RootElement.TryGetProperty("trustDomain", out _) != (state.SchemaVersion == 3))
+                document.RootElement.TryGetProperty("trustDomain", out _) != (state.SchemaVersion >= 3) ||
+                document.RootElement.TryGetProperty("pendingTrustImport", out _) != (state.SchemaVersion == 4))
                 throw new InvalidDataException("State sections do not match their schema");
             if (document.RootElement.TryGetProperty("admissions", out var admissions) && admissions.ValueKind == JsonValueKind.Array &&
                 admissions.EnumerateArray().Any(entry => entry.ValueKind == JsonValueKind.Object &&
@@ -523,8 +561,9 @@ public sealed class NextCoreStateStore : IDisposable
     }
     private static void Validate(NextCoreStateSnapshot state)
     {
-        if (state.SchemaVersion is not (1 or 2 or 3) || (state.SchemaVersion >= 2) != (state.Admissions is not null) ||
-            (state.SchemaVersion == 3) != (state.TrustDomain is not null) || state.TrustDomain?.IsValid(state.LocalPeer) == false ||
+        if (state.SchemaVersion is < 1 or > 4 || (state.SchemaVersion >= 2) != (state.Admissions is not null) ||
+            (state.SchemaVersion >= 3) != (state.TrustDomain is not null) || state.TrustDomain?.IsValid(state.LocalPeer) == false ||
+            (state.SchemaVersion == 4) != (state.PendingTrustImport is not null) ||
             state.Revision <= 0 || state.Peers == null || state.Recoveries == null || state.Peers.Count > 256 || state.Recoveries.Count > 256 ||
             state.Peers.Any(item => item == null) || state.Recoveries.Any(item => item == null))
             throw new InvalidDataException("Unknown schema or invalid state budget");
@@ -536,6 +575,13 @@ public sealed class NextCoreStateStore : IDisposable
             ValidatePeer(peer.Id);
             if (peer.Id == state.LocalPeer || !Enum.IsDefined(peer.Policy) || peer.Alias is { } alias && (alias.Length > 128 || alias.Any(char.IsControl))) throw new InvalidDataException("Invalid peer policy");
         }
+        if (state.PendingTrustImport is { } pending &&
+            (!StoredTrustDomain.IsFingerprint(pending.BackupDigest) || !StoredTrustDomain.IsFingerprint(pending.SourcePeer) ||
+                pending.SourceRevision <= 0 || pending.PendingPeers is not { Count: <= 128 } ||
+                pending.PendingPeers.Distinct(StringComparer.Ordinal).Count() != pending.PendingPeers.Count ||
+                pending.PendingPeers.Any(peer => !StoredTrustDomain.IsFingerprint(peer) || peer == state.LocalPeer ||
+                    state.Peers.Any(item => item.Id == peer && item.Policy == RememberedPeerPolicy.Revoked))))
+            throw new InvalidDataException("Invalid pending trust configuration");
         foreach (var record in state.Recoveries)
         {
             if (!CapabilityId.TryParse(record.Scope, out _) || !TransportProviderId.TryParse(record.Provider, out _) || record.Cycle == Guid.Empty || record.Attempts is < 0 or > 5 ||

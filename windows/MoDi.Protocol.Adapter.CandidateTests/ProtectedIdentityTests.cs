@@ -43,6 +43,28 @@ public sealed partial class CandidateRecordReaderTests
             Assert.ThrowsAny<CryptographicException>(() => source.OpenTrustConfigurationBackup(tampered, key));
             Assert.Throws<InvalidDataException>(() => source.OpenTrustConfigurationBackup(backup[..^1], key));
             Assert.Equal(before.Revision, source.GetSnapshot().Revision);
+
+            var staged = source.StageTrustConfigurationImport(backup, key);
+            Assert.Throws<InvalidOperationException>(() => other.CommitTrustConfigurationImport(staged));
+            Assert.Equal(before.Revision, source.GetSnapshot().Revision);
+            var receipt = source.CommitTrustConfigurationImport(staged);
+            Assert.Equal(before.Revision, receipt.SourceRevision);
+            Assert.Empty(source.GetSnapshot().Admissions!);
+            Assert.Throws<InvalidOperationException>(() => source.CommitTrustConfigurationImport(staged));
+            Assert.Throws<InvalidOperationException>(() => source.StageTrustConfigurationImport(backup, key));
+
+            byte[] newer = source.SealTrustConfigurationBackup(key);
+            var interrupted = source.StageTrustConfigurationImport(newer, key);
+            string statePath = Path.Combine(test.FullName, "source", "nextcore2", "state.json");
+            byte[] committed = File.ReadAllBytes(statePath);
+            File.WriteAllText(statePath + ".new", "interrupted test staging");
+            Assert.Throws<IOException>(() => source.CommitTrustConfigurationImport(interrupted));
+            Assert.Equal(committed, File.ReadAllBytes(statePath));
+            source.Dispose();
+            using var reopened = Open("source");
+            Assert.Equal(receipt.SourceRevision, reopened.GetSnapshot().PendingTrustImport!.SourceRevision);
+            Assert.False(File.Exists(statePath + ".new"));
+            Assert.Empty(reopened.GetSnapshot().Admissions!);
         }
         finally { test.Delete(recursive: true); }
     }
@@ -165,7 +187,15 @@ public sealed partial class CandidateRecordReaderTests
             byte[] independentProof = rootA.Sign(rootA.ReadPublicKey(), stateA.GetDomainEnrollmentMessage(independent));
             var independentGrant = stateA.StageDomainAdmission(independent, independentProof);
             stateA.ConfirmLongTermAdmission(independentGrant);
+            byte[] importKey = RandomNumberGenerator.GetBytes(32);
+            var stagedFirst = stateA.StageTrustConfigurationImport(stateA.SealTrustConfigurationBackup(importKey), importKey);
+            Assert.Contains(raw.RemotePeer, stateA.CommitTrustConfigurationImport(stagedFirst).PendingPeers);
+            var stagedBeforeRevocation = stateA.StageTrustConfigurationImport(
+                stateA.SealTrustConfigurationBackup(importKey), importKey);
+            Assert.Contains(raw.RemotePeer, stagedBeforeRevocation.Preview.PendingPeers);
             stateA.Revoke(remembered);
+            Assert.Throws<InvalidOperationException>(() => stateA.CommitTrustConfigurationImport(stagedBeforeRevocation));
+            Assert.Equal(leaf.RemotePeer, Assert.Single(stateA.GetSnapshot().PendingTrustImport!.PendingPeers));
             Assert.False(stateA.IsCurrentConfirmedAdmission(scoped));
             Assert.Throws<InvalidOperationException>(() => stateA.ConfirmLongTermAdmission(pending));
             Assert.True(stateA.IsCurrentConfirmedAdmission(independentGrant));
@@ -200,7 +230,8 @@ public sealed partial class CandidateRecordReaderTests
             finally { CryptographicOperations.ZeroMemory(exportKey); }
             stateA.Dispose();
             using var reopened = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA, Verify);
-            Assert.Equal(3, reopened.GetSnapshot().SchemaVersion);
+            Assert.Equal(4, reopened.GetSnapshot().SchemaVersion);
+            Assert.Equal(leaf.RemotePeer, Assert.Single(reopened.GetSnapshot().PendingTrustImport!.PendingPeers));
             Assert.False(reopened.IsCurrentConfirmedAdmission(granted));
             Assert.Equal(independent.Instance, Assert.Single(reopened.GetSnapshot().Admissions!).Instance);
             Assert.Throws<InvalidOperationException>(() => reopened.StageDomainAdmission(independent, independentProof));

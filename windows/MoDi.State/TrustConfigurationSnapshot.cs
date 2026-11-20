@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace MoDi.State;
 
 /// <summary>Current capture and recovery capabilities of this protected profile.</summary>
@@ -20,3 +22,24 @@ public enum TrustImportDisposition { ForeignDomain, StaleSource, PendingVerifica
 
 public sealed record TrustImportPreview(TrustImportDisposition Disposition, IReadOnlyList<string> PendingPeers,
     IReadOnlyList<string> BlockedRevokedPeers);
+
+/// <summary>Evidence awaiting review. The authenticated backup stays with the user.</summary>
+public sealed record PendingTrustConfigurationImport(
+    [property: JsonRequired] string BackupDigest, [property: JsonRequired] string SourcePeer,
+    [property: JsonRequired] long SourceRevision, [property: JsonRequired] IReadOnlyList<string> PendingPeers)
+{
+    internal PendingTrustConfigurationImport WithoutPeer(string peer) =>
+        this with { PendingPeers = Array.AsReadOnly(PendingPeers.Where(item => item != peer).ToArray()) };
+}
+
+public sealed class StagedTrustConfigurationImport
+{
+    internal StagedTrustConfigurationImport(NextCoreStateStore owner, long revision,
+        PendingTrustConfigurationImport receipt, TrustImportPreview preview)
+    { Owner = owner; Revision = revision; Receipt = receipt; Preview = preview; }
+
+    internal NextCoreStateStore Owner { get; }
+    internal long Revision { get; }
+    internal PendingTrustConfigurationImport Receipt { get; }
+    public TrustImportPreview Preview { get; }
+}

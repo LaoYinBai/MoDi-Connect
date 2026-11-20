@@ -6,6 +6,7 @@ import java.io.*
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.*
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Collections
 import java.util.UUID
@@ -16,7 +17,8 @@ data class StoredPeer(val id: String, val alias: String?, val policy: Remembered
 data class StoredRecovery(val scope: String, val peer: String, val provider: String, val cycle: UUID, val attempts: Int,
     val phase: RecoveryPhase, val notificationClaimed: Boolean)
 data class NextCoreStateSnapshot(val schemaVersion: Int, val revision: Long, val localPeer: String, val peers: List<StoredPeer>,
-    val recoveries: List<StoredRecovery>, val admissions: List<StoredAdmission>? = null, val trustDomain: StoredTrustDomain? = null)
+    val recoveries: List<StoredRecovery>, val admissions: List<StoredAdmission>? = null, val trustDomain: StoredTrustDomain? = null,
+    val pendingTrustImport: PendingTrustConfigurationImport? = null)
 class RecoveryAttempt internal constructor(internal val owner: NextCoreStateStore, internal val record: StoredRecovery)
 
 /** Host-only metadata, no automatic connection authority, credentials or serialized live activity.
@@ -132,6 +134,7 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
             peers = Collections.unmodifiableList(state.peers.toList()),
             recoveries = Collections.unmodifiableList(state.recoveries.toList()),
             admissions = state.admissions?.let { Collections.unmodifiableList(it.toList()) },
+            pendingTrustImport = state.pendingTrustImport?.let { it.copy(pendingPeers = Collections.unmodifiableList(it.pendingPeers.toList())) },
         )
     }
 
@@ -181,8 +184,34 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         val blocked = presented.intersect(revoked).sorted()
         if (candidate.sourcePeer == state.localPeer && candidate.sourceRevision < state.revision)
             return@synchronized TrustImportPreview(TrustImportDisposition.StaleSource, emptyList(), Collections.unmodifiableList(blocked))
-        TrustImportPreview(TrustImportDisposition.PendingVerification, Collections.unmodifiableList((presented - blocked.toSet()).sorted()),
+        val pending = (presented - blocked.toSet() - candidate.revokedPeers.toSet() - state.localPeer).sorted()
+        TrustImportPreview(TrustImportDisposition.PendingVerification, Collections.unmodifiableList(pending),
             Collections.unmodifiableList(blocked))
+    }
+
+    /** Trusted host only. Stage the authenticated file for an explicit confirmation without retaining its key. */
+    fun stageTrustConfigurationImport(file: ByteArray, backupKey: ByteArray): StagedTrustConfigurationImport = synchronized(gate) {
+        ensureActive()
+        if (file.size > TrustConfigurationBackup.maxFileBytes) throw IOException("Backup exceeds its file budget")
+        val document = file.copyOf()
+        val candidate = openTrustConfigurationBackup(document, backupKey)
+        val preview = previewTrustConfiguration(candidate)
+        check(preview.disposition == TrustImportDisposition.PendingVerification) {
+            "Trust configuration cannot be staged in this profile"
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(document).joinToString("") { "%02x".format(it) }
+        val receipt = PendingTrustConfigurationImport(digest, candidate.sourcePeer, candidate.sourceRevision, preview.pendingPeers)
+        StagedTrustConfigurationImport(this, state.revision, receipt, preview)
+    }
+
+    /** Commits review metadata only. Active trust remains under the enrollment and revocation owner. */
+    fun commitTrustConfigurationImport(staged: StagedTrustConfigurationImport): PendingTrustConfigurationImport = synchronized(gate) {
+        ensureActive()
+        check(staged.owner === this && staged.revision == state.revision) {
+            "Trust configuration preview no longer matches this owner and revision"
+        }
+        commit(state.copy(schemaVersion = 4, pendingTrustImport = staged.receipt))
+        staged.receipt
     }
 
 
@@ -301,7 +330,8 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
         commit(state.copy(peers = state.peers.filter { it.id != peer.value } + StoredPeer(peer.value, state.peers.singleOrNull { it.id == peer.value }?.alias, RememberedPeerPolicy.Revoked),
             recoveries = state.recoveries.map { if (it.peer == peer.value && it.phase != RecoveryPhase.CleanupBlocked) it.copy(phase = RecoveryPhase.Revoked) else it },
-            admissions = state.admissions?.filter { it.remotePeer != peer.value && it.issuerPeer != peer.value }))
+            admissions = state.admissions?.filter { it.remotePeer != peer.value && it.issuerPeer != peer.value },
+            pendingTrustImport = state.pendingTrustImport?.let { it.copy(pendingPeers = it.pendingPeers - peer.value) }))
         liveAdmissions.entries.removeAll { it.value.admission.remotePeer == peer.value || it.value.admission.issuerPeer == peer.value }
     }
     /** Only an independently authorized manual connection may reset a cycle; never a discovery callback. */
@@ -373,12 +403,21 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
 
 internal fun validatePeer(value: String) { require(PeerId.tryParse(value) != null && value.none(Char::isISOControl)) { "Invalid peer identity" } }
 internal fun validate(state: NextCoreStateSnapshot) {
-    require(state.schemaVersion in 1..3 && (state.schemaVersion >= 2) == (state.admissions != null) &&
-        (state.schemaVersion == 3) == (state.trustDomain != null) && state.trustDomain?.isValid(state.localPeer) != false &&
+    require(state.schemaVersion in 1..4 && (state.schemaVersion >= 2) == (state.admissions != null) &&
+        (state.schemaVersion >= 3) == (state.trustDomain != null) && state.trustDomain?.isValid(state.localPeer) != false &&
+        (state.schemaVersion == 4) == (state.pendingTrustImport != null) &&
         state.revision > 0 && state.peers.size <= 256 && state.recoveries.size <= 256) { "Unknown schema or invalid budget" }
     validatePeer(state.localPeer)
     require(state.peers.map { it.id }.distinct().size == state.peers.size && state.recoveries.map { it.scope }.distinct().size == state.recoveries.size)
     state.peers.forEach { peer -> validatePeer(peer.id); require(peer.id != state.localPeer && (peer.alias == null || peer.alias.length <= 128 && peer.alias.none(Char::isISOControl))) }
+    state.pendingTrustImport?.let { pending ->
+        require(StoredTrustDomain.isFingerprint(pending.backupDigest) && StoredTrustDomain.isFingerprint(pending.sourcePeer) &&
+            pending.sourceRevision > 0 && pending.pendingPeers.size <= 128 &&
+            pending.pendingPeers.distinct().size == pending.pendingPeers.size && pending.pendingPeers.all { peer ->
+                StoredTrustDomain.isFingerprint(peer) && peer != state.localPeer &&
+                    state.peers.none { it.id == peer && it.policy == RememberedPeerPolicy.Revoked }
+            }) { "Invalid pending trust configuration" }
+    }
     state.recoveries.forEach { record ->
         require(CapabilityId.tryParse(record.scope) != null && TransportProviderId.tryParse(record.provider) != null && record.cycle != UUID(0, 0) && record.attempts in 0..5)
         require(state.peers.any { it.id == record.peer } && (record.phase != RecoveryPhase.Exhausted || record.attempts == 5) && (record.phase != RecoveryPhase.Attempting || record.attempts > 0))

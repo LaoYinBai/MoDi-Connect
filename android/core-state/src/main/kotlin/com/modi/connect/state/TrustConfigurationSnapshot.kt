@@ -16,3 +16,10 @@ enum class TrustImportDisposition { ForeignDomain, StaleSource, PendingVerificat
 
 data class TrustImportPreview(val disposition: TrustImportDisposition, val pendingPeers: List<String>,
     val blockedRevokedPeers: List<String>)
+
+/** Evidence awaiting review. The authenticated backup stays with the user. */
+data class PendingTrustConfigurationImport(val backupDigest: String, val sourcePeer: String,
+    val sourceRevision: Long, val pendingPeers: List<String>)
+
+class StagedTrustConfigurationImport internal constructor(internal val owner: NextCoreStateStore,
+    internal val revision: Long, internal val receipt: PendingTrustConfigurationImport, val preview: TrustImportPreview)
