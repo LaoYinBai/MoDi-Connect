@@ -12,6 +12,7 @@ import java.nio.ByteOrder
 
 /** Session state derives from this owner, the local commit receipt and a schedulable native Path. */
 internal class ProtocolHostSessionState(instance: ByteArray) {
+    private data class Recovery(val mode: Int, val cycle: ByteArray, val submittedAt: Long, val complete: (Long, Long) -> Unit)
     private val owner = instance.copyOf()
     private var authorization: ByteArray? = null
     private var peer: PeerId? = null
@@ -23,6 +24,9 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var withdrawal: ProtocolHostReceipt? = null
     private var confirmAdmission: (() -> Unit)? = null
     private var confirmationFailed = false
+    private var expectedRecovery: Recovery? = null
+    private var lastRecoveryGeneration = 0L
+    private var temporaryActive: (() -> Boolean)? = null
     private var lastEvent = 0L
     private val paths = mutableMapOf<Int, ByteArray>()
     private val states = MutableStateFlow(ProtocolSessionPhase.Authenticating)
@@ -33,7 +37,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     val phase: ProtocolSessionPhase
         @Synchronized get() = when {
             nativePhase == 10 -> ProtocolSessionPhase.Closed
-            withdrawn -> ProtocolSessionPhase.Revoked
+            withdrawn || temporaryActive?.invoke() == false -> ProtocolSessionPhase.Revoked
             nativePhase == 8 -> ProtocolSessionPhase.Closing
             confirmationFailed || nativePhase == 9 || nativePhase == 11 -> ProtocolSessionPhase.Failed
             recovering && authorization != null -> ProtocolSessionPhase.Recovering
@@ -60,6 +64,27 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     @Synchronized
     fun authorizationMode(): ProtocolAuthorizationMode? = mode.takeIf { phase == ProtocolSessionPhase.Authenticated }
 
+    @Synchronized
+    fun trackAcceptedRecovery(mode: Int, cycle: ByteArray, submittedAt: Long, complete: (Long, Long) -> Unit) {
+        require(mode in 1..2 && cycle.size == 16 && cycle.any { it != 0.toByte() }) { "Invalid recovery operation" }
+        check(nativePhase == 7 && phase == ProtocolSessionPhase.Recovering && expectedRecovery == null) {
+            "Session cannot track this recovery operation"
+        }
+        expectedRecovery = Recovery(mode, cycle.copyOf(), submittedAt, complete)
+    }
+
+    @Synchronized
+    fun bindTemporaryLifetime(isActive: () -> Boolean) {
+        check(authorization != null && mode == ProtocolAuthorizationMode.Temporary && !withdrawn &&
+            nativePhase < 8 && temporaryActive == null
+        ) { "Session cannot replace its temporary authority" }
+        temporaryActive = isActive
+    }
+
+    @Synchronized
+    fun prepareExpiredTemporaryWithdrawal(io: ProtocolHostIo): ProtocolHostReceipt? =
+        if (temporaryActive?.invoke() == false) prepareWithdrawal(io) else null
+
     /** Local authority is revoked before native cleanup; keep the exact command for backpressure. */
     @Synchronized
     fun prepareWithdrawal(io: ProtocolHostIo): ProtocolHostReceipt? {
@@ -82,12 +107,13 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         withdrawn = true
         paths.clear()
         confirmAdmission = null
+        expectedRecovery = null
         states.value = phase
         return true
     }
 
     @Synchronized
-    fun observe(output: ByteArray) {
+    fun observe(output: ByteArray, now: Long? = null) {
         if (output.size < 35) throw IOException("Truncated native state")
         val bytes = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN)
         val sequence = bytes.getLong(4)
@@ -138,11 +164,18 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
                     paths.remove(alias)
                 }
             }
+            17 -> {
+                if (output.size != 65 || now == null) throw IOException("Invalid native recovery event")
+                if (!withdrawn && nativePhase < 8 && temporaryActive?.invoke() != false) completeRecovery(bytes, now)
+            }
             else -> throw IOException("Unexpected native state event")
         }
         lastEvent = sequence
-        if (nativePhase >= 8) confirmAdmission = null
-        if (nativePhase == 6 && paths.isNotEmpty()) {
+        if (nativePhase >= 8) {
+            confirmAdmission = null
+            expectedRecovery = null
+        }
+        if (nativePhase == 6 && paths.isNotEmpty() && expectedRecovery == null) {
             recovering = false
             confirmAdmission?.let {
                 try { it() }
@@ -155,6 +188,27 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             }
         }
         states.value = phase
+    }
+
+    private fun completeRecovery(bytes: ByteBuffer, now: Long) {
+        val expected = expectedRecovery
+        val generation = bytes.getLong(49)
+        val completedAt = bytes.getLong(57)
+        if (!recovering || expected == null || bytes.get(32).toInt() != expected.mode ||
+            !bytes.array().copyOfRange(33, 49).contentEquals(expected.cycle) ||
+            java.lang.Long.compareUnsigned(generation, lastRecoveryGeneration) <= 0 ||
+            java.lang.Long.compareUnsigned(completedAt, expected.submittedAt) < 0 ||
+            java.lang.Long.compareUnsigned(completedAt, now) > 0
+        ) throw IOException("Native recovery does not match the current operation")
+        lastRecoveryGeneration = generation
+        expectedRecovery = null
+        try { expected.complete(generation, completedAt) }
+        catch (error: Exception) {
+            confirmationFailed = true
+            paths.clear()
+            states.value = ProtocolSessionPhase.Failed
+            throw error
+        }
     }
 }
 

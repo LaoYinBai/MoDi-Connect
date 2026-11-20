@@ -11,6 +11,7 @@ import com.modi.connect.core.channels.ChannelFlowDirection
 import com.modi.connect.core.channels.IChannelLease
 import com.modi.connect.core.connectivity.ChannelId
 import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.connectivity.SessionId
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.transports.ITransportConnection
 import com.modi.connect.core.transports.TransportConnectionState
@@ -23,6 +24,7 @@ import com.modi.connect.sessions.SessionRegistry
 import com.modi.connect.state.NextCoreStateStore
 import com.modi.connect.state.ProtectedLocalIdentity
 import com.modi.connect.state.StoredAdmission
+import com.modi.connect.state.TemporaryAuthorization
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -41,6 +43,7 @@ import java.util.HexFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -84,7 +87,12 @@ class CandidateRecordReaderTest {
         handshake(accept = true, temporary = true)
     }
 
-    private suspend fun handshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>? = null, temporary: Boolean = false) {
+    @Test fun nativeTemporaryRecoveryStartsTheWindowAndExpiresAnActiveSession() = runBlocking {
+        handshake(accept = true, temporary = true, recover = true)
+    }
+
+    private suspend fun handshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>? = null,
+        temporary: Boolean = false, recover: Boolean = false) {
         val root = Files.createTempDirectory("modi-candidate-admission-").toFile()
         try {
             val left = File(root, "left")
@@ -92,7 +100,7 @@ class CandidateRecordReaderTest {
             val leftIdentity = protectedIdentity(left)
             val rightIdentity = protectedIdentity(right)
             NextCoreStateStore.open(left).use { a ->
-                NextCoreStateStore.open(right).use { b -> runHandshake(accept, sockets, temporary, a, b, leftIdentity, rightIdentity) }
+                NextCoreStateStore.open(right).use { b -> runHandshake(accept, sockets, temporary, recover, a, b, leftIdentity, rightIdentity) }
             }
             for (path in listOf(left, right)) {
                 NextCoreStateStore.open(path).use { reopened ->
@@ -127,7 +135,7 @@ class CandidateRecordReaderTest {
         )
     }
 
-    private suspend fun runHandshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>?, temporary: Boolean,
+    private suspend fun runHandshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>?, temporary: Boolean, recover: Boolean,
         left: NextCoreStateStore, right: NextCoreStateStore, leftIdentity: ProtectedLocalIdentity, rightIdentity: ProtectedLocalIdentity) {
         class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?, private val store: NextCoreStateStore,
             private val identityOwner: ProtectedLocalIdentity) {
@@ -166,7 +174,12 @@ class CandidateRecordReaderTest {
                 return TransportSendReceipt(bytes.size)
             }
             val ownership = ProtocolUsageHandoff { bytes -> (provisionalWriter ?: ::write)(bytes) }
-            val io = ProtocolHostIo(instance, 1, 2, send = ownership::send, release = ownership::release)
+            private var releases = 0
+            val io = ProtocolHostIo(instance, 1, 2, send = ownership::send, release = { ownership.release(); releases++ })
+            private var recoveryIo: ProtocolHostIo? = null
+            private var primaryPath: ByteArray? = null
+            private var window: TemporaryAuthorization? = null
+            val deadline get() = window?.deadlineUs
             val signer = ProtocolHostSignature(io, instance, keyReference) { bytes ->
                 signed++
                 identityOwner.sign(public, bytes)
@@ -201,7 +214,7 @@ class CandidateRecordReaderTest {
             val descriptor = TransportProviderDescriptor(TransportProviderId.parse("community.test"), TransportDeliveryMode.Message, 1200)
             fun path(): ByteArray = io.addPath(instance, connectionId.value, descriptor, byteArrayOf(1), instance, 1)
 
-            fun receive(bytes: ByteArray, now: Long): Int = native.drive(io.receive(bytes), now, 1).status
+            fun receive(bytes: ByteArray, now: Long): Int = native.drive((recoveryIo ?: io).receive(bytes), now, 1).status
             suspend fun transferFrom(other: Peer) {
                 suspend fun deliver(record: ByteArray) {
                     val ingress = managedIngress
@@ -241,6 +254,8 @@ class CandidateRecordReaderTest {
                     }
                 },
                 { clock },
+                { alias, generation -> recoveryIo.takeIf { alias == 2 && generation == 3L } },
+                { projection.prepareExpiredTemporaryWithdrawal(io) },
             ) { opcode, output, now ->
                     when (opcode) {
                         4 -> {
@@ -273,8 +288,10 @@ class CandidateRecordReaderTest {
                                 }
                             }
                         }
-                        7, 10, 16 -> {
-                            projection.observe(output)
+                        7, 10, 16, 17 -> {
+                            if (opcode == 16 && output[32] == 1.toByte() && output[76] == 4.toByte())
+                                primaryPath = output.copyOfRange(32, 52)
+                            projection.observe(output, now)
                             null
                         }
                         5 -> {
@@ -318,11 +335,52 @@ class CandidateRecordReaderTest {
                 clock = now
                 if (pump.drain(32)) check(!pump.drain(32)) { "Fixture has excess native output" }
             }
-            suspend fun close() {
-                native.stop(102)
-                outputs(102)
-                assertEquals(ProtocolSession.OK, native.drive(ByteArray(0), 102, 1).status)
-                outputs(102)
+
+            suspend fun losePath(now: Long) {
+                val revoke = packet(22) { put(checkNotNull(primaryPath)); putShort(0) }
+                assertEquals(ProtocolSession.OK, native.drive(io.command(3, revoke), now, 1).status)
+                outputs(now)
+                assertEquals(1, releases)
+                assertEquals(ProtocolSessionPhase.Recovering, projection.phase)
+            }
+
+            fun beginRecovery(remote: Peer, now: Long) {
+                val peer = remote.identity.toProtocolPeerId()
+                val logical = SessionId.parse(HexFormat.of().formatHex(ByteArray(16) { 9 }))
+                val authorization = TemporaryAuthorization(peer, logical) { clock }.also { window = it }
+                projection.bindTemporaryLifetime { authorization.isActive }
+                val cycle = ByteArray(16) { 67 }
+                val random = SecureRandom()
+                val command = packet(128) {
+                    put(2); put(cycle); put(instance); putLong(2)
+                    put(ByteArray(16).also(random::nextBytes)); put(ByteArray(16).also(random::nextBytes))
+                    putLong(1); put(remote.public); putLong(0); putShort(0)
+                }
+                assertEquals(ProtocolSession.OK, native.drive(io.command(14, command), now, 1).status)
+                projection.trackAcceptedRecovery(2, cycle, now) { generation, completedAt ->
+                    assertTrue(authorization.recordVerifiedReconnect(peer, logical, generation, completedAt))
+                }
+                val usage = ByteArray(16) { (id + 10).toByte() }
+                val owner = ProtocolHostIo(instance, 2, 3, send = ::write, release = { releases++ })
+                recoveryIo = owner
+                val path = owner.addPath(usage, ConnectionId.new().value, descriptor, byteArrayOf(2), usage, 1)
+                assertEquals(ProtocolSession.OK, native.drive(path, now, 1).status)
+            }
+
+            suspend fun expire(now: Long) {
+                clock = now
+                assertFalse(checkNotNull(window).isActive)
+                assertEquals(ProtocolSessionPhase.Revoked, projection.phase)
+                assertNull(projection.verifiedPeer())
+                outputs(now)
+                assertEquals(2, releases)
+            }
+
+            suspend fun close(now: Long = 102) {
+                native.stop(now)
+                outputs(now)
+                assertEquals(ProtocolSession.OK, native.drive(ByteArray(0), now, 1).status)
+                outputs(now)
                 assertEquals(10, native.getSnapshot().phase)
                 assertEquals(ProtocolSessionPhase.Closed, projection.phase)
                 native.close()
@@ -384,6 +442,30 @@ class CandidateRecordReaderTest {
                     })
                     assertEquals(0, peer.native.drive(catalogCommand, 71, 1).status)
                 }
+            }
+            if (recover) {
+                finishAdmission()
+                for (now in 71L..75L) turn(now)
+                a.losePath(76)
+                b.losePath(76)
+                assertNull(a.deadline)
+                assertNull(b.deadline)
+                a.beginRecovery(b, 77)
+                b.beginRecovery(a, 77)
+                for (now in 77L..100L) {
+                    turn(now)
+                    if (a.projection.verifiedPeer() != null && b.projection.verifiedPeer() != null) break
+                }
+                val deadlines = listOf(a, b).map { peer ->
+                    assertEquals(ProtocolAuthorizationMode.Temporary, peer.projection.authorizationMode())
+                    checkNotNull(peer.deadline).also { assertTrue(it - TemporaryAuthorization.WindowUs in 77L..100L) }
+                }
+                val expiredAt = deadlines.max()
+                for (peer in listOf(a, b)) {
+                    peer.expire(expiredAt)
+                    peer.close(expiredAt)
+                }
+                return
             }
             val local = PeerId.parse(HexFormat.of().formatHex(a.identity))
             val remote = PeerId.parse(HexFormat.of().formatHex(b.identity))

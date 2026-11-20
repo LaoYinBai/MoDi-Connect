@@ -11,7 +11,9 @@ internal sealed class ProtocolHostDriver(
     Func<byte[]?> poll,
     Func<byte[], ulong, int> submit,
     Func<ulong> now,
-    Func<ushort, byte[], ulong, CancellationToken, Task<ProtocolHostReceipt?>> host)
+    Func<ushort, byte[], ulong, CancellationToken, Task<ProtocolHostReceipt?>> host,
+    Func<uint, ulong, ProtocolHostIo?>? resolveUsage = null,
+    Func<ProtocolHostReceipt?>? beforePoll = null)
 {
     private readonly SemaphoreSlim _reader = new(1, 1);
     private readonly ProtocolHostEntropy _entropy = new(io);
@@ -25,6 +27,7 @@ internal sealed class ProtocolHostDriver(
         {
             for (int step = 0; step < budget; step++)
             {
+                _pending ??= beforePoll?.Invoke();
                 if (_pending is null)
                 {
                     var output = poll();
@@ -33,7 +36,7 @@ internal sealed class ProtocolHostDriver(
                     ushort opcode = BinaryPrimitives.ReadUInt16LittleEndian(output.AsSpan(2));
                     _pending = opcode switch
                     {
-                        1 or 9 => new(await io.CompleteAsync(output, token).ConfigureAwait(false)),
+                        1 or 9 => new(await CompleteIoAsync(output, token).ConfigureAwait(false)),
                         2 => new(await signer.CompleteAsync(output, now, token).ConfigureAwait(false)),
                         13 => new(_entropy.Complete(output, now())),
                         _ => await host(opcode, output, now(), token).ConfigureAwait(false)
@@ -50,5 +53,15 @@ internal sealed class ProtocolHostDriver(
             return true;
         }
         finally { _reader.Release(); }
+    }
+
+    private Task<byte[]> CompleteIoAsync(byte[] output, CancellationToken token)
+    {
+        if (output.Length < 52 || !io.Owns(output.AsSpan(12, 16)))
+            throw new InvalidDataException("Native I/O output belongs to another Session");
+        uint alias = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(40));
+        ulong generation = BinaryPrimitives.ReadUInt64LittleEndian(output.AsSpan(44));
+        var usage = resolveUsage?.Invoke(alias, generation) ?? io;
+        return usage.CompleteAsync(output, token);
     }
 }

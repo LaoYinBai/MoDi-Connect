@@ -236,6 +236,52 @@ public sealed class ProtocolHostSessionStateTests
         Assert.NotNull(state.VerifiedPeer);
     }
 
+    [Fact]
+    public void Recovery_requires_the_accepted_cycle_and_preserves_the_native_completion_time()
+    {
+        byte[] instance = Enumerable.Repeat((byte)5, 16).ToArray();
+        var io = new ProtocolHostIo(instance, 1, 2, (_, _) => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        var state = new ProtocolHostSessionState(instance);
+        byte[] cycle = Enumerable.Repeat((byte)6, 16).ToArray();
+        byte[] completion = new byte[33];
+        completion[0] = 2;
+        cycle.CopyTo(completion, 1);
+        BinaryPrimitives.WriteUInt64LittleEndian(completion.AsSpan(17), 1);
+        BinaryPrimitives.WriteUInt64LittleEndian(completion.AsSpan(25), 31);
+        state.Observe(io.Command(7, [5, 0, 0]));
+        state.AcceptHostCommit(Prepared(instance, io, instance, 1));
+        state.Observe(io.Command(7, [6, 0, 0]));
+        Assert.Throws<InvalidDataException>(() => state.Observe(io.Command(17, completion), 50));
+
+        state.Observe(io.Command(7, [7, 0, 0]));
+        var evidence = new List<(ulong, ulong)>();
+        state.TrackAcceptedRecovery(2, cycle, 30, (generation, time) => evidence.Add((generation, time)));
+        state.Observe(io.Command(7, [6, 0, 0]));
+        byte[] path = new byte[45];
+        BinaryPrimitives.WriteUInt32LittleEndian(path, 2);
+        path.AsSpan(4, 16).Fill(3);
+        path.AsSpan(20, 16).Fill(4);
+        BinaryPrimitives.WriteUInt64LittleEndian(path.AsSpan(36), 2);
+        path[44] = 4;
+        state.Observe(io.Command(16, path));
+        Assert.Equal(ProtocolSessionPhase.Recovering, state.Phase);
+        completion[1] ^= 1;
+        Assert.Throws<InvalidDataException>(() => state.Observe(io.Command(17, completion), 50));
+        completion[1] ^= 1;
+        Assert.Throws<InvalidDataException>(() => state.Observe(io.Command(17, completion), 30));
+        Assert.Empty(evidence);
+        state.Observe(io.Command(17, completion), 50);
+        Assert.Equal((1UL, 31UL), Assert.Single(evidence));
+        Assert.Equal(ProtocolSessionPhase.Authenticated, state.Phase);
+        Assert.Throws<InvalidDataException>(() => state.Observe(io.Command(17, completion), 51));
+
+        state.Observe(io.Command(7, [7, 0, 0]));
+        state.TrackAcceptedRecovery(2, cycle, 60, (_, _) => throw new InvalidOperationException("Late evidence"));
+        Assert.True(state.Withdraw(instance, 1));
+        state.Observe(io.Command(17, completion), 61);
+        Assert.Equal(ProtocolSessionPhase.Revoked, state.Phase);
+    }
+
     private static ProtocolHostAdmission.Request Prepared(byte[] instance, ProtocolHostIo io, byte[] grant, ulong revision)
     {
         byte[] body = new byte[231];

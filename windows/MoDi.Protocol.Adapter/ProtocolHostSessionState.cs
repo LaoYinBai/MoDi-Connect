@@ -7,6 +7,7 @@ namespace MoDi.Protocol.Adapter;
 /// <summary>Projects current native state under the exact local grant and a schedulable Path.</summary>
 internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
 {
+    private sealed record Recovery(byte Mode, byte[] Cycle, ulong SubmittedAt, Action<ulong, ulong> Complete);
     private readonly byte[] _instance = instance.Length == 16 ? instance.ToArray() :
         throw new ArgumentException("Invalid native owner", nameof(instance));
     private readonly object _gate = new();
@@ -22,6 +23,9 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private ProtocolHostReceipt? _withdrawal;
     private Action? _confirmAdmission;
     private bool _confirmationFailed;
+    private Recovery? _expectedRecovery;
+    private ulong _lastRecoveryGeneration;
+    private Func<bool>? _temporaryActive;
 
     internal ProtocolSessionPhase Phase
     {
@@ -30,7 +34,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             lock (_gate)
             {
                 if (_nativePhase == 10) return ProtocolSessionPhase.Closed;
-                if (_withdrawn) return ProtocolSessionPhase.Revoked;
+                if (_withdrawn || _temporaryActive?.Invoke() == false) return ProtocolSessionPhase.Revoked;
                 if (_nativePhase == 8) return ProtocolSessionPhase.Closing;
                 if (_confirmationFailed || _nativePhase is 9 or 11) return ProtocolSessionPhase.Failed;
                 if (_recovering && _authorization is not null) return ProtocolSessionPhase.Recovering;
@@ -67,6 +71,38 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
         get { lock (_gate) return Phase == ProtocolSessionPhase.Authenticated ? _mode : null; }
     }
 
+    internal void TrackAcceptedRecovery(byte mode, ReadOnlySpan<byte> cycle, ulong submittedAt,
+        Action<ulong, ulong> complete)
+    {
+        if (mode is not (1 or 2) || cycle.Length != 16 || cycle.IndexOfAnyExcept((byte)0) < 0)
+            throw new ArgumentException("Invalid recovery operation");
+        ArgumentNullException.ThrowIfNull(complete);
+        lock (_gate)
+        {
+            if (_nativePhase != 7 || Phase != ProtocolSessionPhase.Recovering || _expectedRecovery is not null)
+                throw new InvalidOperationException("Session cannot track this recovery operation");
+            _expectedRecovery = new(mode, cycle.ToArray(), submittedAt, complete);
+        }
+    }
+
+    internal void BindTemporaryLifetime(Func<bool> isActive)
+    {
+        ArgumentNullException.ThrowIfNull(isActive);
+        lock (_gate)
+        {
+            if (_authorization is null || _mode != ProtocolAuthorizationMode.Temporary || _withdrawn ||
+                _nativePhase >= 8 || _temporaryActive is not null)
+                throw new InvalidOperationException("Session cannot replace its temporary authority");
+            _temporaryActive = isActive;
+        }
+    }
+
+    internal ProtocolHostReceipt? PrepareExpiredTemporaryWithdrawal(ProtocolHostIo io)
+    {
+        lock (_gate)
+            return _temporaryActive?.Invoke() == false ? PrepareWithdrawal(io) : null;
+    }
+
     // Local authority is revoked before native cleanup; keep the exact command for backpressure.
     internal ProtocolHostReceipt? PrepareWithdrawal(ProtocolHostIo io)
     {
@@ -98,11 +134,12 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             _withdrawn = true;
             _paths.Clear();
             _confirmAdmission = null;
+            _expectedRecovery = null;
             return true;
         }
     }
 
-    internal void Observe(ReadOnlySpan<byte> output)
+    internal void Observe(ReadOnlySpan<byte> output, ulong? now = null)
     {
         lock (_gate)
         {
@@ -157,12 +194,20 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                     else if (state == 5 && current is not null && scope.SequenceEqual(current))
                         _paths.Remove(alias);
                     break;
+                case 17 when output.Length == 65 && now is ulong observedAt:
+                    if (!_withdrawn && _nativePhase < 8 && _temporaryActive?.Invoke() != false)
+                        CompleteRecovery(output[32..], observedAt);
+                    break;
                 default:
                     throw new InvalidDataException("Unexpected native state output");
             }
             _lastEvent = sequence;
-            if (_nativePhase >= 8) _confirmAdmission = null;
-            if (_nativePhase == 6 && _paths.Count > 0)
+            if (_nativePhase >= 8)
+            {
+                _confirmAdmission = null;
+                _expectedRecovery = null;
+            }
+            if (_nativePhase == 6 && _paths.Count > 0 && _expectedRecovery is null)
             {
                 _recovering = false;
                 if (_confirmAdmission is not { } confirm) return;
@@ -175,6 +220,25 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                 }
                 finally { _confirmAdmission = null; }
             }
+        }
+    }
+
+    private void CompleteRecovery(ReadOnlySpan<byte> body, ulong now)
+    {
+        ulong generation = BinaryPrimitives.ReadUInt64LittleEndian(body[17..]);
+        ulong completedAt = BinaryPrimitives.ReadUInt64LittleEndian(body[25..]);
+        if (!_recovering || _expectedRecovery is not { } expected || body[0] != expected.Mode ||
+            !body.Slice(1, 16).SequenceEqual(expected.Cycle) || generation <= _lastRecoveryGeneration ||
+            completedAt < expected.SubmittedAt || completedAt > now)
+            throw new InvalidDataException("Native recovery does not match the current operation");
+        _lastRecoveryGeneration = generation;
+        _expectedRecovery = null;
+        try { expected.Complete(generation, completedAt); }
+        catch
+        {
+            _confirmationFailed = true;
+            _paths.Clear();
+            throw;
         }
     }
 }
