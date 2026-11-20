@@ -19,17 +19,23 @@ class TemporaryAuthorization(
 
     /** Called only by the host after it verifies the exact recovery result. */
     @Synchronized
-    fun recordVerifiedReconnect(peer: PeerId, session: SessionId, generation: Long): Boolean {
-        if (peer != this.peer || session != this.session || generation <= 0 || generation < lastGeneration) {
+    fun recordVerifiedReconnect(peer: PeerId, session: SessionId, generation: Long, completedAtUs: Long): Boolean {
+        if (peer != this.peer || session != this.session || generation <= 0 || generation < lastGeneration || completedAtUs < 0) {
             return false
         }
         val now = readActiveTime() ?: return false
+        if (completedAtUs > now) return false
         if (deadline == null) {
-            if (now > Long.MAX_VALUE - WindowUs) {
+            if (completedAtUs > Long.MAX_VALUE - WindowUs) {
                 revoked = true
                 return false
             }
-            deadline = now + WindowUs
+            val cutoff = completedAtUs + WindowUs
+            deadline = cutoff
+            if (now >= cutoff) {
+                revoked = true
+                return false
+            }
         }
         lastGeneration = generation
         return true

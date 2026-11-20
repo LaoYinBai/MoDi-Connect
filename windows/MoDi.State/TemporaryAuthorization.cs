@@ -33,21 +33,27 @@ public sealed class TemporaryAuthorization
     }
 
     /// <summary>Called only by the host after it verifies the exact recovery result.</summary>
-    public bool RecordVerifiedReconnect(PeerId peer, SessionId session, long generation)
+    public bool RecordVerifiedReconnect(PeerId peer, SessionId session, long generation, long completedAtUs)
     {
         lock (_gate)
         {
             if (peer != _peer || session != _session || generation <= 0 || generation < _lastGeneration ||
-                !TryReadActive(out long now))
+                completedAtUs < 0 || !TryReadActive(out long now) || completedAtUs > now)
                 return false;
             if (_deadline is null)
             {
-                if (now > long.MaxValue - WindowUs)
+                if (completedAtUs > long.MaxValue - WindowUs)
                 {
                     _revoked = true;
                     return false;
                 }
-                _deadline = now + WindowUs;
+                long cutoff = completedAtUs + WindowUs;
+                _deadline = cutoff;
+                if (now >= cutoff)
+                {
+                    _revoked = true;
+                    return false;
+                }
             }
             _lastGeneration = generation;
             return true;
