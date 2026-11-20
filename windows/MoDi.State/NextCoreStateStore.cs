@@ -28,7 +28,7 @@ public sealed class NextCoreStateStore : IDisposable
     private readonly string _path;
     private readonly FileStream _writer;
     private readonly Dictionary<string, AdmissionJournalEntry> _liveAdmissions = new(StringComparer.Ordinal);
-    private readonly bool _identityBound;
+    private readonly BoundIdentity? _identity;
     private NextCoreStateSnapshot _state;
     private bool _closed, _poisoned;
     private const int MaximumBytes = 262144;
@@ -43,39 +43,33 @@ public sealed class NextCoreStateStore : IDisposable
     {
         if (!identity.OwnsProfile(profileRoot)) throw new ArgumentException("Identity belongs to another profile", nameof(identity));
         ArgumentNullException.ThrowIfNull(initialPeerId);
-        return new(profileRoot, initialize =>
-        {
-            byte[] peer = initialPeerId(initialize ? identity.Initialize() : identity.ReadPublicKey());
-            if (peer.Length != 32 || peer.AsSpan().IndexOfAnyExcept((byte)0) < 0)
-                throw new InvalidDataException("Invalid cryptographic peer identity");
-            return Convert.ToHexStringLower(peer);
-        });
+        return new(profileRoot, new(identity, initialPeerId));
     }
 
-    private NextCoreStateStore(string profileRoot, Func<bool, string>? boundPeer = null)
+    private NextCoreStateStore(string profileRoot, BoundIdentity? identity = null)
     {
         if (!Path.IsPathFullyQualified(profileRoot)) throw new ArgumentException("An absolute owned profile root is required");
         var root = Path.Combine(Path.GetFullPath(profileRoot), "nextcore2"); CheckNoLinks(root);
         var existed = Directory.Exists(root); Directory.CreateDirectory(root); CheckNoLinks(root);
         _path = Path.Combine(root, "state.json"); CheckNoLinks(_path + ".lock");
-        _identityBound = boundPeer is not null;
+        _identity = identity;
         _writer = new FileStream(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
             CheckNoLinks(_path); CheckNoLinks(_path + ".new");
             if (File.Exists(_path))
             {
-                _state = ReadOwnedDocument(_path, boundPeer);
+                _state = ReadOwnedDocument(_path, identity);
                 // Only an uncommitted, exact owned staging file is discarded. Never restore older trust/retry data.
                 if (File.Exists(_path + ".new")) File.Delete(_path + ".new");
             }
             else if (File.Exists(_path + ".new"))
             {
-                _state = ReadOwnedDocument(_path + ".new", boundPeer); File.Move(_path + ".new", _path);
+                _state = ReadOwnedDocument(_path + ".new", identity); File.Move(_path + ".new", _path);
             }
             else if (!existed)
             {
-                _state = new(1, 1, boundPeer?.Invoke(true) ?? Guid.NewGuid().ToString("D"), [], []); WriteDocument(_state);
+                _state = new(1, 1, identity?.ReadLocal(initialize: true) ?? Guid.NewGuid().ToString("D"), [], []); WriteDocument(_state);
             }
             else throw new InvalidDataException("Existing NextCore identity is missing; explicit recovery is required");
             if (_state.Recoveries.Any(item => item.Phase == RecoveryPhase.Attempting))
@@ -85,17 +79,35 @@ public sealed class NextCoreStateStore : IDisposable
         catch { _writer.Dispose(); throw; }
     }
 
-    private static NextCoreStateSnapshot ReadOwnedDocument(string path, Func<bool, string>? boundPeer)
+    private static NextCoreStateSnapshot ReadOwnedDocument(string path, BoundIdentity? identity)
     {
         var snapshot = ReadDocument(path);
-        if (boundPeer is not null)
+        if (identity is not null)
         {
-            if (snapshot.LocalPeer != boundPeer(false) || snapshot.Admissions?.Any(entry => entry.LocalPeer != snapshot.LocalPeer) == true)
+            if (snapshot.LocalPeer != identity.ReadLocal(initialize: false) ||
+                snapshot.Admissions?.Any(entry => !identity.Matches(entry, snapshot.LocalPeer)) == true)
                 throw new InvalidDataException("Stored authority belongs to another identity");
         }
         else if (snapshot.LocalPeer.Length == 64 && snapshot.LocalPeer.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
             throw new InvalidDataException("Protected identity must be opened by its owner");
         return snapshot;
+    }
+
+    private sealed class BoundIdentity(ProtectedLocalIdentity store, Func<byte[], byte[]> initialPeerId)
+    {
+        internal string ReadLocal(bool initialize) => DerivePeer(initialize ? store.Initialize() : store.ReadPublicKey());
+
+        internal bool Matches(StoredAdmission admission, string localPeer) =>
+            admission.LocalPeer == localPeer && admission.IdentityAlgorithm == 1 && admission.PublicKey.Length == 64 &&
+            DerivePeer(Convert.FromHexString(admission.PublicKey)) == admission.RemotePeer;
+
+        private string DerivePeer(byte[] key)
+        {
+            byte[] peer = initialPeerId(key);
+            if (peer.Length != 32 || peer.AsSpan().IndexOfAnyExcept((byte)0) < 0)
+                throw new InvalidDataException("Invalid cryptographic peer identity");
+            return Convert.ToHexStringLower(peer);
+        }
     }
     public NextCoreStateSnapshot GetSnapshot()
     {
@@ -116,7 +128,7 @@ public sealed class NextCoreStateStore : IDisposable
         lock (_gate)
         {
             EnsureActive();
-            if (admission.Confirmed || !admission.IsValid() || _identityBound && admission.LocalPeer != _state.LocalPeer)
+            if (admission.Confirmed || !admission.IsValid() || _identity?.Matches(admission, _state.LocalPeer) == false)
                 throw new ArgumentException("Invalid prepared admission");
             if (_state.Peers.Any(peer => peer.Id == admission.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked))
                 throw new InvalidOperationException("Peer authorization was withdrawn");

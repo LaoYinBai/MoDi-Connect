@@ -39,6 +39,10 @@ public sealed partial class CandidateRecordReaderTests
                 {
                     LocalPeer = new('f', 64), Confirmed = false, Instance = new('f', 32), Authorization = new('f', 32)
                 }));
+                Assert.Throws<ArgumentException>(() => reopened.StageLongTermAdmission(admission with
+                {
+                    RemotePeer = new('f', 64), Confirmed = false, Instance = new('e', 32), Authorization = new('e', 32)
+                }));
             }
         }
         finally { root.Delete(recursive: true); }

@@ -118,6 +118,10 @@ class CandidateRecordReaderTest {
                             reopened.stageLongTermAdmission(admission.copy(localPeer = "f".repeat(64), confirmed = false,
                                 instance = "f".repeat(32), authorization = "f".repeat(32)))
                         }
+                        assertThrows(IllegalArgumentException::class.java) {
+                            reopened.stageLongTermAdmission(admission.copy(remotePeer = "f".repeat(64), confirmed = false,
+                                instance = "e".repeat(32), authorization = "e".repeat(32)))
+                        }
                     } else assertNull(state.admissions)
                     assertTrue(state.peers.isEmpty())
                 }

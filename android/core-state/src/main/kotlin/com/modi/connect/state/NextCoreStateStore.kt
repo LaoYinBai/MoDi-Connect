@@ -20,13 +20,12 @@ class RecoveryAttempt internal constructor(internal val owner: NextCoreStateStor
 
 /** Host-only metadata, no automatic connection authority, credentials or serialized live activity.
  * Atomic move support is mandatory; failure never falls back to an in-place write. Not a security sandbox. */
-class NextCoreStateStore private constructor(profileRoot: File, boundPeer: ((Boolean) -> String)? = null) : AutoCloseable {
+class NextCoreStateStore private constructor(profileRoot: File, private val identity: BoundIdentity? = null) : AutoCloseable {
     private val gate = Any()
     private val path: File
     private val writer: FileChannel
     private val writerLock: FileLock
     private val liveAdmissions = mutableMapOf<String, AdmissionJournalEntry>()
-    private val identityBound = boundPeer != null
     private var state: NextCoreStateSnapshot
     private var closed = false
     private var poisoned = false
@@ -35,12 +34,7 @@ class NextCoreStateStore private constructor(profileRoot: File, boundPeer: ((Boo
 
         fun openBound(profileRoot: File, identity: ProtectedLocalIdentity, initialPeerId: (ByteArray) -> ByteArray): NextCoreStateStore {
             require(identity.ownsProfile(profileRoot)) { "Identity belongs to another profile" }
-            return NextCoreStateStore(profileRoot) { initialize ->
-                val key = if (initialize) identity.initialize() else identity.readPublicKey()
-                val peer = initialPeerId(key)
-                if (peer.size != 32 || peer.all { it == 0.toByte() }) throw IOException("Invalid cryptographic peer identity")
-                peer.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
-            }
+            return NextCoreStateStore(profileRoot, BoundIdentity(identity, initialPeerId))
         }
         internal fun checkNoLinks(path: File) {
             generateSequence(path.toPath().toAbsolutePath()) { it.parent }.forEach { check(!Files.isSymbolicLink(it)) { "Linked state paths are not admitted" } }
@@ -56,9 +50,9 @@ class NextCoreStateStore private constructor(profileRoot: File, boundPeer: ((Boo
             writerLock = writer.tryLock() ?: throw IOException("Another owner holds the state store")
             checkNoLinks(path); val temporary = File(path.path + ".new"); checkNoLinks(temporary)
             state = when {
-                path.isFile -> readOwnedDocument(path, boundPeer).also { if (temporary.isFile) Files.delete(temporary.toPath()) }
-                temporary.isFile -> readOwnedDocument(temporary, boundPeer).also { Files.move(temporary.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE) }
-                !existed -> NextCoreStateSnapshot(1, 1, boundPeer?.invoke(true) ?: UUID.randomUUID().toString(), emptyList(), emptyList()).also { write(it) }
+                path.isFile -> readOwnedDocument(path).also { if (temporary.isFile) Files.delete(temporary.toPath()) }
+                temporary.isFile -> readOwnedDocument(temporary).also { Files.move(temporary.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE) }
+                !existed -> NextCoreStateSnapshot(1, 1, identity?.readLocal(initialize = true) ?: UUID.randomUUID().toString(), emptyList(), emptyList()).also { write(it) }
                 else -> throw IOException("Existing NextCore identity is missing; explicit recovery required")
             }
             if (state.recoveries.any { it.phase == RecoveryPhase.Attempting }) commit(state.copy(recoveries = state.recoveries.map {
@@ -67,15 +61,33 @@ class NextCoreStateStore private constructor(profileRoot: File, boundPeer: ((Boo
         } catch (error: Throwable) { writer.close(); throw error }
     }
 
-    private fun readOwnedDocument(path: File, boundPeer: ((Boolean) -> String)?): NextCoreStateSnapshot {
+    private fun readOwnedDocument(path: File): NextCoreStateSnapshot {
         val snapshot = NextCoreStateCodec.read(path)
-        if (boundPeer != null) {
-            if (snapshot.localPeer != boundPeer(false) || snapshot.admissions?.any { it.localPeer != snapshot.localPeer } == true)
+        if (identity != null) {
+            if (snapshot.localPeer != identity.readLocal(initialize = false) ||
+                snapshot.admissions?.any { !identity.matches(it, snapshot.localPeer) } == true
+            )
                 throw IOException("Stored authority belongs to another identity")
         } else if (snapshot.localPeer.length == 64 && snapshot.localPeer.all { it in '0'..'9' || it in 'a'..'f' }) {
             throw IOException("Protected identity must be opened by its owner")
         }
         return snapshot
+    }
+
+    private class BoundIdentity(private val store: ProtectedLocalIdentity, private val initialPeerId: (ByteArray) -> ByteArray) {
+        fun readLocal(initialize: Boolean): String = derivePeer(if (initialize) store.initialize() else store.readPublicKey())
+
+        fun matches(admission: StoredAdmission, localPeer: String): Boolean {
+            if (admission.localPeer != localPeer || admission.identityAlgorithm != 1 || admission.publicKey.length != 64) return false
+            val key = ByteArray(32) { index -> admission.publicKey.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
+            return derivePeer(key) == admission.remotePeer
+        }
+
+        private fun derivePeer(key: ByteArray): String {
+            val peer = initialPeerId(key)
+            if (peer.size != 32 || peer.all { it == 0.toByte() }) throw IOException("Invalid cryptographic peer identity")
+            return peer.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
+        }
     }
     fun getSnapshot(): NextCoreStateSnapshot = synchronized(gate) {
         ensureActive()
@@ -89,7 +101,7 @@ class NextCoreStateStore private constructor(profileRoot: File, boundPeer: ((Boo
     /** Trusted local policy calls this after consent and an exact prepared admission. */
     fun stageLongTermAdmission(admission: StoredAdmission): AdmissionJournalEntry = synchronized(gate) {
         ensureActive()
-        require(!admission.confirmed && admission.isValid() && (!identityBound || admission.localPeer == state.localPeer)) {
+        require(!admission.confirmed && admission.isValid() && identity?.matches(admission, state.localPeer) != false) {
             "Invalid prepared admission"
         }
         check(state.peers.none { it.id == admission.remotePeer && it.policy == RememberedPeerPolicy.Revoked }) {
