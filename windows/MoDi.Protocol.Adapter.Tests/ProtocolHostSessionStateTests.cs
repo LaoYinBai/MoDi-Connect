@@ -255,7 +255,9 @@ public sealed class ProtocolHostSessionStateTests
 
         state.Observe(io.Command(7, [7, 0, 0]));
         var evidence = new List<(ulong, ulong)>();
-        state.TrackAcceptedRecovery(2, cycle, 30, (generation, time) => evidence.Add((generation, time)));
+        var recovery = state.PrepareFreshRecovery(io, cycle, 30, [], (generation, time) => evidence.Add((generation, time)));
+        Assert.Equal(Enumerable.Repeat((byte)3, 32).ToArray(), recovery.Command[113..145]);
+        recovery.Accepted!();
         state.Observe(io.Command(7, [6, 0, 0]));
         byte[] path = new byte[45];
         BinaryPrimitives.WriteUInt32LittleEndian(path, 2);
@@ -291,6 +293,7 @@ public sealed class ProtocolHostSessionStateTests
         body.AsSpan(25, 32).Fill(2);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(57), 1);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(59), 32);
+        body.AsSpan(61, 32).Fill(3);
         body[93] = 2;
         body[94] = 1;
         BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(159), 90);

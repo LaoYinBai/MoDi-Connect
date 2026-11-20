@@ -145,7 +145,6 @@ public sealed partial class CandidateRecordReaderTests
         private readonly ProtocolHostAdmissionFlow _admission;
         private readonly Candidate.ProtocolSession _native;
         private readonly byte[] _instance;
-        private readonly byte[] _publicKey;
         private readonly byte _id;
         private uint _activeAlias = 1;
         private byte[]? _primaryPath;
@@ -163,7 +162,7 @@ public sealed partial class CandidateRecordReaderTests
         {
             _id = id;
             _instance = Enumerable.Repeat(id, 16).ToArray();
-            byte[] publicKey = _publicKey = identity.ReadPublicKey();
+            byte[] publicKey = identity.ReadPublicKey();
             Assert.Equal(32, publicKey.Length);
             byte[] peer = Candidate.HostIdentityCrypto.InitialPeerId(publicKey);
             Peer = PeerId.Parse(Convert.ToHexStringLower(peer));
@@ -273,7 +272,7 @@ public sealed partial class CandidateRecordReaderTests
             }
             uint alias = _activeAlias + 1;
             byte[] cycle = Enumerable.Repeat(checked((byte)(65 + alias)), 16).ToArray();
-            var request = State.PrepareFreshRecovery(_io, cycle, now, remote._publicKey, 1, [], (generation, completedAt) =>
+            var request = State.PrepareFreshRecovery(_io, cycle, now, [], (generation, completedAt) =>
                 Assert.True(_temporary.RecordVerifiedReconnect(remote.Peer, logical, checked((long)generation), checked((long)completedAt))));
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(request.Command, now, 1)).Status);
             request.Accepted?.Invoke();

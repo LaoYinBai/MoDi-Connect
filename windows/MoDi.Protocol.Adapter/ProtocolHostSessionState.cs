@@ -14,6 +14,8 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private readonly object _gate = new();
     private readonly Dictionary<uint, byte[]> _paths = [];
     private byte[]? _authorization;
+    private byte[]? _peerKeyPin;
+    private ushort _peerKeyAlgorithm;
     private PeerId? _peer;
     private ProtocolAuthorizationMode _mode;
     private ulong _revision;
@@ -58,6 +60,8 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             if (!request.Owner.Owns(_instance) || grant is null)
                 throw new ArgumentException("Commit belongs to another native instance or was never prepared");
             _peer = PeerId.Parse(Convert.ToHexStringLower(request.RemotePeer.Span));
+            _peerKeyPin = request.PublicKey.ToArray();
+            _peerKeyAlgorithm = request.Algorithm;
             _mode = request.Mode == 1 ? ProtocolAuthorizationMode.LongTerm : ProtocolAuthorizationMode.Temporary;
             _authorization = grant.Authorization;
             _revision = grant.Revision;
@@ -90,13 +94,11 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
         }
     }
 
-    // The host supplies the current identity pin and exact still-owned Channel budgets.
+    // Only the identity already verified by this Session can authenticate retained recovery.
     internal ProtocolHostReceipt PrepareFreshRecovery(ProtocolHostIo io, ReadOnlySpan<byte> cycle, ulong submittedAt,
-        ReadOnlySpan<byte> peerKey, ulong keyRevision, IReadOnlyList<(Guid Id, ulong Generation)> budgets,
-        Action<ulong, ulong> complete)
+        IReadOnlyList<(Guid Id, ulong Generation)> budgets, Action<ulong, ulong> complete)
     {
-        if (!io.Owns(_instance) || cycle.Length != 16 || cycle.IndexOfAnyExcept((byte)0) < 0 ||
-            peerKey.Length != 32 || peerKey.IndexOfAnyExcept((byte)0) < 0 || keyRevision == 0 || budgets.Count > 256)
+        if (!io.Owns(_instance) || cycle.Length != 16 || cycle.IndexOfAnyExcept((byte)0) < 0 || budgets.Count > 256)
             throw new ArgumentException("Invalid retained Session recovery association");
         ArgumentNullException.ThrowIfNull(complete);
         lock (_gate)
@@ -104,6 +106,9 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             if (_nativePhase != 7 || Phase != ProtocolSessionPhase.Recovering || _expectedRecovery is not null ||
                 _authorization is not { } id)
                 throw new InvalidOperationException("Session cannot start retained recovery");
+            if (_peerKeyAlgorithm != 1 || _peerKeyPin is not { Length: 32 } peerKey ||
+                peerKey.AsSpan().IndexOfAnyExcept((byte)0) < 0)
+                throw new InvalidOperationException("No admitted initial identity pin for retained recovery");
             byte[] operation = cycle.ToArray();
             using var body = new MemoryStream(123 + 24 * budgets.Count);
             using var writer = new BinaryWriter(body);
@@ -113,7 +118,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             writer.Write(_revision);
             writer.Write(RandomNumberGenerator.GetBytes(16));
             writer.Write(RandomNumberGenerator.GetBytes(16));
-            writer.Write(keyRevision);
+            writer.Write(1UL); // The admitted initial identity has no verified rotation history.
             writer.Write(peerKey);
             ulong deadline = _nativeTemporaryDeadline ?? _grantDeadline;
             writer.Write(deadline == ulong.MaxValue ? 0 : deadline);

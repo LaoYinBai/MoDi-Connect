@@ -17,6 +17,8 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private data class Recovery(val mode: Int, val cycle: ByteArray, val submittedAt: Long, val complete: (Long, Long) -> Unit)
     private val owner = instance.copyOf()
     private var authorization: ByteArray? = null
+    private var peerKeyPin: ByteArray? = null
+    private var peerKeyAlgorithm = 0
     private var peer: PeerId? = null
     private var mode: ProtocolAuthorizationMode? = null
     private var revision = 0L
@@ -56,6 +58,8 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         require(request.owner.owns(owner)) { "Commit belongs to another native instance" }
         val grant = requireNotNull(request.prepared)
         peer = request.remotePeer.toProtocolPeerId()
+        peerKeyPin = request.publicKey
+        peerKeyAlgorithm = request.identityAlgorithm
         authorization = grant.authorization.copyOf()
         mode = if (request.mode == 1) ProtocolAuthorizationMode.LongTerm else ProtocolAuthorizationMode.Temporary
         revision = grant.revision
@@ -79,15 +83,18 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         expectedRecovery = Recovery(mode, cycle.copyOf(), submittedAt, complete)
     }
 
-    // The host supplies the current identity pin and exact still-owned Channel budgets.
+    // Only the identity already verified by this Session can authenticate retained recovery.
     @Synchronized
-    fun prepareFreshRecovery(io: ProtocolHostIo, cycle: ByteArray, submittedAt: Long, peerKey: ByteArray,
-        keyRevision: Long, budgets: List<Pair<UUID, Long>>, complete: (Long, Long) -> Unit): ProtocolHostReceipt {
-        require(io.owns(owner) && cycle.size == 16 && cycle.any { it != 0.toByte() } && peerKey.size == 32 &&
-            peerKey.any { it != 0.toByte() } && keyRevision != 0L && budgets.size <= 256
+    fun prepareFreshRecovery(io: ProtocolHostIo, cycle: ByteArray, submittedAt: Long,
+        budgets: List<Pair<UUID, Long>>, complete: (Long, Long) -> Unit): ProtocolHostReceipt {
+        require(io.owns(owner) && cycle.size == 16 && cycle.any { it != 0.toByte() } && budgets.size <= 256
         ) { "Invalid retained Session recovery association" }
         check(nativePhase == 7 && phase == ProtocolSessionPhase.Recovering && expectedRecovery == null) {
             "Session cannot start retained recovery"
+        }
+        val peerKey = peerKeyPin
+        check(peerKeyAlgorithm == 1 && peerKey != null && peerKey.size == 32 && peerKey.any { it != 0.toByte() }) {
+            "No admitted initial identity pin for retained recovery"
         }
         val operation = cycle.copyOf()
         val random = SecureRandom()
@@ -95,7 +102,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
         val deadline = nativeTemporaryDeadline ?: grantDeadline
         body.put(2).put(operation).put(checkNotNull(authorization)).putLong(revision)
             .put(ByteArray(16).also(random::nextBytes)).put(ByteArray(16).also(random::nextBytes))
-            .putLong(keyRevision).put(peerKey).putLong(if (deadline == -1L) 0 else deadline).putShort(budgets.size.toShort())
+            .putLong(1).put(peerKey).putLong(if (deadline == -1L) 0 else deadline).putShort(budgets.size.toShort())
         val seen = mutableSetOf<Pair<UUID, Long>>()
         for ((id, generation) in budgets) {
             require(id != UUID(0, 0) && generation != 0L && seen.add(id to generation)) { "Invalid retained Channel budget" }

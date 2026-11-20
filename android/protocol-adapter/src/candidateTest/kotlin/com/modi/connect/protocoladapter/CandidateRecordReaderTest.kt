@@ -370,7 +370,7 @@ class CandidateRecordReaderTest {
                 }
                 val alias = activeAlias + 1
                 val cycle = ByteArray(16) { (65 + alias).toByte() }
-                val request = projection.prepareFreshRecovery(io, cycle, now, remote.public, 1, emptyList()) { generation, completedAt ->
+                val request = projection.prepareFreshRecovery(io, cycle, now, emptyList()) { generation, completedAt ->
                     assertTrue(authorization.recordVerifiedReconnect(peer, logical, generation, completedAt))
                 }
                 assertEquals(ProtocolSession.OK, native.drive(request.command, now, 1).status)

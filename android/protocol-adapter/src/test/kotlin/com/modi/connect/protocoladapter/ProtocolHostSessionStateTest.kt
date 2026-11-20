@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,7 +29,9 @@ class ProtocolHostSessionStateTest {
 
         phase(7)
         val evidence = mutableListOf<Pair<Long, Long>>()
-        state.trackAcceptedRecovery(2, cycle, 30) { generation, time -> evidence += generation to time }
+        val recovery = state.prepareFreshRecovery(io, cycle, 30, emptyList()) { generation, time -> evidence += generation to time }
+        assertArrayEquals(ByteArray(32) { 3 }, recovery.command.copyOfRange(113, 145))
+        checkNotNull(recovery.accepted).invoke()
         phase(6)
         val path = buffer(45).putInt(2).put(ByteArray(16) { 3 }).put(ByteArray(16) { 4 }).putLong(2).put(4).array()
         state.observe(io.command(16, path))
