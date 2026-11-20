@@ -90,8 +90,12 @@ class CandidateRecordReaderTest {
         handshake(accept = true, temporary = true, recover = true)
     }
 
+    @Test fun nativeSessionLosesAdmissionWhenItsDurablePeerIsRevoked() = runBlocking {
+        handshake(accept = true, revokeLocal = true)
+    }
+
     private suspend fun handshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>? = null,
-        temporary: Boolean = false, recover: Boolean = false) {
+        temporary: Boolean = false, recover: Boolean = false, revokeLocal: Boolean = false) {
         val root = Files.createTempDirectory("modi-candidate-admission-").toFile()
         try {
             val left = File(root, "left")
@@ -103,13 +107,18 @@ class CandidateRecordReaderTest {
             }
             NextCoreStateStore.openBound(left, leftIdentity, HostIdentityCrypto::initialPeerId).use { a ->
                 NextCoreStateStore.openBound(right, rightIdentity, HostIdentityCrypto::initialPeerId).use { b ->
-                    runHandshake(accept, sockets, temporary, recover, a, b, leftIdentity, rightIdentity)
+                    runHandshake(accept, sockets, temporary, recover, revokeLocal, a, b, leftIdentity, rightIdentity)
                 }
             }
             for ((path, identity) in listOf(left to leftIdentity, right to rightIdentity)) {
                 assertThrows(IOException::class.java) { NextCoreStateStore.open(path).close() }
                 NextCoreStateStore.openBound(path, identity, HostIdentityCrypto::initialPeerId).use { reopened ->
                     val state = reopened.getSnapshot()
+                    if (revokeLocal && path == left) {
+                        assertTrue(state.admissions!!.isEmpty())
+                        assertEquals(com.modi.connect.state.RememberedPeerPolicy.Revoked, state.peers.single().policy)
+                        return@use
+                    }
                     if (accept && !temporary) {
                         val admission = state.admissions!!.single()
                         assertEquals(state.localPeer, admission.localPeer)
@@ -151,8 +160,9 @@ class CandidateRecordReaderTest {
         )
     }
 
-    private suspend fun runHandshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>?, temporary: Boolean, recover: Boolean,
-        left: NextCoreStateStore, right: NextCoreStateStore, leftIdentity: ProtectedLocalIdentity, rightIdentity: ProtectedLocalIdentity) {
+    private suspend fun runHandshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>?, temporary: Boolean,
+        recover: Boolean, revokeLocal: Boolean, left: NextCoreStateStore, right: NextCoreStateStore,
+        leftIdentity: ProtectedLocalIdentity, rightIdentity: ProtectedLocalIdentity) {
         class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?, private val store: NextCoreStateStore,
             private val identityOwner: ProtectedLocalIdentity) {
             val keyReference = byteArrayOf(id, 1)
@@ -216,7 +226,11 @@ class CandidateRecordReaderTest {
                     hex.formatHex(request.bindingDigest), hex.formatHex(request.mechanismDigest), hex.formatHex(grant.authorization),
                     grant.revision, grant.deadlineUs.toULong().toString(16).padStart(16, '0'), hex.formatHex(grant.permissionDigest), false))
                 assertFalse(store.getSnapshot().admissions!!.single().confirmed)
-                return { store.confirmLongTermAdmission(pending) }
+                assertFalse(store.isCurrentConfirmedAdmission(pending))
+                return {
+                    store.confirmLongTermAdmission(pending)
+                    projection.bindLongTermAuthority { store.isCurrentConfirmedAdmission(pending) }
+                }
             }
             val native = ProtocolSession.create(ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).apply {
                 putShort(1); put(role); put(2); put(if (temporary) 2 else 1); put(identity); put(0)
@@ -270,7 +284,7 @@ class CandidateRecordReaderTest {
                 },
                 { clock },
                 { alias, generation -> recoveryIo.takeIf { alias == activeAlias && generation == alias + 1L } },
-                { projection.maintainTemporaryLifetime(io, clock) },
+                { projection.maintainAuthority(io, clock) },
             ) { opcode, output, now ->
                     when (opcode) {
                         4 -> {
@@ -492,6 +506,18 @@ class CandidateRecordReaderTest {
                     peer.expire(deadline)
                     peer.close(expiredAt)
                 }
+                return
+            }
+            if (revokeLocal) {
+                finishAdmission()
+                for (now in 71L..75L) turn(now)
+                left.revoke(b.identity.toProtocolPeerId())
+                assertEquals(ProtocolSessionPhase.Revoked, a.projection.phase)
+                assertNull(a.projection.verifiedPeer())
+                assertEquals(a.identity.toProtocolPeerId(), b.projection.verifiedPeer())
+                a.outputs(76)
+                a.close()
+                b.close()
                 return
             }
             val local = PeerId.parse(HexFormat.of().formatHex(a.identity))

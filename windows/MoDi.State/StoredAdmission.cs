@@ -42,4 +42,5 @@ public sealed class AdmissionJournalEntry
     }
     internal NextCoreStateStore Owner { get; }
     internal StoredAdmission Admission { get; }
+    internal bool Confirmed { get; set; }
 }

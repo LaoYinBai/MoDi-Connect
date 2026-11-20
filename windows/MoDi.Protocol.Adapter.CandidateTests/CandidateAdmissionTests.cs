@@ -71,8 +71,29 @@ public sealed partial class CandidateRecordReaderTests
     private static NextCoreStateStore OpenBound(string path, ProtectedLocalIdentity identity) =>
         NextCoreStateStore.OpenBound(path, identity, key => Candidate.HostIdentityCrypto.InitialPeerId(key));
 
+    [Fact]
+    public async Task Candidate_live_session_loses_admission_when_the_durable_peer_is_revoked()
+    {
+        Assert.True(Verified.Value);
+        DirectoryInfo root = Directory.CreateTempSubdirectory("modi-candidate-revoke-");
+        try
+        {
+            string left = Path.Combine(root.FullName, "left");
+            string right = Path.Combine(root.FullName, "right");
+            var leftIdentity = OpenIdentity(left);
+            var rightIdentity = OpenIdentity(right);
+            using var a = OpenBound(left, leftIdentity);
+            using var b = OpenBound(right, rightIdentity);
+            await DriveAdmissionAsync(a, b, leftIdentity, rightIdentity, revoke: true);
+            Assert.Empty(a.GetSnapshot().Admissions!);
+            Assert.Equal(RememberedPeerPolicy.Revoked, Assert.Single(a.GetSnapshot().Peers).Policy);
+            Assert.True(Assert.Single(b.GetSnapshot().Admissions!).Confirmed);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static async Task DriveAdmissionAsync(NextCoreStateStore left, NextCoreStateStore right,
-        ProtectedLocalIdentity leftIdentity, ProtectedLocalIdentity rightIdentity, bool temporary = false)
+        ProtectedLocalIdentity leftIdentity, ProtectedLocalIdentity rightIdentity, bool temporary = false, bool revoke = false)
     {
         var a = new AdmissionPeer(81, 0, left, leftIdentity, temporary);
         var b = new AdmissionPeer(82, 1, right, rightIdentity, temporary);
@@ -102,6 +123,14 @@ public sealed partial class CandidateRecordReaderTests
         Assert.Equal(temporary ? ProtocolAuthorizationMode.Temporary : ProtocolAuthorizationMode.LongTerm, a.State.AuthorizationMode);
         Assert.Equal(temporary ? 0 : 1, a.Commits);
         Assert.Equal(temporary ? 0 : 1, b.Commits);
+        if (revoke)
+        {
+            left.Revoke(b.Peer);
+            Assert.Equal(ProtocolSessionPhase.Revoked, a.State.Phase);
+            Assert.Null(a.State.VerifiedPeer);
+            Assert.Equal(a.Peer, b.State.VerifiedPeer);
+            await a.DrainRevocationAsync(now);
+        }
         if (temporary)
         {
             await a.TurnAsync(b, now);
@@ -199,9 +228,11 @@ public sealed partial class CandidateRecordReaderTests
                         checked((long)prepared.Revision), prepared.DeadlineUs.ToString("x16"),
                         Convert.ToHexStringLower(prepared.PermissionDigest), false));
                     Assert.False(Assert.Single(store.GetSnapshot().Admissions!).Confirmed);
+                    Assert.False(store.IsCurrentConfirmedAdmission(pending));
                     return () =>
                     {
                         store.ConfirmLongTermAdmission(pending);
+                        State.BindLongTermAuthority(() => store.IsCurrentConfirmedAdmission(pending));
                         Commits++;
                     };
                 });
@@ -209,7 +240,7 @@ public sealed partial class CandidateRecordReaderTests
             var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(identity.Sign(publicKey, bytes)));
             _driver = new(_io, signer, _native.TryPoll, (bytes, now) => (int)_native.DriveAsync(bytes, now, 1).Result.Status,
                 () => _now, CompleteHostAsync, (alias, generation) => alias == _activeAlias && generation == alias ? _recoveryIo : null,
-                () => State.MaintainTemporaryLifetime(_io, _now));
+                () => State.MaintainAuthority(_io, _now));
         }
 
         private Task<ProtocolHostReceipt?> CompleteHostAsync(ushort opcode, byte[] output, ulong now, CancellationToken token)
@@ -249,6 +280,13 @@ public sealed partial class CandidateRecordReaderTests
         {
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(_confirmation.Respond(Consent!, true, now), now, 1)).Status);
             _consented = true;
+        }
+
+        internal async Task DrainRevocationAsync(ulong now)
+        {
+            _now = now;
+            Assert.False(await _driver.DrainAsync(32, default));
+            Assert.Equal(1, _releases);
         }
 
         internal async Task LosePathAsync(ulong now)

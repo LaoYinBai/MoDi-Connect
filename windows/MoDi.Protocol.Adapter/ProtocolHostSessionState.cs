@@ -32,6 +32,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private Func<bool>? _temporaryActive;
     private Func<ulong?>? _temporaryDeadline;
     private ulong? _nativeTemporaryDeadline;
+    private Func<bool>? _longTermActive;
 
     internal ProtocolSessionPhase Phase
     {
@@ -40,7 +41,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             lock (_gate)
             {
                 if (_nativePhase == 10) return ProtocolSessionPhase.Closed;
-                if (_withdrawn || _temporaryActive?.Invoke() == false) return ProtocolSessionPhase.Revoked;
+                if (!PolicyAllowsUse()) return ProtocolSessionPhase.Revoked;
                 if (_nativePhase == 8) return ProtocolSessionPhase.Closing;
                 if (_confirmationFailed || _nativePhase is 9 or 11) return ProtocolSessionPhase.Failed;
                 if (_recovering && _authorization is not null) return ProtocolSessionPhase.Recovering;
@@ -149,11 +150,26 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
         }
     }
 
-    internal ProtocolHostReceipt? MaintainTemporaryLifetime(ProtocolHostIo io, ulong now)
+    internal void BindLongTermAuthority(Func<bool> isActive)
+    {
+        ArgumentNullException.ThrowIfNull(isActive);
+        lock (_gate)
+        {
+            if (_authorization is null || _mode != ProtocolAuthorizationMode.LongTerm || _withdrawn ||
+                _nativePhase != 6 || _longTermActive is not null)
+                throw new InvalidOperationException("Session cannot replace its long-term authority");
+            _longTermActive = isActive;
+        }
+    }
+
+    private bool PolicyAllowsUse() => !_withdrawn && _temporaryActive?.Invoke() != false && _longTermActive?.Invoke() != false;
+
+    internal ProtocolHostReceipt? MaintainAuthority(ProtocolHostIo io, ulong now)
     {
         if (!io.Owns(_instance)) throw new ArgumentException("Foreign native I/O owner", nameof(io));
         lock (_gate)
         {
+            if (_longTermActive?.Invoke() == false) return PrepareWithdrawal(io);
             if (_temporaryActive is null || _authorization is not { } id || _nativePhase >= 8) return null;
             if (!_temporaryActive())
                 return _nativeTemporaryDeadline is ulong applied && now >= applied ? null : PrepareWithdrawal(io);
@@ -264,7 +280,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                         _paths.Remove(alias);
                     break;
                 case 17 when output.Length == 65 && now is ulong observedAt:
-                    if (!_withdrawn && _nativePhase < 8 && _temporaryActive?.Invoke() != false)
+                    if (_nativePhase < 8 && PolicyAllowsUse())
                         CompleteRecovery(output[32..], observedAt);
                     break;
                 default:

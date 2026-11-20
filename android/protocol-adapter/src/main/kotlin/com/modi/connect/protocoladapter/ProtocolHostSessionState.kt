@@ -34,6 +34,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var temporaryActive: (() -> Boolean)? = null
     private var temporaryDeadline: (() -> Long?)? = null
     private var nativeTemporaryDeadline: Long? = null
+    private var longTermActive: (() -> Boolean)? = null
     private var lastEvent = 0L
     private val paths = mutableMapOf<Int, ByteArray>()
     private val states = MutableStateFlow(ProtocolSessionPhase.Authenticating)
@@ -44,7 +45,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     val phase: ProtocolSessionPhase
         @Synchronized get() = when {
             nativePhase == 10 -> ProtocolSessionPhase.Closed
-            withdrawn || temporaryActive?.invoke() == false -> ProtocolSessionPhase.Revoked
+            !policyAllowsUse() -> ProtocolSessionPhase.Revoked
             nativePhase == 8 -> ProtocolSessionPhase.Closing
             confirmationFailed || nativePhase == 9 || nativePhase == 11 -> ProtocolSessionPhase.Failed
             recovering && authorization != null -> ProtocolSessionPhase.Recovering
@@ -122,8 +123,19 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     }
 
     @Synchronized
-    fun maintainTemporaryLifetime(io: ProtocolHostIo, now: Long): ProtocolHostReceipt? {
+    fun bindLongTermAuthority(isActive: () -> Boolean) {
+        check(authorization != null && mode == ProtocolAuthorizationMode.LongTerm && !withdrawn &&
+            nativePhase == 6 && longTermActive == null
+        ) { "Session cannot replace its long-term authority" }
+        longTermActive = isActive
+    }
+
+    private fun policyAllowsUse() = !withdrawn && temporaryActive?.invoke() != false && longTermActive?.invoke() != false
+
+    @Synchronized
+    fun maintainAuthority(io: ProtocolHostIo, now: Long): ProtocolHostReceipt? {
         require(io.owns(owner)) { "Foreign native I/O owner" }
+        if (longTermActive?.invoke() == false) return prepareWithdrawal(io)
         val active = temporaryActive ?: return null
         val id = authorization ?: return null
         if (nativePhase >= 8) return null
@@ -219,7 +231,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             }
             17 -> {
                 if (output.size != 65 || now == null) throw IOException("Invalid native recovery event")
-                if (!withdrawn && nativePhase < 8 && temporaryActive?.invoke() != false) completeRecovery(bytes, now)
+                if (nativePhase < 8 && policyAllowsUse()) completeRecovery(bytes, now)
             }
             else -> throw IOException("Unexpected native state event")
         }

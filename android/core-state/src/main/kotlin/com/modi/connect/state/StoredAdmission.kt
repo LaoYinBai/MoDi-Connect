@@ -29,4 +29,6 @@ data class StoredAdmission(
 }
 
 /** In-process handle for the host that staged this exact transaction. */
-class AdmissionJournalEntry internal constructor(internal val owner: NextCoreStateStore, internal val admission: StoredAdmission)
+class AdmissionJournalEntry internal constructor(internal val owner: NextCoreStateStore, internal val admission: StoredAdmission) {
+    internal var confirmed = false
+}

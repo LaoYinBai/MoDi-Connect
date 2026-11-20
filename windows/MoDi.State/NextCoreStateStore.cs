@@ -162,8 +162,21 @@ public sealed class NextCoreStateStore : IDisposable
                 throw new InvalidOperationException("Admission confirmation does not match the stored grant");
             if (!current.Confirmed)
                 Commit(_state with { Admissions = records.Select(item => item == current ? item with { Confirmed = true } : item).ToArray() });
+            entry.Confirmed = true;
         }
     }
+    /// <summary>Checks the exact live commit. A reopened journal preserves evidence only.</summary>
+    public bool IsCurrentConfirmedAdmission(AdmissionJournalEntry entry)
+    {
+        lock (_gate)
+        {
+            if (_closed || _poisoned || entry.Owner != this ||
+                !_liveAdmissions.TryGetValue(entry.Admission.Instance, out var live) || live != entry)
+                return false;
+            return entry.Confirmed;
+        }
+    }
+
     public void Remember(PeerId peer, string? alias)
     {
         lock (_gate)

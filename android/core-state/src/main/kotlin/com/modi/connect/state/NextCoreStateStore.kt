@@ -132,7 +132,14 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         check(current?.copy(confirmed = false) == admission) { "Admission confirmation does not match the stored grant" }
         if (!checkNotNull(current).confirmed)
             commit(state.copy(admissions = records.map { if (it == current) it.copy(confirmed = true) else it }))
+        entry.confirmed = true
     }
+    /** Checks the exact live commit. A reopened journal preserves evidence only. */
+    fun isCurrentConfirmedAdmission(entry: AdmissionJournalEntry): Boolean = synchronized(gate) {
+        !closed && !poisoned && entry.owner === this && liveAdmissions[entry.admission.instance] === entry &&
+            entry.confirmed
+    }
+
     fun remember(peer: PeerId, alias: String?): Unit = synchronized(gate) {
         ensureActive(); validatePeer(peer.value); require(peer.value != state.localPeer)
         // Updating the directory must not undo a prior authorization withdrawal.
