@@ -15,6 +15,7 @@
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostAdmission.cs" Link="ProtocolHostAdmission.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostAdmissionFlow.cs" Link="ProtocolHostAdmissionFlow.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostConfirmation.cs" Link="ProtocolHostConfirmation.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostQrConsumption.cs" Link="ProtocolHostQrConsumption.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSessionState.cs" Link="ProtocolHostSessionState.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSignature.cs" Link="ProtocolHostSignature.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostDriver.cs" Link="ProtocolHostDriver.cs" />

@@ -13,6 +13,28 @@ namespace MoDi.Protocol.Adapter.Tests;
 public sealed partial class CandidateRecordReaderTests
 {
     [Fact]
+    public async Task Candidate_qr_uses_the_durable_consume_owner_and_no_sas_confirmation()
+    {
+        Assert.True(Verified.Value);
+        DirectoryInfo root = Directory.CreateTempSubdirectory("modi-candidate-qr-");
+        try
+        {
+            string left = Path.Combine(root.FullName, "left");
+            string right = Path.Combine(root.FullName, "right");
+            var leftIdentity = OpenIdentity(left);
+            var rightIdentity = OpenIdentity(right);
+            using var a = OpenBound(left, leftIdentity);
+            using var b = OpenBound(right, rightIdentity);
+            var material = new CandidateQrMaterial(a.GetSnapshot().LocalPeer, b.GetSnapshot().LocalPeer,
+                rightIdentity.ReadPublicKey());
+            await DriveAdmissionAsync(a, b, leftIdentity, rightIdentity, qr: material);
+            Assert.False(File.Exists(Path.Combine(left, "nextcore2", "qr-consumption.bin")));
+            Assert.True(File.Exists(Path.Combine(right, "nextcore2", "qr-consumption.bin")));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task Candidate_host_drives_both_identities_through_local_confirmation_and_exact_admission()
     {
         Assert.True(Verified.Value);
@@ -98,11 +120,11 @@ public sealed partial class CandidateRecordReaderTests
 
     private static async Task DriveAdmissionAsync(NextCoreStateStore left, NextCoreStateStore right,
         ProtectedLocalIdentity leftIdentity, ProtectedLocalIdentity rightIdentity, bool temporary = false, bool revoke = false,
-        ProtectedLocalIdentity? leftRoot = null)
+        ProtectedLocalIdentity? leftRoot = null, CandidateQrMaterial? qr = null)
     {
         ulong now = checked((ulong)WindowsProtocolClock.NowUs());
-        var a = new AdmissionPeer(81, 0, left, leftIdentity, temporary, leftRoot);
-        var b = new AdmissionPeer(82, 1, right, rightIdentity, temporary);
+        var a = new AdmissionPeer(81, 0, left, leftIdentity, temporary, leftRoot, qr);
+        var b = new AdmissionPeer(82, 1, right, rightIdentity, temporary, qr: qr);
         await a.StartAsync(now);
         await b.StartAsync(now);
         now++;
@@ -115,15 +137,23 @@ public sealed partial class CandidateRecordReaderTests
             }
             Assert.True(condition());
         }
-        await UntilAsync(() => a.Consent is not null && b.Consent is not null);
-        Assert.Equal(a.Consent!.Digits, b.Consent!.Digits);
-        Assert.Equal(b.Peer, a.Consent.Peer);
-        Assert.Equal(a.Peer, b.Consent.Peer);
-        Assert.Null(a.State.VerifiedPeer);
-        Assert.Null(b.State.VerifiedPeer);
-        await a.ConfirmAsync(now);
-        await b.ConfirmAsync(now);
+        if (qr is null)
+        {
+            await UntilAsync(() => a.Consent is not null && b.Consent is not null);
+            Assert.Equal(a.Consent!.Digits, b.Consent!.Digits);
+            Assert.Equal(b.Peer, a.Consent.Peer);
+            Assert.Equal(a.Peer, b.Consent.Peer);
+            Assert.Null(a.State.VerifiedPeer);
+            Assert.Null(b.State.VerifiedPeer);
+            await a.ConfirmAsync(now);
+            await b.ConfirmAsync(now);
+        }
         await UntilAsync(() => a.State.VerifiedPeer is not null && b.State.VerifiedPeer is not null);
+        if (qr is not null)
+        {
+            Assert.Null(a.Consent);
+            Assert.Null(b.Consent);
+        }
         Assert.Equal(b.Peer, a.State.VerifiedPeer);
         Assert.Equal(a.Peer, b.State.VerifiedPeer);
         Assert.Equal(temporary ? ProtocolAuthorizationMode.Temporary : ProtocolAuthorizationMode.LongTerm, a.State.AuthorizationMode);
@@ -170,6 +200,29 @@ public sealed partial class CandidateRecordReaderTests
         await b.StopAsync(now);
     }
 
+    private sealed class CandidateQrMaterial(string initiator, string responder, byte[] publicKey)
+    {
+        internal const long Now = 1_900, Expires = 2_000;
+        internal byte[] InvitationId { get; } = Enumerable.Repeat((byte)5, 16).ToArray();
+        internal string ExpectedPeer(byte role) => role == 0 ? responder : initiator;
+
+        internal byte[] EncodeMaterial() => AdmissionPeer.Encode(writer =>
+        {
+            // Synthetic capability in the same canonical format as the Rust QR fixture.
+            writer.Write(Now);
+            writer.Write((byte)1);
+            writer.Write(Convert.FromHexString(responder));
+            writer.Write((ushort)1);
+            writer.Write((ushort)publicKey.Length);
+            writer.Write(publicKey);
+            writer.Write(InvitationId);
+            writer.Write(Enumerable.Repeat((byte)6, 32).ToArray());
+            writer.Write(Expires);
+            writer.Write((byte)1);
+            writer.Write((byte)0);
+        });
+    }
+
     private sealed class AdmissionPeer
     {
         private readonly Queue<byte[]> _outbound = new();
@@ -181,6 +234,8 @@ public sealed partial class CandidateRecordReaderTests
         private readonly Candidate.ProtocolSession _native;
         private readonly byte[] _instance;
         private readonly byte _id;
+        private readonly CandidateQrMaterial? _qr;
+        private readonly string? _expectedQrPeer;
         private uint _activeAlias = 1;
         private byte[]? _primaryPath;
         private TemporaryAuthorization? _temporary;
@@ -194,9 +249,11 @@ public sealed partial class CandidateRecordReaderTests
         private bool _consented;
 
         internal AdmissionPeer(byte id, byte role, NextCoreStateStore store, ProtectedLocalIdentity identity, bool temporary,
-            ProtectedLocalIdentity? domainRoot = null)
+            ProtectedLocalIdentity? domainRoot = null, CandidateQrMaterial? qr = null)
         {
             _id = id;
+            _qr = qr;
+            _expectedQrPeer = qr?.ExpectedPeer(role);
             _instance = Enumerable.Repeat(id, 16).ToArray();
             byte[] publicKey = identity.ReadPublicKey();
             Assert.Equal(32, publicKey.Length);
@@ -205,13 +262,16 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Equal(store.GetSnapshot().LocalPeer, Peer.Value);
             _native = Candidate.ProtocolSession.Create(Encode(writer =>
             {
-                writer.Write((ushort)1); writer.Write(role); writer.Write((byte)2); writer.Write(temporary ? (byte)2 : (byte)1);
-                writer.Write(peer); writer.Write((byte)0);
+                writer.Write((ushort)1); writer.Write(role); writer.Write(qr is null ? (byte)2 : (byte)1);
+                writer.Write(temporary ? (byte)2 : (byte)1);
+                writer.Write(peer); writer.Write(_expectedQrPeer is null ? (byte)0 : (byte)1);
+                if (_expectedQrPeer is not null) writer.Write(Convert.FromHexString(_expectedQrPeer));
                 writer.Write(Enumerable.Repeat((byte)9, 16).ToArray());
                 writer.Write(_instance);
                 writer.Write((ushort)1); writer.Write(id);
                 writer.Write((ushort)publicKey.Length); writer.Write(publicKey);
-                writer.Write((ushort)0);
+                writer.Write((ushort)(qr?.InvitationId.Length ?? 0));
+                if (qr is not null) writer.Write(qr.InvitationId);
                 writer.Write(_instance); writer.Write(1UL); writer.Write(_instance); writer.Write((ushort)0);
             }));
             _io = new(_instance, 1, 1, (bytes, _) =>
@@ -221,7 +281,8 @@ public sealed partial class CandidateRecordReaderTests
             }, _ => { _releases++; return Task.CompletedTask; });
             State = new(_instance);
             _admission = new(new(_io, _instance), State, request =>
-                _consented && request.Entry == 2 && Consent?.Peer.Value == Convert.ToHexStringLower(request.RemotePeer.Span)
+                (request.Entry == 2 && _consented && Consent?.Peer.Value == Convert.ToHexStringLower(request.RemotePeer.Span) ||
+                    request.Entry == 1 && _expectedQrPeer == Convert.ToHexStringLower(request.RemotePeer.Span))
                     ? new(_instance, 2, ulong.MaxValue, new byte[32])
                     : null,
                 request =>
@@ -246,10 +307,14 @@ public sealed partial class CandidateRecordReaderTests
                     };
                 });
             _confirmation = new(_io);
+            var qrConsumption = qr is null || role != 1 ? null : new ProtocolHostQrConsumption(_io, (request, _) =>
+                Task.FromResult(request.Peer.Value == _expectedQrPeer && request.InvitationId == Convert.ToHexStringLower(qr.InvitationId) &&
+                    store.TryConsumeQrInvitation(new(request.InvitationId, request.Peer.Value, request.Attempt,
+                        request.BindingDigest, 1, CandidateQrMaterial.Expires), CandidateQrMaterial.Now)));
             var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(identity.Sign(publicKey, bytes)));
             _driver = new(_io, signer, _native.TryPoll, (bytes, now) => (int)_native.DriveAsync(bytes, now, 1).Result.Status,
                 () => _now, CompleteHostAsync, (alias, generation) => alias == _activeAlias && generation == alias ? _recoveryIo : null,
-                () => State.MaintainAuthority(_io, _now));
+                () => State.MaintainAuthority(_io, _now), qrConsumption);
         }
 
         private Task<ProtocolHostReceipt?> CompleteHostAsync(ushort opcode, byte[] output, ulong now, CancellationToken token)
@@ -263,6 +328,20 @@ public sealed partial class CandidateRecordReaderTests
                 State.Observe(output, now);
             }
             else if (opcode == 3) return Task.FromResult<ProtocolHostReceipt?>(_admission.Complete(output, now));
+            else if (opcode == 14 && _qr is not null && output is { Length: 146 } && output[40] == 1 && output[41] == 1)
+            {
+                Assert.Equal(_expectedQrPeer, Convert.ToHexStringLower(output.AsSpan(42, 32)));
+                Assert.Equal(_qr.InvitationId, output[74..90]);
+                ulong operation = BinaryPrimitives.ReadUInt64LittleEndian(output.AsSpan(32));
+                byte[] material = _qr.EncodeMaterial();
+                return Task.FromResult<ProtocolHostReceipt?>(new(_io.Command(19, Encode(writer =>
+                {
+                    writer.Write(operation);
+                    writer.Write((byte)1);
+                    writer.Write((ushort)material.Length);
+                    writer.Write(material);
+                }))));
+            }
             else throw new InvalidDataException($"Unexpected candidate output {opcode}");
             return Task.FromResult<ProtocolHostReceipt?>(null);
         }
@@ -362,7 +441,7 @@ public sealed partial class CandidateRecordReaderTests
             await _native.DisposeAsync();
         }
 
-        private static byte[] Encode(Action<BinaryWriter> write)
+        internal static byte[] Encode(Action<BinaryWriter> write)
         {
             using var buffer = new MemoryStream();
             using var writer = new BinaryWriter(buffer);

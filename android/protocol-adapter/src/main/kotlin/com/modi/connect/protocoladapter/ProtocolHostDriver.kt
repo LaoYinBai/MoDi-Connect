@@ -17,6 +17,7 @@ internal class ProtocolHostDriver(
     private val now: () -> Long,
     private val resolveUsage: (Int, Long) -> ProtocolHostIo? = { _, _ -> null },
     private val beforePoll: () -> ProtocolHostReceipt? = { null },
+    private val qrConsumption: ProtocolHostQrConsumption? = null,
     private val host: suspend (Int, ByteArray, Long) -> ProtocolHostReceipt?,
 ) {
     private val reader = Mutex()
@@ -35,6 +36,8 @@ internal class ProtocolHostDriver(
                     1, 9 -> ProtocolHostReceipt(completeIo(output))
                     2 -> ProtocolHostReceipt(signer.complete(output, now))
                     13 -> ProtocolHostReceipt(entropy.complete(output, now()))
+                    14 -> if (qrConsumption != null && ProtocolHostQrConsumption.isConsume(output))
+                        qrConsumption.complete(output, now()) else host(opcode, output, now())
                     else -> host(opcode, output, now())
                 }
             }
