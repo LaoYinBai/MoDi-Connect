@@ -15,7 +15,8 @@ public sealed record NextCoreStateSnapshot([property: JsonRequired] int SchemaVe
     [property: JsonRequired] string LocalPeer, [property: JsonRequired] IReadOnlyList<StoredPeer> Peers, [property: JsonRequired] IReadOnlyList<StoredRecovery> Recoveries,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<StoredAdmission>? Admissions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StoredTrustDomain? TrustDomain = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PendingTrustConfigurationImport? PendingTrustImport = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PendingTrustConfigurationImport? PendingTrustImport = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StoredRecoveryAuthority? RecoveryAuthority = null);
 public sealed class RecoveryAttempt
 {
     internal RecoveryAttempt(NextCoreStateStore owner, StoredRecovery record) { Owner = owner; Record = record; }
@@ -92,7 +93,10 @@ public sealed class NextCoreStateStore : IDisposable
         {
             if (snapshot.LocalPeer != identity.ReadLocal(initialize: false) ||
                 snapshot.Admissions?.Any(entry => !identity.Matches(entry, snapshot.LocalPeer)) == true ||
-                snapshot.TrustDomain is { } domain && !identity.Matches(domain))
+                snapshot.TrustDomain is { } domain && (!identity.Matches(domain) ||
+                    snapshot.RecoveryAuthority is { } recovery && !identity.VerifySignature(Convert.FromHexString(domain.PublicKey),
+                        StoredRecoveryAuthority.Message(domain, snapshot.LocalPeer, recovery.Revision, recovery.PublicKey),
+                        Convert.FromHexString(recovery.RootSignature))))
                 throw new InvalidDataException("Stored authority belongs to another identity");
         }
         else if (snapshot.LocalPeer.Length == 64 && snapshot.LocalPeer.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
@@ -127,7 +131,7 @@ public sealed class NextCoreStateStore : IDisposable
         internal bool VerifySignature(byte[] key, byte[] message, ReadOnlySpan<byte> signature) =>
             signature.Length == 64 && verifyTrustSignature?.Invoke(key, message, signature.ToArray()) == true;
 
-        internal byte[] SignBackup(StoredTrustDomain domain, byte[] message) =>
+        internal byte[] SignTrustRecord(StoredTrustDomain domain, byte[] message) =>
             (trustRoot ?? throw new InvalidOperationException("Protected domain authority is unavailable"))
                 .Sign(Convert.FromHexString(domain.PublicKey), message);
 
@@ -207,7 +211,7 @@ public sealed class NextCoreStateStore : IDisposable
         lock (_gate)
         {
             var snapshot = CaptureTrustConfiguration();
-            return TrustConfigurationBackup.Seal(snapshot, backupKey, message => _identity!.SignBackup(snapshot.Domain, message));
+            return TrustConfigurationBackup.Seal(snapshot, backupKey, message => _identity!.SignTrustRecord(snapshot.Domain, message));
         }
     }
 
@@ -274,9 +278,67 @@ public sealed class NextCoreStateStore : IDisposable
             EnsureActive();
             if (!ReferenceEquals(staged.Owner, this) || staged.Revision != _state.Revision)
                 throw new InvalidOperationException("Trust configuration preview no longer matches this owner and revision");
-            Commit(_state with { SchemaVersion = 4, PendingTrustImport = staged.Receipt });
+            Commit(_state with { SchemaVersion = Math.Max(4, _state.SchemaVersion), PendingTrustImport = staged.Receipt });
             return staged.Receipt;
         }
+    }
+
+    /// <summary>Trusted host only, after explicit local consent to enroll a distinct recovery credential.</summary>
+    public byte[] GetRecoveryKeyRegistrationMessage(ReadOnlySpan<byte> publicKey)
+    {
+        lock (_gate) return PrepareRecoveryRegistration(publicKey).Message;
+    }
+
+    public StoredRecoveryAuthority RegisterRecoveryKey(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> proof)
+    {
+        lock (_gate)
+        {
+            var registration = PrepareRecoveryRegistration(publicKey);
+            if (!registration.Identity.VerifySignature(Convert.FromHexString(registration.Key), registration.Message, proof))
+                throw new InvalidOperationException("Recovery credential possession was not verified");
+            return CommitRecoveryAuthority(registration.Domain, registration.Identity, registration.Revision, registration.Key);
+        }
+    }
+
+    public void RevokeRecoveryKey(long expectedRevision)
+    {
+        lock (_gate)
+        {
+            var (domain, identity) = GetRecoveryOwner();
+            if (_state.RecoveryAuthority is not { PublicKey: not null } current || current.Revision != expectedRevision)
+                throw new InvalidOperationException("Recovery authority has changed or was already revoked");
+            CommitRecoveryAuthority(domain, identity, checked(current.Revision + 1), null);
+        }
+    }
+
+    private (StoredTrustDomain Domain, BoundIdentity Identity, long Revision, string Key, byte[] Message)
+        PrepareRecoveryRegistration(ReadOnlySpan<byte> publicKey)
+    {
+        var (domain, identity) = GetRecoveryOwner();
+        if (publicKey.Length != 32) throw new ArgumentException("A distinct recovery public key is required", nameof(publicKey));
+        string key = Convert.ToHexStringLower(publicKey);
+        if (!StoredTrustDomain.IsFingerprint(key) || key == domain.PublicKey || identity.DerivePeer(Convert.FromHexString(key)) == _state.LocalPeer)
+            throw new ArgumentException("A distinct recovery public key is required", nameof(publicKey));
+        long revision = checked((_state.RecoveryAuthority?.Revision ?? 0) + 1);
+        return (domain, identity, revision, key,
+            StoredRecoveryAuthority.Message(domain, _state.LocalPeer, revision, key, _state.Revision));
+    }
+
+    private (StoredTrustDomain Domain, BoundIdentity Identity) GetRecoveryOwner()
+    {
+        EnsureActive();
+        if (_state.TrustDomain is not { } domain || _identity is not { } identity || !identity.Matches(domain))
+            throw new InvalidOperationException("Protected recovery authority is unavailable");
+        return (domain, identity);
+    }
+
+    private StoredRecoveryAuthority CommitRecoveryAuthority(StoredTrustDomain domain, BoundIdentity identity, long revision, string? key)
+    {
+        string signature = Convert.ToHexStringLower(identity.SignTrustRecord(domain,
+            StoredRecoveryAuthority.Message(domain, _state.LocalPeer, revision, key)));
+        var recovery = new StoredRecoveryAuthority(revision, key, signature);
+        Commit(_state with { SchemaVersion = 5, RecoveryAuthority = recovery });
+        return recovery;
     }
 
 
@@ -540,7 +602,8 @@ public sealed class NextCoreStateStore : IDisposable
             var state = document.RootElement.Deserialize<NextCoreStateSnapshot>(Json) ?? throw new InvalidDataException("Missing state");
             if (document.RootElement.TryGetProperty("admissions", out _) != (state.SchemaVersion >= 2) ||
                 document.RootElement.TryGetProperty("trustDomain", out _) != (state.SchemaVersion >= 3) ||
-                document.RootElement.TryGetProperty("pendingTrustImport", out _) != (state.SchemaVersion == 4))
+                document.RootElement.TryGetProperty("pendingTrustImport", out _) != (state.PendingTrustImport is not null) ||
+                document.RootElement.TryGetProperty("recoveryAuthority", out _) != (state.SchemaVersion == 5))
                 throw new InvalidDataException("State sections do not match their schema");
             if (document.RootElement.TryGetProperty("admissions", out var admissions) && admissions.ValueKind == JsonValueKind.Array &&
                 admissions.EnumerateArray().Any(entry => entry.ValueKind == JsonValueKind.Object &&
@@ -561,9 +624,10 @@ public sealed class NextCoreStateStore : IDisposable
     }
     private static void Validate(NextCoreStateSnapshot state)
     {
-        if (state.SchemaVersion is < 1 or > 4 || (state.SchemaVersion >= 2) != (state.Admissions is not null) ||
+        if (state.SchemaVersion is < 1 or > 5 || (state.SchemaVersion >= 2) != (state.Admissions is not null) ||
             (state.SchemaVersion >= 3) != (state.TrustDomain is not null) || state.TrustDomain?.IsValid(state.LocalPeer) == false ||
-            (state.SchemaVersion == 4) != (state.PendingTrustImport is not null) ||
+            (state.SchemaVersion < 4 && state.PendingTrustImport is not null || state.SchemaVersion == 4 && state.PendingTrustImport is null) ||
+            (state.SchemaVersion == 5) != (state.RecoveryAuthority is not null) || state.RecoveryAuthority?.IsValid() == false ||
             state.Revision <= 0 || state.Peers == null || state.Recoveries == null || state.Peers.Count > 256 || state.Recoveries.Count > 256 ||
             state.Peers.Any(item => item == null) || state.Recoveries.Any(item => item == null))
             throw new InvalidDataException("Unknown schema or invalid state budget");

@@ -51,5 +51,11 @@ public sealed class TrustEnrollmentVectorTests
         Assert.Equal(Field("enrollmentSha256"), Convert.ToHexStringLower(SHA256.HashData(domain.EnrollmentMessage(admission))));
         byte[] issuer = Convert.FromHexString(Pattern("issuerKeyByte", 32));
         Assert.Equal(Field("delegationSha256"), Convert.ToHexStringLower(SHA256.HashData(domain.DelegationMessage(admission, issuer))));
+        string recovery = Pattern("recoveryKeyByte", 32);
+        void Expect(string field, byte[] message) =>
+            Assert.Equal(Field(field), Convert.ToHexStringLower(SHA256.HashData(message)));
+        Expect("recoveryPossessionSha256", StoredRecoveryAuthority.Message(domain, admission.LocalPeer, 1, recovery, 19));
+        Expect("recoveryRegistrationSha256", StoredRecoveryAuthority.Message(domain, admission.LocalPeer, 1, recovery));
+        Expect("recoveryRevocationSha256", StoredRecoveryAuthority.Message(domain, admission.LocalPeer, 2, null));
     }
 }

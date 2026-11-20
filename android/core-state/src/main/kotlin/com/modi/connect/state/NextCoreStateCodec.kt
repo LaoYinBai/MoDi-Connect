@@ -58,6 +58,13 @@ internal object NextCoreStateCodec {
                     add("pendingPeers", JsonArray().also { array -> pending.pendingPeers.forEach { array.add(it) } })
                 })
             }
+            state.recoveryAuthority?.let { recovery ->
+                add("recoveryAuthority", JsonObject().apply {
+                    addProperty("revision", recovery.revision)
+                    addProperty("publicKey", recovery.publicKey)
+                    addProperty("rootSignature", recovery.rootSignature)
+                })
+            }
         }
         return gson.toJson(root).toByteArray(Charsets.UTF_8)
     }
@@ -79,6 +86,8 @@ internal object NextCoreStateCodec {
             2 -> root.keys(*common, "admissions")
             3 -> root.keys(*common, "admissions", "trustDomain")
             4 -> root.keys(*common, "admissions", "trustDomain", "pendingTrustImport")
+            5 -> root.keys(*common, "admissions", "trustDomain", "recoveryAuthority",
+                *(if (root.has("pendingTrustImport")) arrayOf("pendingTrustImport") else emptyArray()))
             else -> error("Unknown state schema")
         }
         val peers = root.getAsJsonArray("peers").map { value -> value.asJsonObject.let { peer ->
@@ -117,7 +126,13 @@ internal object NextCoreStateCodec {
             PendingTrustConfigurationImport(item.string("backupDigest"), item.string("sourcePeer"),
                 item.number("sourceRevision").toLong(), pendingPeers)
         }
-        return NextCoreStateSnapshot(schema, root.number("revision").toLong(), root.string("localPeer"), peers, recoveries, admissions, domain, pending).also(::validate)
+        val recovery = root.getAsJsonObject("recoveryAuthority")?.let { item ->
+            item.keys("revision", "publicKey", "rootSignature")
+            StoredRecoveryAuthority(item.number("revision").toLong(),
+                if (item["publicKey"].isJsonNull) null else item.string("publicKey"), item.string("rootSignature"))
+        }
+        return NextCoreStateSnapshot(schema, root.number("revision").toLong(), root.string("localPeer"), peers, recoveries,
+            admissions, domain, pending, recovery).also(::validate)
     }
     private fun JsonObject.keys(vararg names: String) { require(keySet() == names.toSet()) { "Missing or unknown state fields" } }
     private fun JsonObject.string(name: String): String { val value = getAsJsonPrimitive(name); require(value.isString); return value.asString }

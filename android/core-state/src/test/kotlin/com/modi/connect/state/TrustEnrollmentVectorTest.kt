@@ -49,5 +49,10 @@ class TrustEnrollmentVectorTest {
         assertEquals(field("enrollmentSha256"), hex.formatHex(digest.digest(domain.enrollmentMessage(admission))))
         val issuer = hex.parseHex(pattern("issuerKeyByte", 32))
         assertEquals(field("delegationSha256"), hex.formatHex(digest.digest(domain.delegationMessage(admission, issuer))))
+        val recovery = pattern("recoveryKeyByte", 32)
+        fun expect(name: String, message: ByteArray) = assertEquals(field(name), hex.formatHex(digest.digest(message)))
+        expect("recoveryPossessionSha256", StoredRecoveryAuthority.message(domain, admission.localPeer, 1, recovery, 19))
+        expect("recoveryRegistrationSha256", StoredRecoveryAuthority.message(domain, admission.localPeer, 1, recovery))
+        expect("recoveryRevocationSha256", StoredRecoveryAuthority.message(domain, admission.localPeer, 2, null))
     }
 }

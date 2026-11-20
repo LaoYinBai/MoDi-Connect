@@ -18,7 +18,7 @@ data class StoredRecovery(val scope: String, val peer: String, val provider: Str
     val phase: RecoveryPhase, val notificationClaimed: Boolean)
 data class NextCoreStateSnapshot(val schemaVersion: Int, val revision: Long, val localPeer: String, val peers: List<StoredPeer>,
     val recoveries: List<StoredRecovery>, val admissions: List<StoredAdmission>? = null, val trustDomain: StoredTrustDomain? = null,
-    val pendingTrustImport: PendingTrustConfigurationImport? = null)
+    val pendingTrustImport: PendingTrustConfigurationImport? = null, val recoveryAuthority: StoredRecoveryAuthority? = null)
 class RecoveryAttempt internal constructor(internal val owner: NextCoreStateStore, internal val record: StoredRecovery)
 
 /** Host-only metadata, no automatic connection authority, credentials or serialized live activity.
@@ -74,7 +74,13 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         if (identity != null) {
             if (snapshot.localPeer != identity.readLocal(initialize = false) ||
                 snapshot.admissions?.any { !identity.matches(it, snapshot.localPeer) } == true ||
-                snapshot.trustDomain?.let { !identity.matches(it) } == true
+                snapshot.trustDomain?.let { domain ->
+                    !identity.matches(domain) || snapshot.recoveryAuthority?.let { recovery ->
+                        !identity.verifySignature(domain.authorityKey(),
+                            StoredRecoveryAuthority.message(domain, snapshot.localPeer, recovery.revision, recovery.publicKey),
+                            StoredRecoveryAuthority.decode(recovery.rootSignature))
+                    } == true
+                } == true
             )
                 throw IOException("Stored authority belongs to another identity")
         } else if (snapshot.localPeer.length == 64 && snapshot.localPeer.all { it in '0'..'9' || it in 'a'..'f' }) {
@@ -107,7 +113,7 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         fun verifySignature(key: ByteArray, message: ByteArray, signature: ByteArray): Boolean =
             signature.size == 64 && verifyTrustSignature?.invoke(key, message, signature.copyOf()) == true
 
-        fun signBackup(domain: StoredTrustDomain, message: ByteArray): ByteArray =
+        fun signTrustRecord(domain: StoredTrustDomain, message: ByteArray): ByteArray =
             checkNotNull(trustRoot) { "Protected domain authority is unavailable" }.sign(domain.authorityKey(), message)
 
         fun derivePeer(key: ByteArray): String {
@@ -161,7 +167,7 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
 
     fun sealTrustConfigurationBackup(backupKey: ByteArray): ByteArray = synchronized(gate) {
         val snapshot = captureTrustConfiguration()
-        TrustConfigurationBackup.seal(snapshot, backupKey) { checkNotNull(identity).signBackup(snapshot.domain, it) }
+        TrustConfigurationBackup.seal(snapshot, backupKey) { checkNotNull(identity).signTrustRecord(snapshot.domain, it) }
     }
 
     fun openTrustConfigurationBackup(file: ByteArray, backupKey: ByteArray): TrustConfigurationSnapshot = synchronized(gate) {
@@ -210,8 +216,62 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         check(staged.owner === this && staged.revision == state.revision) {
             "Trust configuration preview no longer matches this owner and revision"
         }
-        commit(state.copy(schemaVersion = 4, pendingTrustImport = staged.receipt))
+        commit(state.copy(schemaVersion = maxOf(4, state.schemaVersion), pendingTrustImport = staged.receipt))
         staged.receipt
+    }
+
+    /** Trusted host only, after explicit local consent to enroll a distinct recovery credential. */
+    fun getRecoveryKeyRegistrationMessage(publicKey: ByteArray): ByteArray = synchronized(gate) {
+        prepareRecoveryRegistration(publicKey).message
+    }
+
+    fun registerRecoveryKey(publicKey: ByteArray, proof: ByteArray): StoredRecoveryAuthority = synchronized(gate) {
+        val registration = prepareRecoveryRegistration(publicKey)
+        check(registration.identity.verifySignature(StoredRecoveryAuthority.decode(registration.key), registration.message, proof)) {
+            "Recovery credential possession was not verified"
+        }
+        commitRecoveryAuthority(registration.domain, registration.identity, registration.revision, registration.key)
+    }
+
+    fun revokeRecoveryKey(expectedRevision: Long): Unit = synchronized(gate) {
+        val (domain, localIdentity) = recoveryOwner()
+        val current = state.recoveryAuthority
+        check(current?.publicKey != null && current.revision == expectedRevision) {
+            "Recovery authority has changed or was already revoked"
+        }
+        commitRecoveryAuthority(domain, localIdentity, Math.addExact(current.revision, 1), null)
+    }
+
+    private data class RecoveryRegistration(val domain: StoredTrustDomain, val identity: BoundIdentity,
+        val revision: Long, val key: String, val message: ByteArray)
+
+    private fun prepareRecoveryRegistration(publicKey: ByteArray): RecoveryRegistration {
+        val (domain, localIdentity) = recoveryOwner()
+        require(publicKey.size == 32) { "A distinct recovery public key is required" }
+        val key = publicKey.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
+        require(StoredTrustDomain.isFingerprint(key) && key != domain.publicKey &&
+            localIdentity.derivePeer(StoredRecoveryAuthority.decode(key)) != state.localPeer) {
+            "A distinct recovery public key is required"
+        }
+        val revision = Math.addExact(state.recoveryAuthority?.revision ?: 0, 1)
+        return RecoveryRegistration(domain, localIdentity, revision, key,
+            StoredRecoveryAuthority.message(domain, state.localPeer, revision, key, state.revision))
+    }
+
+    private fun recoveryOwner(): Pair<StoredTrustDomain, BoundIdentity> {
+        ensureActive()
+        val domain = checkNotNull(state.trustDomain) { "Protected recovery authority is unavailable" }
+        check(identity?.matches(domain) == true) { "Protected recovery authority is unavailable" }
+        return domain to identity
+    }
+
+    private fun commitRecoveryAuthority(domain: StoredTrustDomain, localIdentity: BoundIdentity, revision: Long,
+        key: String?): StoredRecoveryAuthority {
+        val signature = localIdentity.signTrustRecord(domain, StoredRecoveryAuthority.message(domain, state.localPeer, revision, key))
+            .joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
+        val recovery = StoredRecoveryAuthority(revision, key, signature)
+        commit(state.copy(schemaVersion = 5, recoveryAuthority = recovery))
+        return recovery
     }
 
 
@@ -403,9 +463,10 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
 
 internal fun validatePeer(value: String) { require(PeerId.tryParse(value) != null && value.none(Char::isISOControl)) { "Invalid peer identity" } }
 internal fun validate(state: NextCoreStateSnapshot) {
-    require(state.schemaVersion in 1..4 && (state.schemaVersion >= 2) == (state.admissions != null) &&
+    require(state.schemaVersion in 1..5 && (state.schemaVersion >= 2) == (state.admissions != null) &&
         (state.schemaVersion >= 3) == (state.trustDomain != null) && state.trustDomain?.isValid(state.localPeer) != false &&
-        (state.schemaVersion == 4) == (state.pendingTrustImport != null) &&
+        (state.schemaVersion >= 4 || state.pendingTrustImport == null) && (state.schemaVersion != 4 || state.pendingTrustImport != null) &&
+        (state.schemaVersion == 5) == (state.recoveryAuthority != null) && state.recoveryAuthority?.isValid() != false &&
         state.revision > 0 && state.peers.size <= 256 && state.recoveries.size <= 256) { "Unknown schema or invalid budget" }
     validatePeer(state.localPeer)
     require(state.peers.map { it.id }.distinct().size == state.peers.size && state.recoveries.map { it.scope }.distinct().size == state.recoveries.size)

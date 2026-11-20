@@ -17,5 +17,9 @@
   "permissionDigestByte": "99",
   "issuerKeyByte": "ab",
   "enrollmentSha256": "35ea5b9dc98d8588d2faed47980504bb57d8168826c3dfc358bfbfded9360daa",
-  "delegationSha256": "fb1567c2f22312b4cccca7b7da863f15b0b35c36951f7e969acc4597b677761a"
+  "delegationSha256": "fb1567c2f22312b4cccca7b7da863f15b0b35c36951f7e969acc4597b677761a",
+  "recoveryKeyByte": "ce",
+  "recoveryPossessionSha256": "5a802554fbf7586beda68e202699c0c9e72b53230794aa9161ba58ef1be24e50",
+  "recoveryRegistrationSha256": "c9be6197e50aca5426e879fbd789cc392439c29f61daf9b22bb73906bdc819b5",
+  "recoveryRevocationSha256": "5c5ce28c2b7afa7888b41ccdb0c5bfb9a41f7881b590f97297a624852f8aae45"
 }

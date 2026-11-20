@@ -11,6 +11,52 @@ namespace MoDi.Protocol.Adapter.Tests;
 public sealed partial class CandidateRecordReaderTests
 {
     [Fact]
+    public void Recovery_key_registration_is_separate_revocable_and_never_clones_the_device()
+    {
+        Assert.True(Verified.Value);
+        var profile = Directory.CreateTempSubdirectory("modi-recovery-key-");
+        byte[] seed = RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            var device = OpenIdentity(profile.FullName);
+            var root = OpenIdentity(profile.FullName, trustDomainRoot: true);
+            NextCoreStateStore Open() => NextCoreStateStore.OpenBound(profile.FullName, device,
+                key => Candidate.HostIdentityCrypto.InitialPeerId(key), root,
+                (key, message, signature) => Candidate.HostIdentityCrypto.Verify(key, message, signature));
+            byte[] key = Candidate.HostIdentityCrypto.PublicKey(seed);
+            using var owner = Open();
+            Assert.Throws<InvalidOperationException>(() => owner.GetRecoveryKeyRegistrationMessage(key));
+            owner.CreateFirstTrustDomain();
+            string originalPeer = owner.GetSnapshot().LocalPeer;
+            Assert.Throws<ArgumentException>(() => owner.GetRecoveryKeyRegistrationMessage(device.ReadPublicKey()));
+            Assert.Throws<ArgumentException>(() => owner.GetRecoveryKeyRegistrationMessage(root.ReadPublicKey()));
+            byte[] registration = owner.GetRecoveryKeyRegistrationMessage(key);
+            byte[] proof = Candidate.HostIdentityCrypto.Sign(seed, registration);
+            byte[] invalid = proof.ToArray(); invalid[^1] ^= 1;
+            Assert.Throws<InvalidOperationException>(() => owner.RegisterRecoveryKey(key, invalid));
+            Assert.Equal(1, owner.RegisterRecoveryKey(key, proof).Revision);
+            Assert.Throws<InvalidOperationException>(() => owner.RegisterRecoveryKey(key, proof));
+            owner.RevokeRecoveryKey(1);
+            Assert.Throws<InvalidOperationException>(() => owner.RegisterRecoveryKey(key, proof));
+            Assert.Throws<InvalidOperationException>(() => owner.RevokeRecoveryKey(1));
+            var revoked = owner.GetSnapshot().RecoveryAuthority!;
+            owner.Dispose();
+            string file = Path.Combine(profile.FullName, "nextcore2", "state.json");
+            string original = File.ReadAllText(file);
+            Assert.Contains(revoked.RootSignature, original, StringComparison.Ordinal);
+            File.WriteAllText(file, original.Replace(revoked.RootSignature, new string('0', 128), StringComparison.Ordinal));
+            Assert.Throws<InvalidDataException>(() => Open());
+            File.WriteAllText(file, original);
+            using var reopened = Open();
+            Assert.Equal(originalPeer, reopened.GetSnapshot().LocalPeer);
+            Assert.Null(reopened.GetSnapshot().RecoveryAuthority!.PublicKey);
+            Assert.Equal(2, reopened.GetSnapshot().RecoveryAuthority!.Revision);
+            Assert.Empty(reopened.GetSnapshot().Admissions!);
+        }
+        finally { CryptographicOperations.ZeroMemory(seed); profile.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void Protected_configuration_backup_checks_key_bytes_and_current_domain_before_preview()
     {
         Assert.True(Verified.Value);

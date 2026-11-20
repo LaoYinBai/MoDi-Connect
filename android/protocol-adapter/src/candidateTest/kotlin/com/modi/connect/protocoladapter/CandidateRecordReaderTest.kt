@@ -155,6 +155,44 @@ class CandidateRecordReaderTest {
         } finally { check(test.deleteRecursively()) }
     }
 
+    @Test fun recoveryKeyRegistrationIsSeparateRevocableAndNeverClonesTheDevice() {
+        val profile = Files.createTempDirectory("modi-recovery-key-").toFile()
+        val seed = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
+        try {
+            val device = protectedIdentity(profile)
+            val root = protectedIdentity(profile, trustDomainRoot = true)
+            fun open() = NextCoreStateStore.openBound(profile, device, HostIdentityCrypto::initialPeerId, root, HostIdentityCrypto::verify)
+            val key = HostIdentityCrypto.publicKey(seed)
+            val originalPeer = open().use { owner ->
+                assertThrows(IllegalStateException::class.java) { owner.getRecoveryKeyRegistrationMessage(key) }
+                owner.createFirstTrustDomain()
+                assertThrows(IllegalArgumentException::class.java) { owner.getRecoveryKeyRegistrationMessage(device.readPublicKey()) }
+                assertThrows(IllegalArgumentException::class.java) { owner.getRecoveryKeyRegistrationMessage(root.readPublicKey()) }
+                val proof = HostIdentityCrypto.sign(seed, owner.getRecoveryKeyRegistrationMessage(key))
+                val invalid = proof.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+                assertThrows(IllegalStateException::class.java) { owner.registerRecoveryKey(key, invalid) }
+                assertEquals(1L, owner.registerRecoveryKey(key, proof).revision)
+                assertThrows(IllegalStateException::class.java) { owner.registerRecoveryKey(key, proof) }
+                owner.revokeRecoveryKey(1)
+                assertThrows(IllegalStateException::class.java) { owner.registerRecoveryKey(key, proof) }
+                assertThrows(IllegalStateException::class.java) { owner.revokeRecoveryKey(1) }
+                owner.getSnapshot().localPeer
+            }
+            open().use { reopened ->
+                assertEquals(originalPeer, reopened.getSnapshot().localPeer)
+                assertNull(reopened.getSnapshot().recoveryAuthority!!.publicKey)
+                assertEquals(2L, reopened.getSnapshot().recoveryAuthority!!.revision)
+                assertTrue(reopened.getSnapshot().admissions!!.isEmpty())
+            }
+            val file = File(profile, "nextcore2/state.json")
+            val original = file.readText()
+            val signature = open().use { it.getSnapshot().recoveryAuthority!!.rootSignature }
+            assertTrue(signature in original)
+            file.writeText(original.replace(signature, "0".repeat(128)))
+            assertThrows(IOException::class.java) { open().close() }
+        } finally { seed.fill(0); check(profile.deleteRecursively()) }
+    }
+
     @Test fun firstDomainsHaveSeparateAuthorityAndRejectRawEnrollment() {
         val test = Files.createTempDirectory("modi-first-domains-").toFile()
         try {
