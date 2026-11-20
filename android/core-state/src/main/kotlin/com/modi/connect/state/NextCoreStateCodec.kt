@@ -41,6 +41,14 @@ internal object NextCoreStateCodec {
                     }
                 })
             }
+            state.trustDomain?.let { domain ->
+                add("trustDomain", JsonObject().apply {
+                    addProperty("id", domain.id.toString())
+                    addProperty("authorityPeer", domain.authorityPeer)
+                    addProperty("publicKey", domain.publicKey)
+                    addProperty("rootRevision", domain.rootRevision)
+                })
+            }
         }
         return gson.toJson(root).toByteArray(Charsets.UTF_8)
     }
@@ -60,6 +68,7 @@ internal object NextCoreStateCodec {
         when (schema) {
             1 -> root.keys(*common)
             2 -> root.keys(*common, "admissions")
+            3 -> root.keys(*common, "admissions", "trustDomain")
             else -> error("Unknown state schema")
         }
         val peers = root.getAsJsonArray("peers").map { value -> value.asJsonObject.let { peer ->
@@ -83,7 +92,12 @@ internal object NextCoreStateCodec {
                 item.number("grantRevision").toLong(), item.string("grantDeadline"), item.string("permissionDigest"),
                 item["confirmed"].asBoolean)
         }
-        return NextCoreStateSnapshot(schema, root.number("revision").toLong(), root.string("localPeer"), peers, recoveries, admissions).also(::validate)
+        val domain = root.getAsJsonObject("trustDomain")?.let { item ->
+            item.keys("id", "authorityPeer", "publicKey", "rootRevision")
+            StoredTrustDomain(UUID.fromString(item.string("id")), item.string("authorityPeer"), item.string("publicKey"),
+                item.number("rootRevision").toLong())
+        }
+        return NextCoreStateSnapshot(schema, root.number("revision").toLong(), root.string("localPeer"), peers, recoveries, admissions, domain).also(::validate)
     }
     private fun JsonObject.keys(vararg names: String) { require(keySet() == names.toSet()) { "Missing or unknown state fields" } }
     private fun JsonObject.string(name: String): String { val value = getAsJsonPrimitive(name); require(value.isString); return value.asString }

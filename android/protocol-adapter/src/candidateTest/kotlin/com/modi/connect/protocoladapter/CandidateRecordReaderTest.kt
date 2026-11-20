@@ -94,6 +94,55 @@ class CandidateRecordReaderTest {
         handshake(accept = true, revokeLocal = true)
     }
 
+    @Test fun firstDomainsHaveSeparateAuthorityAndRejectRawEnrollment() {
+        val test = Files.createTempDirectory("modi-first-domains-").toFile()
+        try {
+            val a = File(test, "a")
+            val b = File(test, "b")
+            val deviceA = protectedIdentity(a)
+            val rootA = protectedIdentity(a, trustDomainRoot = true)
+            val deviceB = protectedIdentity(b)
+            val rootB = protectedIdentity(b, trustDomainRoot = true)
+            assertThrows(IllegalArgumentException::class.java) {
+                NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, deviceA).close()
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootB).close()
+            }
+            val domainA = NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA).use { state ->
+                assertNull(state.getSnapshot().trustDomain)
+                state.createFirstTrustDomain().also { domain ->
+                    assertNotEquals(domain.authorityPeer, state.getSnapshot().localPeer)
+                    assertFalse(deviceA.readPublicKey().contentEquals(rootA.readPublicKey()))
+                    assertThrows(IllegalStateException::class.java) { state.createFirstTrustDomain() }
+                }
+            }
+            NextCoreStateStore.openBound(b, deviceB, HostIdentityCrypto::initialPeerId, rootB).use { stateB ->
+                val domainB = stateB.createFirstTrustDomain()
+                assertNotEquals(domainA.id, domainB.id)
+                assertNotEquals(domainA.authorityPeer, domainB.authorityPeer)
+                assertTrue(stateB.getSnapshot().admissions!!.isEmpty())
+                assertThrows(IOException::class.java) { NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId).close() }
+                NextCoreStateStore.openBound(a, deviceA, HostIdentityCrypto::initialPeerId, rootA).use { stateA ->
+                    val snapshot = stateA.getSnapshot()
+                    assertEquals(3, snapshot.schemaVersion)
+                    assertEquals(domainA, snapshot.trustDomain)
+                    val raw = StoredAdmission("01".repeat(16), "02".repeat(16), snapshot.localPeer, stateB.getSnapshot().localPeer,
+                        1, HexFormat.of().formatHex(deviceB.readPublicKey()), "03".repeat(32), "04".repeat(32), "05".repeat(16),
+                        1, "f".repeat(16), "00".repeat(32), false)
+                    assertThrows(IllegalStateException::class.java) { stateA.stageLongTermAdmission(raw) }
+                    assertTrue(stateA.getSnapshot().admissions!!.isEmpty())
+                    val remembered = PeerId.parse(raw.remotePeer)
+                    stateA.remember(remembered, "nearby alias")
+                    assertThrows(IllegalStateException::class.java) {
+                        stateA.beginManualRecovery("protocol.test", remembered, TransportProviderId.parse("community.test"))
+                    }
+                    assertNull(stateA.tryReserveAttempt("protocol.test"))
+                }
+            }
+        } finally { check(test.deleteRecursively()) }
+    }
+
     private suspend fun handshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>? = null,
         temporary: Boolean = false, recover: Boolean = false, revokeLocal: Boolean = false) {
         val root = Files.createTempDirectory("modi-candidate-admission-").toFile()
@@ -142,7 +191,7 @@ class CandidateRecordReaderTest {
         } finally { check(root.deleteRecursively()) }
     }
 
-    private fun protectedIdentity(root: File): ProtectedLocalIdentity {
+    private fun protectedIdentity(root: File, trustDomainRoot: Boolean = false): ProtectedLocalIdentity {
         // The JVM fixture has no Android KeyStore. Real Android wrapping uses the platform host.
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         return ProtectedLocalIdentity(root,
@@ -157,6 +206,7 @@ class CandidateRecordReaderTest {
             },
             derivePublicKey = HostIdentityCrypto::publicKey,
             signExact = HostIdentityCrypto::sign,
+            trustDomainRoot = trustDomainRoot,
         )
     }
 

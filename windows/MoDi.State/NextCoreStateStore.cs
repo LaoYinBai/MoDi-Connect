@@ -12,7 +12,8 @@ public sealed record StoredRecovery([property: JsonRequired] string Scope, [prop
     [property: JsonRequired] Guid Cycle, [property: JsonRequired] int Attempts, [property: JsonRequired] RecoveryPhase Phase, [property: JsonRequired] bool NotificationClaimed);
 public sealed record NextCoreStateSnapshot([property: JsonRequired] int SchemaVersion, [property: JsonRequired] long Revision,
     [property: JsonRequired] string LocalPeer, [property: JsonRequired] IReadOnlyList<StoredPeer> Peers, [property: JsonRequired] IReadOnlyList<StoredRecovery> Recoveries,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<StoredAdmission>? Admissions = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<StoredAdmission>? Admissions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StoredTrustDomain? TrustDomain = null);
 public sealed class RecoveryAttempt
 {
     internal RecoveryAttempt(NextCoreStateStore owner, StoredRecovery record) { Owner = owner; Record = record; }
@@ -39,11 +40,14 @@ public sealed class NextCoreStateStore : IDisposable
     };
     public static NextCoreStateStore Open(string profileRoot) => new(profileRoot);
 
-    public static NextCoreStateStore OpenBound(string profileRoot, ProtectedLocalIdentity identity, Func<byte[], byte[]> initialPeerId)
+    public static NextCoreStateStore OpenBound(string profileRoot, ProtectedLocalIdentity identity, Func<byte[], byte[]> initialPeerId,
+        ProtectedLocalIdentity? trustRoot = null)
     {
         if (!identity.OwnsProfile(profileRoot)) throw new ArgumentException("Identity belongs to another profile", nameof(identity));
+        if (trustRoot is not null && !trustRoot.OwnsProfile(profileRoot, trustDomainRoot: true))
+            throw new ArgumentException("Trust authority requires a separate key in the same profile", nameof(trustRoot));
         ArgumentNullException.ThrowIfNull(initialPeerId);
-        return new(profileRoot, new(identity, initialPeerId));
+        return new(profileRoot, new(identity, initialPeerId, trustRoot));
     }
 
     private NextCoreStateStore(string profileRoot, BoundIdentity? identity = null)
@@ -85,7 +89,8 @@ public sealed class NextCoreStateStore : IDisposable
         if (identity is not null)
         {
             if (snapshot.LocalPeer != identity.ReadLocal(initialize: false) ||
-                snapshot.Admissions?.Any(entry => !identity.Matches(entry, snapshot.LocalPeer)) == true)
+                snapshot.Admissions?.Any(entry => !identity.Matches(entry, snapshot.LocalPeer)) == true ||
+                snapshot.TrustDomain is { } domain && !identity.Matches(domain))
                 throw new InvalidDataException("Stored authority belongs to another identity");
         }
         else if (snapshot.LocalPeer.Length == 64 && snapshot.LocalPeer.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
@@ -93,7 +98,7 @@ public sealed class NextCoreStateStore : IDisposable
         return snapshot;
     }
 
-    private sealed class BoundIdentity(ProtectedLocalIdentity store, Func<byte[], byte[]> initialPeerId)
+    private sealed class BoundIdentity(ProtectedLocalIdentity store, Func<byte[], byte[]> initialPeerId, ProtectedLocalIdentity? trustRoot)
     {
         internal string ReadLocal(bool initialize) => DerivePeer(initialize ? store.Initialize() : store.ReadPublicKey());
 
@@ -101,12 +106,41 @@ public sealed class NextCoreStateStore : IDisposable
             admission.LocalPeer == localPeer && admission.IdentityAlgorithm == 1 && admission.PublicKey.Length == 64 &&
             DerivePeer(Convert.FromHexString(admission.PublicKey)) == admission.RemotePeer;
 
+        internal StoredTrustDomain InitializeTrustDomain()
+        {
+            var root = trustRoot ?? throw new InvalidOperationException("No protected trust authority for this profile");
+            byte[] publicKey = root.Initialize();
+            return new(Guid.NewGuid(), DerivePeer(publicKey), Convert.ToHexStringLower(publicKey), 1);
+        }
+
+        internal bool Matches(StoredTrustDomain domain)
+        {
+            if (trustRoot is null) return false;
+            byte[] publicKey = trustRoot.ReadPublicKey();
+            return Convert.ToHexStringLower(publicKey) == domain.PublicKey && DerivePeer(publicKey) == domain.AuthorityPeer;
+        }
+
         private string DerivePeer(byte[] key)
         {
             byte[] peer = initialPeerId(key);
             if (peer.Length != 32 || peer.AsSpan().IndexOfAnyExcept((byte)0) < 0)
                 throw new InvalidDataException("Invalid cryptographic peer identity");
             return Convert.ToHexStringLower(peer);
+        }
+    }
+
+    /// <summary>Explicit local initialization for a fresh profile, after platform owner consent.</summary>
+    public StoredTrustDomain CreateFirstTrustDomain()
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            if (_identity is not { } identity || _state.TrustDomain is not null || _state.Peers.Count != 0 ||
+                _state.Recoveries.Count != 0 || _state.Admissions is { Count: > 0 })
+                throw new InvalidOperationException("A first domain requires a fresh protected profile");
+            var domain = identity.InitializeTrustDomain();
+            Commit(_state with { SchemaVersion = 3, Admissions = [], TrustDomain = domain });
+            return domain;
         }
     }
     public NextCoreStateSnapshot GetSnapshot()
@@ -128,6 +162,8 @@ public sealed class NextCoreStateStore : IDisposable
         lock (_gate)
         {
             EnsureActive();
+            if (_state.TrustDomain is not null)
+                throw new InvalidOperationException("This device requires its current domain's enrollment authority");
             if (admission.Confirmed || !admission.IsValid() || _identity?.Matches(admission, _state.LocalPeer) == false)
                 throw new ArgumentException("Invalid prepared admission");
             if (_state.Peers.Any(peer => peer.Id == admission.RemotePeer && peer.Policy == RememberedPeerPolicy.Revoked))
@@ -208,7 +244,10 @@ public sealed class NextCoreStateStore : IDisposable
     {
         lock (_gate)
         {
-            EnsureActive(); if (!_state.Peers.Any(item => item.Id == peer.Value && item.Policy == RememberedPeerPolicy.Remembered))
+            EnsureActive();
+            if (_state.TrustDomain is not null)
+                throw new InvalidOperationException("Recovery requires verified domain authorization");
+            if (!_state.Peers.Any(item => item.Id == peer.Value && item.Policy == RememberedPeerPolicy.Remembered))
                 throw new InvalidOperationException("No remembered peer policy for this recovery");
             if (_state.Recoveries.Any(item => item.Scope == scope && item.Phase == RecoveryPhase.CleanupBlocked))
                 throw new InvalidOperationException("Manual retry cannot bypass incomplete cleanup");
@@ -220,7 +259,9 @@ public sealed class NextCoreStateStore : IDisposable
     {
         lock (_gate)
         {
-            EnsureActive(); var current = Find(scope);
+            EnsureActive();
+            if (_state.TrustDomain is not null) return null;
+            var current = Find(scope);
             if (expectedCycle.HasValue && current.Cycle != expectedCycle.Value || current.Phase != RecoveryPhase.Allowed || current.Attempts >= 5) return null;
             if (!_state.Peers.Any(item => item.Id == current.Peer && item.Policy == RememberedPeerPolicy.Remembered)) return null;
             var next = current with { Attempts = current.Attempts + 1, Phase = RecoveryPhase.Attempting };
@@ -290,8 +331,9 @@ public sealed class NextCoreStateStore : IDisposable
             if (input.Length > MaximumBytes) throw new InvalidDataException("State budget exceeded");
             using var document = JsonDocument.Parse(input, new() { MaxDepth = 8 }); RejectDuplicateProperties(document.RootElement);
             var state = document.RootElement.Deserialize<NextCoreStateSnapshot>(Json) ?? throw new InvalidDataException("Missing state");
-            if (document.RootElement.TryGetProperty("admissions", out _) != (state.SchemaVersion == 2))
-                throw new InvalidDataException("Admission journal does not match its schema");
+            if (document.RootElement.TryGetProperty("admissions", out _) != (state.SchemaVersion >= 2) ||
+                document.RootElement.TryGetProperty("trustDomain", out _) != (state.SchemaVersion == 3))
+                throw new InvalidDataException("State sections do not match their schema");
             Validate(state); return state;
         }
         catch (JsonException error) { throw new InvalidDataException("NextCore state is corrupt; data retained", error); }
@@ -307,7 +349,8 @@ public sealed class NextCoreStateStore : IDisposable
     }
     private static void Validate(NextCoreStateSnapshot state)
     {
-        if (state.SchemaVersion is not (1 or 2) || (state.SchemaVersion == 2) != (state.Admissions is not null) ||
+        if (state.SchemaVersion is not (1 or 2 or 3) || (state.SchemaVersion >= 2) != (state.Admissions is not null) ||
+            (state.SchemaVersion == 3) != (state.TrustDomain is not null) || state.TrustDomain?.IsValid(state.LocalPeer) == false ||
             state.Revision <= 0 || state.Peers == null || state.Recoveries == null || state.Peers.Count > 256 || state.Recoveries.Count > 256 ||
             state.Peers.Any(item => item == null) || state.Recoveries.Any(item => item == null))
             throw new InvalidDataException("Unknown schema or invalid state budget");

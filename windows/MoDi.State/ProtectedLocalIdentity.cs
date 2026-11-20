@@ -8,17 +8,20 @@ public sealed class ProtectedLocalIdentity(
     Func<byte[], byte[]> protect,
     Func<byte[], byte[]> unprotect,
     Func<byte[], byte[]> derivePublicKey,
-    Func<byte[], ReadOnlyMemory<byte>, byte[]> sign)
+    Func<byte[], ReadOnlyMemory<byte>, byte[]> sign,
+    bool trustDomainRoot = false)
 {
     private static readonly byte[] Header = "MDI1"u8.ToArray();
     private const int KeySize = 32;
     private const int MaxRecordSize = 4096;
     private readonly string _path = Path.IsPathFullyQualified(profileRoot)
-        ? Path.Combine(Path.GetFullPath(profileRoot), "nextcore2", "identity.bin")
+        ? Path.Combine(Path.GetFullPath(profileRoot), "nextcore2", FileName(trustDomainRoot))
         : throw new ArgumentException("An absolute owned profile root is required", nameof(profileRoot));
 
-    internal bool OwnsProfile(string root) => Path.IsPathFullyQualified(root) && string.Equals(_path,
-        Path.Combine(Path.GetFullPath(root), "nextcore2", "identity.bin"), StringComparison.Ordinal);
+    internal bool OwnsProfile(string root, bool trustDomainRoot = false) => Path.IsPathFullyQualified(root) && string.Equals(_path,
+        Path.Combine(Path.GetFullPath(root), "nextcore2", FileName(trustDomainRoot)), StringComparison.Ordinal);
+
+    private static string FileName(bool trustDomainRoot) => trustDomainRoot ? "trust-root.bin" : "identity.bin";
 
     public byte[] Initialize()
     {

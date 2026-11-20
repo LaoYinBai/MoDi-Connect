@@ -15,7 +15,7 @@ data class StoredPeer(val id: String, val alias: String?, val policy: Remembered
 data class StoredRecovery(val scope: String, val peer: String, val provider: String, val cycle: UUID, val attempts: Int,
     val phase: RecoveryPhase, val notificationClaimed: Boolean)
 data class NextCoreStateSnapshot(val schemaVersion: Int, val revision: Long, val localPeer: String, val peers: List<StoredPeer>,
-    val recoveries: List<StoredRecovery>, val admissions: List<StoredAdmission>? = null)
+    val recoveries: List<StoredRecovery>, val admissions: List<StoredAdmission>? = null, val trustDomain: StoredTrustDomain? = null)
 class RecoveryAttempt internal constructor(internal val owner: NextCoreStateStore, internal val record: StoredRecovery)
 
 /** Host-only metadata, no automatic connection authority, credentials or serialized live activity.
@@ -32,9 +32,13 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     companion object {
         fun open(profileRoot: File) = NextCoreStateStore(profileRoot)
 
-        fun openBound(profileRoot: File, identity: ProtectedLocalIdentity, initialPeerId: (ByteArray) -> ByteArray): NextCoreStateStore {
+        fun openBound(profileRoot: File, identity: ProtectedLocalIdentity, initialPeerId: (ByteArray) -> ByteArray,
+            trustRoot: ProtectedLocalIdentity? = null): NextCoreStateStore {
             require(identity.ownsProfile(profileRoot)) { "Identity belongs to another profile" }
-            return NextCoreStateStore(profileRoot, BoundIdentity(identity, initialPeerId))
+            require(trustRoot == null || trustRoot.ownsProfile(profileRoot, trustDomainRoot = true)) {
+                "Trust authority requires a separate key in the same profile"
+            }
+            return NextCoreStateStore(profileRoot, BoundIdentity(identity, initialPeerId, trustRoot))
         }
         internal fun checkNoLinks(path: File) {
             generateSequence(path.toPath().toAbsolutePath()) { it.parent }.forEach { check(!Files.isSymbolicLink(it)) { "Linked state paths are not admitted" } }
@@ -65,7 +69,8 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         val snapshot = NextCoreStateCodec.read(path)
         if (identity != null) {
             if (snapshot.localPeer != identity.readLocal(initialize = false) ||
-                snapshot.admissions?.any { !identity.matches(it, snapshot.localPeer) } == true
+                snapshot.admissions?.any { !identity.matches(it, snapshot.localPeer) } == true ||
+                snapshot.trustDomain?.let { !identity.matches(it) } == true
             )
                 throw IOException("Stored authority belongs to another identity")
         } else if (snapshot.localPeer.length == 64 && snapshot.localPeer.all { it in '0'..'9' || it in 'a'..'f' }) {
@@ -74,7 +79,8 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         return snapshot
     }
 
-    private class BoundIdentity(private val store: ProtectedLocalIdentity, private val initialPeerId: (ByteArray) -> ByteArray) {
+    private class BoundIdentity(private val store: ProtectedLocalIdentity, private val initialPeerId: (ByteArray) -> ByteArray,
+        private val trustRoot: ProtectedLocalIdentity?) {
         fun readLocal(initialize: Boolean): String = derivePeer(if (initialize) store.initialize() else store.readPublicKey())
 
         fun matches(admission: StoredAdmission, localPeer: String): Boolean {
@@ -83,11 +89,34 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
             return derivePeer(key) == admission.remotePeer
         }
 
+        fun initializeTrustDomain(): StoredTrustDomain {
+            val root = checkNotNull(trustRoot) { "No protected trust authority for this profile" }
+            val publicKey = root.initialize()
+            return StoredTrustDomain(UUID.randomUUID(), derivePeer(publicKey), hex(publicKey), 1)
+        }
+
+        fun matches(domain: StoredTrustDomain): Boolean {
+            val publicKey = trustRoot?.readPublicKey() ?: return false
+            return hex(publicKey) == domain.publicKey && derivePeer(publicKey) == domain.authorityPeer
+        }
+
         private fun derivePeer(key: ByteArray): String {
             val peer = initialPeerId(key)
             if (peer.size != 32 || peer.all { it == 0.toByte() }) throw IOException("Invalid cryptographic peer identity")
-            return peer.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
+            return hex(peer)
         }
+
+        private fun hex(bytes: ByteArray) = bytes.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
+    }
+
+    /** Explicit local initialization for a fresh profile, after platform owner consent. */
+    fun createFirstTrustDomain(): StoredTrustDomain = synchronized(gate) {
+        ensureActive()
+        check(identity != null && state.trustDomain == null && state.peers.isEmpty() && state.recoveries.isEmpty() &&
+            state.admissions.isNullOrEmpty()) { "A first domain requires a fresh protected profile" }
+        val domain = identity.initializeTrustDomain()
+        commit(state.copy(schemaVersion = 3, admissions = emptyList(), trustDomain = domain))
+        domain
     }
     fun getSnapshot(): NextCoreStateSnapshot = synchronized(gate) {
         ensureActive()
@@ -101,6 +130,7 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     /** Trusted local policy calls this after consent and an exact prepared admission. */
     fun stageLongTermAdmission(admission: StoredAdmission): AdmissionJournalEntry = synchronized(gate) {
         ensureActive()
+        check(state.trustDomain == null) { "This device requires its current domain's enrollment authority" }
         require(!admission.confirmed && admission.isValid() && identity?.matches(admission, state.localPeer) != false) {
             "Invalid prepared admission"
         }
@@ -155,13 +185,17 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     }
     /** Only an independently authorized manual connection may reset a cycle; never a discovery callback. */
     fun beginManualRecovery(scope: String, peer: PeerId, provider: TransportProviderId): UUID = synchronized(gate) {
-        ensureActive(); check(state.peers.any { it.id == peer.value && it.policy == RememberedPeerPolicy.Remembered }) { "No remembered peer policy" }
+        ensureActive()
+        check(state.trustDomain == null) { "Recovery requires verified domain authorization" }
+        check(state.peers.any { it.id == peer.value && it.policy == RememberedPeerPolicy.Remembered }) { "No remembered peer policy" }
         check(state.recoveries.none { it.scope == scope && it.phase == RecoveryPhase.CleanupBlocked }) { "Manual retry cannot bypass incomplete cleanup" }
         val record = StoredRecovery(scope, peer.value, provider.value, UUID.randomUUID(), 0, RecoveryPhase.Allowed, false)
         commit(state.copy(recoveries = state.recoveries.filter { it.scope != scope } + record)); record.cycle
     }
     fun tryReserveAttempt(scope: String, expectedCycle: UUID? = null): RecoveryAttempt? = synchronized(gate) {
-        ensureActive(); val current = find(scope)
+        ensureActive()
+        if (state.trustDomain != null) return@synchronized null
+        val current = find(scope)
         if (expectedCycle != null && current.cycle != expectedCycle) return@synchronized null
         if (current.phase != RecoveryPhase.Allowed || current.attempts >= 5 ||
             state.peers.none { it.id == current.peer && it.policy == RememberedPeerPolicy.Remembered }
@@ -218,7 +252,8 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
 
 internal fun validatePeer(value: String) { require(PeerId.tryParse(value) != null && value.none(Char::isISOControl)) { "Invalid peer identity" } }
 internal fun validate(state: NextCoreStateSnapshot) {
-    require(state.schemaVersion in 1..2 && (state.schemaVersion == 2) == (state.admissions != null) &&
+    require(state.schemaVersion in 1..3 && (state.schemaVersion >= 2) == (state.admissions != null) &&
+        (state.schemaVersion == 3) == (state.trustDomain != null) && state.trustDomain?.isValid(state.localPeer) != false &&
         state.revision > 0 && state.peers.size <= 256 && state.recoveries.size <= 256) { "Unknown schema or invalid budget" }
     validatePeer(state.localPeer)
     require(state.peers.map { it.id }.distinct().size == state.peers.size && state.recoveries.map { it.scope }.distinct().size == state.recoveries.size)

@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using MoDi.App.Contracts.Connectivity;
+using MoDi.App.Contracts.Plugins;
 using MoDi.Desktop.Platform.Storage;
 using MoDi.State;
 using Xunit;
@@ -38,7 +40,57 @@ public sealed partial class CandidateRecordReaderTests
         finally { root.Delete(recursive: true); }
     }
 
-    private static ProtectedLocalIdentity OpenIdentity(string profile) => new(profile,
+    [Fact]
+    public void First_domains_own_distinct_protected_roots_and_do_not_accept_raw_enrollment()
+    {
+        Assert.True(Verified.Value);
+        DirectoryInfo test = Directory.CreateTempSubdirectory("modi-first-domains-");
+        try
+        {
+            string a = Path.Combine(test.FullName, "a");
+            string b = Path.Combine(test.FullName, "b");
+            var deviceA = OpenIdentity(a);
+            var rootA = OpenIdentity(a, trustDomainRoot: true);
+            var deviceB = OpenIdentity(b);
+            var rootB = OpenIdentity(b, trustDomainRoot: true);
+            static byte[] Peer(byte[] key) => Candidate.HostIdentityCrypto.InitialPeerId(key);
+            Assert.Throws<ArgumentException>(() => NextCoreStateStore.OpenBound(a, deviceA, Peer, deviceA));
+            Assert.Throws<ArgumentException>(() => NextCoreStateStore.OpenBound(a, deviceA, Peer, rootB));
+            StoredTrustDomain domainA;
+            using (var before = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA))
+            {
+                Assert.Null(before.GetSnapshot().TrustDomain);
+                domainA = before.CreateFirstTrustDomain();
+                Assert.NotEqual(domainA.AuthorityPeer, before.GetSnapshot().LocalPeer);
+                Assert.NotEqual(deviceA.ReadPublicKey(), rootA.ReadPublicKey());
+                Assert.Throws<InvalidOperationException>(() => before.CreateFirstTrustDomain());
+            }
+            using var stateB = NextCoreStateStore.OpenBound(b, deviceB, Peer, rootB);
+            var domainB = stateB.CreateFirstTrustDomain();
+            Assert.NotEqual(domainA.Id, domainB.Id);
+            Assert.NotEqual(domainA.AuthorityPeer, domainB.AuthorityPeer);
+            Assert.Empty(stateB.GetSnapshot().Admissions!);
+            Assert.Throws<InvalidDataException>(() => NextCoreStateStore.OpenBound(a, deviceA, Peer));
+            using var stateA = NextCoreStateStore.OpenBound(a, deviceA, Peer, rootA);
+            var snapshot = stateA.GetSnapshot();
+            Assert.Equal(3, snapshot.SchemaVersion);
+            Assert.Equal(domainA, snapshot.TrustDomain);
+            string Hex(byte value, int count) => Convert.ToHexStringLower(Enumerable.Repeat(value, count).ToArray());
+            var raw = new StoredAdmission(Hex(1, 16), Hex(2, 16), snapshot.LocalPeer, stateB.GetSnapshot().LocalPeer,
+                1, Convert.ToHexStringLower(deviceB.ReadPublicKey()), Hex(3, 32), Hex(4, 32), Hex(5, 16), 1,
+                new('f', 16), Hex(0, 32), false);
+            Assert.Throws<InvalidOperationException>(() => stateA.StageLongTermAdmission(raw));
+            Assert.Empty(stateA.GetSnapshot().Admissions!);
+            var remembered = PeerId.Parse(raw.RemotePeer);
+            stateA.Remember(remembered, "nearby alias");
+            Assert.Throws<InvalidOperationException>(() => stateA.BeginManualRecovery("protocol.test", remembered,
+                TransportProviderId.Parse("community.test")));
+            Assert.Null(stateA.TryReserveAttempt("protocol.test"));
+        }
+        finally { test.Delete(recursive: true); }
+    }
+
+    private static ProtectedLocalIdentity OpenIdentity(string profile, bool trustDomainRoot = false) => new(profile,
         WindowsIdentityProtection.Protect, WindowsIdentityProtection.Unprotect,
-        seed => Candidate.HostIdentityCrypto.PublicKey(seed), (seed, bytes) => Candidate.HostIdentityCrypto.Sign(seed, bytes.Span));
+        seed => Candidate.HostIdentityCrypto.PublicKey(seed), (seed, bytes) => Candidate.HostIdentityCrypto.Sign(seed, bytes.Span), trustDomainRoot);
 }

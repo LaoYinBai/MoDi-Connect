@@ -17,13 +17,16 @@ class ProtectedLocalIdentity(
     private val unprotect: (ByteArray) -> ByteArray,
     private val derivePublicKey: (ByteArray) -> ByteArray,
     private val signExact: (ByteArray, ByteArray) -> ByteArray,
+    trustDomainRoot: Boolean = false,
 ) {
-    private val path = profileRoot.toPath().normalize().resolve("nextcore2/identity.bin").toFile()
+    private val path = profileRoot.toPath().normalize().resolve(identityPath(trustDomainRoot)).toFile()
 
     init { require(profileRoot.isAbsolute) { "An absolute owned profile root is required" } }
 
-    internal fun ownsProfile(root: File): Boolean = root.isAbsolute &&
-        path.toPath() == root.toPath().normalize().resolve("nextcore2/identity.bin")
+    internal fun ownsProfile(root: File, trustDomainRoot: Boolean = false): Boolean = root.isAbsolute &&
+        path.toPath() == root.toPath().normalize().resolve(identityPath(trustDomainRoot))
+
+    private fun identityPath(trustDomainRoot: Boolean) = if (trustDomainRoot) "nextcore2/trust-root.bin" else "nextcore2/identity.bin"
 
     fun initialize(): ByteArray {
         val staging = File(path.path + ".new")
