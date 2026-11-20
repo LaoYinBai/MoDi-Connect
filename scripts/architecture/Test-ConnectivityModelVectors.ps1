@@ -20,12 +20,12 @@ $taskListing = @(& $gradle -p $androidRoot ':app:tasks' '--all' '--console=plain
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $releaseTasks = if ($taskListing -match '(?m)^testReleaseUnitTest\s+-') {
-    @('testReleaseUnitTest')
+    @(':app:testReleaseUnitTest')
 } elseif (
     $taskListing -match '(?m)^testCommunityReleaseUnitTest\s+-' -and
     $taskListing -match '(?m)^testOfficialReleaseUnitTest\s+-'
 ) {
-    @('testCommunityReleaseUnitTest', 'testOfficialReleaseUnitTest')
+    @(':app:testCommunityReleaseUnitTest', ':app:testOfficialReleaseUnitTest')
 } else {
     throw 'Unable to resolve Android release unit-test tasks for the current edition topology.'
 }
