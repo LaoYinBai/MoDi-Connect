@@ -438,6 +438,33 @@ public sealed class NextCoreStateStore : IDisposable
         }
     }
 
+    /// <summary>Trusted host only, after separate consent to export the registered recovery credential.</summary>
+    public byte[] SealRecoveryKeyBackup(ReadOnlySpan<byte> backupKey, ReadOnlySpan<byte> recoverySeed,
+        Func<byte[], byte[]> derivePublicKey)
+    {
+        lock (_gate)
+        {
+            var (domain, identity) = GetRecoveryOwner();
+            if (_state.RecoveryAuthority is not { PublicKey: not null } recovery)
+                throw new InvalidOperationException("No current registered recovery credential");
+            return TrustRecoveryBackup.Seal(domain, recovery, backupKey, recoverySeed, derivePublicKey,
+                message => identity.SignTrustRecord(domain, message));
+        }
+    }
+
+    /// <summary>Produces only the proof for an exact prepared admission under current recovery authority.</summary>
+    public byte[] UseRecoveryKeyBackupForAdmission(ReadOnlySpan<byte> file, ReadOnlySpan<byte> backupKey, StoredAdmission admission,
+        Func<byte[], byte[]> derivePublicKey, Func<byte[], ReadOnlyMemory<byte>, byte[]> signRecovery)
+    {
+        lock (_gate)
+        {
+            var (domain, identity, recovery) = GetActiveRecoveryAuthority(admission);
+            return TrustRecoveryBackup.SignAdmission(domain, recovery, file, backupKey,
+                StoredRecoveryAuthority.EnrollmentMessage(domain, admission, recovery.Revision),
+                (key, message, proof) => identity.VerifySignature(key, message, proof), derivePublicKey, signRecovery);
+        }
+    }
+
     private (StoredTrustDomain Domain, BoundIdentity Identity, StoredRecoveryAuthority Recovery)
         GetActiveRecoveryAuthority(StoredAdmission admission)
     {

@@ -350,6 +350,27 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         stageAdmission(admission.copy(recoveryRevision = recovery.revision))
     }
 
+    /** Trusted host only, after separate consent to export the registered recovery credential. */
+    fun sealRecoveryKeyBackup(backupKey: ByteArray, recoverySeed: ByteArray, derivePublicKey: (ByteArray) -> ByteArray): ByteArray =
+        synchronized(gate) {
+            val (domain, localIdentity) = recoveryOwner()
+            val recovery = checkNotNull(state.recoveryAuthority?.takeIf { it.publicKey != null }) {
+                "No current registered recovery credential"
+            }
+            TrustRecoveryBackup.seal(domain, recovery, backupKey, recoverySeed, derivePublicKey) {
+                localIdentity.signTrustRecord(domain, it)
+            }
+        }
+
+    /** Produces only the proof for an exact prepared admission under current recovery authority. */
+    fun useRecoveryKeyBackupForAdmission(file: ByteArray, backupKey: ByteArray, admission: StoredAdmission,
+        derivePublicKey: (ByteArray) -> ByteArray, signRecovery: (ByteArray, ByteArray) -> ByteArray): ByteArray = synchronized(gate) {
+        val (domain, localIdentity, recovery) = activeRecoveryAuthority(admission)
+        TrustRecoveryBackup.signAdmission(domain, recovery, file, backupKey,
+            StoredRecoveryAuthority.enrollmentMessage(domain, admission, recovery.revision),
+            localIdentity::verifySignature, derivePublicKey, signRecovery)
+    }
+
     private fun activeRecoveryAuthority(admission: StoredAdmission): Triple<StoredTrustDomain, BoundIdentity, StoredRecoveryAuthority> {
         val (domain, localIdentity) = recoveryOwner()
         validatePreparedAdmission(admission)

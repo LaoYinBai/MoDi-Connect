@@ -78,13 +78,24 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Throws<InvalidOperationException>(() => owner.RegisterRecoveryKey(key, invalid));
             Assert.Equal(1, owner.RegisterRecoveryKey(key, proof).Revision);
             Assert.Throws<InvalidOperationException>(() => owner.RegisterRecoveryKey(key, proof));
+            byte[] backupKey = RandomNumberGenerator.GetBytes(32);
+            byte[] PublicKey(byte[] value) => Candidate.HostIdentityCrypto.PublicKey(value);
+            byte[] Sign(byte[] value, ReadOnlyMemory<byte> message) => Candidate.HostIdentityCrypto.Sign(value, message.Span);
+            byte[] backup = owner.SealRecoveryKeyBackup(backupKey, seed, PublicKey);
+            Assert.Throws<InvalidOperationException>(() => owner.SealRecoveryKeyBackup(backupKey, RandomNumberGenerator.GetBytes(32), PublicKey));
+            Assert.Throws<InvalidDataException>(() => owner.OpenTrustConfigurationBackup(backup, backupKey));
 
             byte[] peerKey = OpenIdentity(Path.Combine(profile.FullName, "new-device")).Initialize();
             string Hex(byte value, int count) => Convert.ToHexStringLower(Enumerable.Repeat(value, count).ToArray());
             var admission = new StoredAdmission(Hex(1, 16), Hex(2, 16), originalPeer,
                 Convert.ToHexStringLower(Candidate.HostIdentityCrypto.InitialPeerId(peerKey)), 1,
                 Convert.ToHexStringLower(peerKey), Hex(3, 32), Hex(4, 32), Hex(5, 16), 1, new('f', 16), Hex(6, 32), false);
-            var recoveryProof = Candidate.HostIdentityCrypto.Sign(seed, owner.GetRecoveryEnrollmentMessage(admission));
+            var recoveryProof = owner.UseRecoveryKeyBackupForAdmission(backup, backupKey, admission, PublicKey, Sign);
+            Assert.True(Candidate.HostIdentityCrypto.Verify(key, owner.GetRecoveryEnrollmentMessage(admission), recoveryProof));
+            byte[] wrongKey = backupKey.ToArray(); wrongKey[0] ^= 1;
+            Assert.ThrowsAny<CryptographicException>(() => owner.UseRecoveryKeyBackupForAdmission(backup, wrongKey, admission, PublicKey, Sign));
+            byte[] configurationOnly = owner.SealTrustConfigurationBackup(backupKey);
+            Assert.Throws<InvalidDataException>(() => owner.UseRecoveryKeyBackupForAdmission(configurationOnly, backupKey, admission, PublicKey, Sign));
             Assert.Throws<InvalidOperationException>(() => owner.StageRecoveredDomainAdmission(
                 admission with { PermissionDigest = Hex(7, 32) }, recoveryProof));
             var staged = owner.StageRecoveredDomainAdmission(admission, recoveryProof);
@@ -95,6 +106,7 @@ public sealed partial class CandidateRecordReaderTests
             owner.ConfirmLongTermAdmission(accepted);
             Assert.True(owner.IsCurrentConfirmedAdmission(accepted));
             owner.RevokeRecoveryKey(1);
+            Assert.Throws<InvalidOperationException>(() => owner.UseRecoveryKeyBackupForAdmission(backup, backupKey, admission, PublicKey, Sign));
             Assert.Throws<InvalidOperationException>(() => owner.ConfirmLongTermAdmission(staged));
             Assert.Throws<InvalidOperationException>(() => owner.StageRecoveredDomainAdmission(admission, recoveryProof));
             Assert.True(owner.IsCurrentConfirmedAdmission(accepted));

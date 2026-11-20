@@ -30,6 +30,16 @@ public sealed class TrustEnrollmentVectorTests
         Assert.Equal(3, Assert.Single(snapshot.Grants).Revision);
         Assert.Equal(string.Concat(Enumerable.Repeat("33", 32)), Assert.Single(snapshot.RevokedPeers));
         Assert.Throws<InvalidDataException>(() => TrustConfigurationBackup.Open(Bytes("invalidSignature"), Bytes("key"), root, Verify));
+        bool VerifyRecovery(byte[] key, byte[] message, byte[] signature)
+        {
+            Assert.Equal(Bytes("publicKey"), key);
+            Assert.Equal(Field("recoveryRootMessageHash"), Convert.ToHexStringLower(SHA256.HashData(message)));
+            return signature.AsSpan().SequenceEqual(Bytes("recoveryRootSignature"));
+        }
+        string recoveryHash = TrustBackupEnvelope.Open(TrustBackupKind.Recovery, Bytes("recoveryCapsule"), Bytes("key"), root,
+            VerifyRecovery, (contents, length) => Convert.ToHexStringLower(SHA256.HashData(
+                contents.AsSpan(TrustBackupEnvelope.SignedHeaderBytes, length))));
+        Assert.Equal(Field("recoveryPayloadHash"), recoveryHash);
     }
 
     [Fact]

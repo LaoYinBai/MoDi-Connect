@@ -182,13 +182,30 @@ class CandidateRecordReaderTest {
                 assertThrows(IllegalStateException::class.java) { owner.registerRecoveryKey(key, invalid) }
                 assertEquals(1L, owner.registerRecoveryKey(key, proof).revision)
                 assertThrows(IllegalStateException::class.java) { owner.registerRecoveryKey(key, proof) }
+                val backupKey = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
+                val backup = owner.sealRecoveryKeyBackup(backupKey, seed, HostIdentityCrypto::publicKey)
+                val wrongSeed = seed.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+                assertThrows(IllegalStateException::class.java) { owner.sealRecoveryKeyBackup(backupKey, wrongSeed, HostIdentityCrypto::publicKey) }
+                wrongSeed.fill(0)
+                assertThrows(IOException::class.java) { owner.openTrustConfigurationBackup(backup, backupKey) }
                 val hex = HexFormat.of()
                 val localPeer = owner.getSnapshot().localPeer
                 val peerKey = protectedIdentity(File(profile, "new-device")).initialize()
                 val admission = StoredAdmission("01".repeat(16), "02".repeat(16), localPeer,
                     hex.formatHex(HostIdentityCrypto.initialPeerId(peerKey)), 1, hex.formatHex(peerKey),
                     "03".repeat(32), "04".repeat(32), "05".repeat(16), 1, "f".repeat(16), "06".repeat(32), false)
-                val recoveryProof = HostIdentityCrypto.sign(seed, owner.getRecoveryEnrollmentMessage(admission))
+                val recoveryProof = owner.useRecoveryKeyBackupForAdmission(backup, backupKey, admission,
+                    HostIdentityCrypto::publicKey, HostIdentityCrypto::sign)
+                assertTrue(HostIdentityCrypto.verify(key, owner.getRecoveryEnrollmentMessage(admission), recoveryProof))
+                val wrongKey = backupKey.copyOf().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+                assertThrows(java.security.GeneralSecurityException::class.java) {
+                    owner.useRecoveryKeyBackupForAdmission(backup, wrongKey, admission, HostIdentityCrypto::publicKey, HostIdentityCrypto::sign)
+                }
+                wrongKey.fill(0)
+                val configurationOnly = owner.sealTrustConfigurationBackup(backupKey)
+                assertThrows(IOException::class.java) {
+                    owner.useRecoveryKeyBackupForAdmission(configurationOnly, backupKey, admission, HostIdentityCrypto::publicKey, HostIdentityCrypto::sign)
+                }
                 assertThrows(IllegalStateException::class.java) {
                     owner.stageRecoveredDomainAdmission(admission.copy(permissionDigest = "07".repeat(32)), recoveryProof)
                 }
@@ -201,6 +218,10 @@ class CandidateRecordReaderTest {
                 owner.confirmLongTermAdmission(accepted)
                 assertTrue(owner.isCurrentConfirmedAdmission(accepted))
                 owner.revokeRecoveryKey(1)
+                assertThrows(IllegalStateException::class.java) {
+                    owner.useRecoveryKeyBackupForAdmission(backup, backupKey, admission, HostIdentityCrypto::publicKey, HostIdentityCrypto::sign)
+                }
+                backupKey.fill(0)
                 assertThrows(IllegalStateException::class.java) { owner.confirmLongTermAdmission(staged) }
                 assertThrows(IllegalStateException::class.java) { owner.stageRecoveredDomainAdmission(admission, recoveryProof) }
                 assertTrue(owner.isCurrentConfirmedAdmission(accepted))

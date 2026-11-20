@@ -29,6 +29,16 @@ class TrustEnrollmentVectorTest {
         assertEquals(3L, snapshot.grants.single().revision)
         assertEquals("33".repeat(32), snapshot.revokedPeers.single())
         assertThrows(IOException::class.java) { TrustConfigurationBackup.open(bytes("invalidSignature"), bytes("key"), root, ::verify) }
+        fun verifyRecovery(key: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
+            assertArrayEquals(bytes("publicKey"), key)
+            assertEquals(field("recoveryRootMessageHash"), hex.formatHex(MessageDigest.getInstance("SHA-256").digest(message)))
+            return signature.contentEquals(bytes("recoveryRootSignature"))
+        }
+        val recoveryHash = TrustBackupEnvelope.open(TrustBackupKind.Recovery, bytes("recoveryCapsule"), bytes("key"), root,
+            ::verifyRecovery) { payload ->
+            hex.formatHex(MessageDigest.getInstance("SHA-256").apply { update(payload) }.digest())
+        }
+        assertEquals(field("recoveryPayloadHash"), recoveryHash)
     }
 
     @Test fun domainAndDelegatedEnrollmentMatchSharedTranscripts() {
