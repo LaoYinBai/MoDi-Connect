@@ -488,6 +488,15 @@ class CandidateRecordReaderTest {
             putShort(1); putShort(public.size.toShort()); put(public)
             put(qrId); put(ByteArray(32) { 6 }); putLong(qrExpiry); put(1); put(0)
         } else null
+        if (qrMaterial != null) {
+            val carrier = qrMaterial.copyOfRange(Long.SIZE_BYTES, qrMaterial.size)
+            val presentation = "modi://pair/1/" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(carrier)
+            val preview = ProtocolSession.inspectInvitationPresentation(presentation, qrWall, qrExpiry - qrWall)
+            assertEquals(right.getSnapshot().localPeer, hex.formatHex(preview.targetPeer()))
+            assertArrayEquals(rightIdentity.readPublicKey(), preview.identityKey())
+            assertArrayEquals(qrId, preview.invitationId())
+            assertEquals(qrExpiry, preview.expiresUnixSeconds)
+        }
         class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?, private val store: NextCoreStateStore,
             private val identityOwner: ProtectedLocalIdentity, private val domainRoot: ProtectedLocalIdentity? = null) {
             val keyReference = byteArrayOf(id, 1)

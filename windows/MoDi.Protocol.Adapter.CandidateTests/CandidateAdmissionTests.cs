@@ -60,6 +60,12 @@ public sealed partial class CandidateRecordReaderTests
             using var b = OpenBound(right, rightIdentity);
             var material = new CandidateQrMaterial(a.GetSnapshot().LocalPeer, b.GetSnapshot().LocalPeer,
                 rightIdentity.ReadPublicKey());
+            var preview = Candidate.ProtocolSession.InspectInvitationPresentation(
+                material.EncodePresentation(), CandidateQrMaterial.Now, 100);
+            Assert.Equal(b.GetSnapshot().LocalPeer, Convert.ToHexStringLower(preview.TargetPeer.Span));
+            Assert.Equal(rightIdentity.ReadPublicKey(), preview.IdentityKey.ToArray());
+            Assert.Equal(material.InvitationId, preview.InvitationId.ToArray());
+            Assert.Equal((ulong)CandidateQrMaterial.Expires, preview.ExpiresUnixSeconds);
             await DriveAdmissionAsync(a, b, leftIdentity, rightIdentity, qr: material);
             Assert.False(File.Exists(Path.Combine(left, "nextcore2", "qr-consumption.bin")));
             Assert.True(File.Exists(Path.Combine(right, "nextcore2", "qr-consumption.bin")));
@@ -262,6 +268,9 @@ public sealed partial class CandidateRecordReaderTests
         internal const long Now = 1_900, Expires = 2_000;
         internal byte[] InvitationId { get; } = Enumerable.Repeat((byte)5, 16).ToArray();
         internal string ExpectedPeer(byte role) => role == 0 ? responder : initiator;
+
+        internal string EncodePresentation() => "modi://pair/1/" +
+            Convert.ToBase64String(EncodeMaterial().AsSpan(sizeof(long))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
         internal byte[] EncodeMaterial() => AdmissionPeer.Encode(writer =>
         {
