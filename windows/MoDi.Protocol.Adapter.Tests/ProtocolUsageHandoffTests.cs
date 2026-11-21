@@ -36,6 +36,25 @@ public sealed class ProtocolUsageHandoffTests
     }
 
     [Fact]
+    public async Task Native_cleanup_can_retry_a_failed_final_release_without_reopening_the_usage()
+    {
+        var firstRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int releases = 0;
+        var use = new ProtocolUsageHandoff((_, _) => throw new InvalidOperationException());
+        await use.TransferAsync((_, _) => throw new InvalidOperationException(),
+            _ => ++releases == 1 ? firstRelease.Task : Task.CompletedTask, default);
+        var first = use.ReleaseAsync();
+        var duplicate = use.ReleaseAsync();
+        Assert.Same(first, duplicate);
+        firstRelease.SetException(new IOException("Synthetic release failure"));
+        await Assert.ThrowsAsync<IOException>(() => first);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => use.SendAsync(new byte[] { 1 }, default));
+        await use.ReleaseAsync();
+        await use.ReleaseAsync();
+        Assert.Equal(2, releases);
+    }
+
+    [Fact]
     public async Task Handoff_waits_for_the_provisional_write_before_using_the_new_owner()
     {
         var releaseWrite = new TaskCompletionSource<TransportSendReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);

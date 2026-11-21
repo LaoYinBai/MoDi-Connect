@@ -61,6 +61,8 @@ internal sealed class ProtocolUsageHandoff(
         lock (_gate)
         {
             _released = true;
+            if (_releasing is { IsFaulted: true } or { IsCanceled: true })
+                _releasing = null;
             var drain = _drained?.Task ?? Task.CompletedTask;
             var release = _release;
             return _releasing ??= Task.Run(async () =>

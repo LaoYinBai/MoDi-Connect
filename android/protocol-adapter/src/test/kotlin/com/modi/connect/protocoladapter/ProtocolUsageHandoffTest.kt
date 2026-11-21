@@ -7,8 +7,26 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.IOException
 
 class ProtocolUsageHandoffTest {
+    @Test fun nativeCleanupCanRetryAFailedFinalReleaseWithoutReopeningTheUsage() = runBlocking {
+        val firstRelease = CompletableDeferred<Unit>()
+        var releases = 0
+        val use = ProtocolUsageHandoff { error("Unexpected provisional write") }
+        use.transfer({ error("Unexpected bound write") }, { if (++releases == 1) firstRelease.await() })
+        val first = async(start = CoroutineStart.UNDISPATCHED) { runCatching { use.release() } }
+        val duplicate = async(start = CoroutineStart.UNDISPATCHED) { runCatching { use.release() } }
+        assertEquals(1, releases)
+        firstRelease.completeExceptionally(IOException("Synthetic release failure"))
+        assertTrue(first.await().exceptionOrNull() is IOException)
+        assertTrue(duplicate.await().exceptionOrNull() is IOException)
+        assertTrue(runCatching { use.send(byteArrayOf(1)) }.exceptionOrNull() is IllegalStateException)
+        use.release()
+        use.release()
+        assertEquals(2, releases)
+    }
+
     @Test fun transferWaitsForProvisionalWriteAndReleasesOnlyTheFinalUsage() = runBlocking {
         val writeReceipt = CompletableDeferred<TransportSendReceipt>()
         var finalWrites = 0

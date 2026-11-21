@@ -57,7 +57,7 @@ internal class ProtocolUsageHandoff(provisional: suspend (ByteArray) -> Transpor
         val cleanup: (suspend () -> Unit)?
         synchronized(gate) {
             released = true
-            existing = releasing
+            existing = releasing?.takeUnless { it.isCancelled }
             completion = existing ?: CompletableDeferred<Unit>().also { releasing = it }
             wait = drained
             cleanup = release
