@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.IO.Compression;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MoDi.App.Contracts.Transports;
@@ -124,10 +125,13 @@ public sealed partial class CandidateRecordReaderTests
         Assert.Equal(1, metadata.GetProperty("abiVersion").GetInt32());
         Assert.False(metadata.GetProperty("sourceTreeDirty").GetBoolean());
         Assert.False(metadata.GetProperty("releaseApproved").GetBoolean());
-        string packageName = $"MoDi.Protocol.{metadata.GetProperty("artifactVersion").GetString()}.nupkg";
+        Assert.False(metadata.GetProperty("wireAvailable").GetBoolean());
+        var version = metadata.GetProperty("artifactVersion").GetString();
+        var files = metadata.GetProperty("files");
+        string packageName = $"MoDi.Protocol.{version}.nupkg";
         foreach (var file in new[] { packageName, "modi_protocol.dll", "lifecycle.json" })
         {
-            var expected = metadata.GetProperty("files").EnumerateArray()
+            var expected = files.EnumerateArray()
                 .Single(entry => entry.GetProperty("file").GetString() == file);
             using var input = File.OpenRead(Path.Combine(candidate, file));
             Assert.Equal(expected.GetProperty("bytes").GetInt64(), input.Length);
@@ -136,11 +140,17 @@ public sealed partial class CandidateRecordReaderTests
         using var package = ZipFile.OpenRead(Path.Combine(candidate, packageName));
         var managedEntry = package.Entries.Single(entry => entry.FullName == "lib/net10.0/MoDi.Protocol.dll");
         using var packagedManaged = managedEntry.Open();
-        using var loadedManaged = File.OpenRead(typeof(Candidate.ProtocolSession).Assembly.Location);
+        var binding = typeof(Candidate.ProtocolSession).Assembly;
+        using var loadedManaged = File.OpenRead(binding.Location);
         Assert.Equal(managedEntry.Length, loadedManaged.Length);
         Assert.Equal(Convert.ToHexString(SHA256.HashData(packagedManaged)),
             Convert.ToHexString(SHA256.HashData(loadedManaged)));
-        NativeLibrary.SetDllImportResolver(typeof(Candidate.ProtocolSession).Assembly,
+        Assert.Equal(version, binding.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+        var identity = binding.GetCustomAttributes<AssemblyMetadataAttribute>().ToDictionary(item => item.Key, item => item.Value);
+        Assert.Equal(metadata.GetProperty("sourceCommit").GetString(), identity["MoDiProtocolCommit"]);
+        Assert.Equal(files.EnumerateArray().Single(entry => entry.GetProperty("file").GetString() == "lifecycle.json")
+            .GetProperty("sha256").GetString(), identity["MoDiProtocolVectorSha256"]);
+        NativeLibrary.SetDllImportResolver(binding,
             (name, _, _) => name == "modi_protocol" ? NativeLibrary.Load(Path.Combine(candidate, "modi_protocol.dll")) : IntPtr.Zero);
         return true;
     }

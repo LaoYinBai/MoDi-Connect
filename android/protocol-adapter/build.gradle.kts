@@ -1,4 +1,5 @@
 import java.security.MessageDigest
+import java.util.jar.JarFile
 
 plugins { id("org.jetbrains.kotlin.jvm"); `java-library` }
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -64,13 +65,23 @@ providers.gradleProperty("modiProtocolCandidateRoot").orNull?.let { path ->
         doLast {
             val metadata = groovy.json.JsonSlurper().parse(manifest) as Map<*, *>
             check(metadata["apiVersion"] == 1 && metadata["abiVersion"] == 1 &&
-                metadata["sourceTreeDirty"] == false && metadata["releaseApproved"] == false)
+                metadata["sourceTreeDirty"] == false && metadata["releaseApproved"] == false && metadata["wireAvailable"] == false)
             val entries = (metadata["files"] as List<*>).map { it as Map<*, *> }
             (listOf(vector, jar) + native).forEach { file ->
                 val expected = entries.single { it["file"] == file.name }
                 val digest = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
                 check(file.length() == (expected["bytes"] as Number).toLong() &&
                     digest.equals(expected["sha256"] as String, ignoreCase = true)) { "Candidate identity mismatch: ${file.name}" }
+            }
+            JarFile(jar).use { archive ->
+                val attributes = checkNotNull(archive.manifest) { "Missing candidate JVM package identity" }.mainAttributes
+                val vectorHash = entries.single { it["file"] == vector.name }["sha256"]
+                check(attributes.getValue("Implementation-Version") == metadata["artifactVersion"] &&
+                    attributes.getValue("MoDi-Protocol-Commit") == metadata["sourceCommit"] &&
+                    attributes.getValue("MoDi-Protocol-Source-Tree") == "clean" &&
+                    attributes.getValue("MoDi-Protocol-Vector-SHA256") == vectorHash) {
+                    "Candidate JVM package identity differs from the manifest"
+                }
             }
         }
     }
