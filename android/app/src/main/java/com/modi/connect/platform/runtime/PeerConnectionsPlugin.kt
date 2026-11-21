@@ -47,7 +47,7 @@ internal class PeerConnectionsPlugin(private val product: () -> NextCoreProductC
     override suspend fun connectInvitation(presentation: String, selected: ProtocolInvitationEndpoint) = owned { owner ->
         val core = product(); val confirmation = core.connectionControl.confirmInvitation(owner, presentation, selected)
         try {
-            val session = core.connectionControl.connect(owner, confirmation)
+            val session = core.connectionControl.connectInvitation(owner, confirmation, presentation)
             session.getLongTermPeer()?.let { core.peers.rememberPeer(it, null) }
             session.getSnapshot()
         }

@@ -18,9 +18,9 @@ internal fun requireAdmission(protocol: IProtocolControl?): IProtocolAdmissionCo
 /** Owns wire on entry; no topology before verified identity. Drain provisional I/O before closing failed attempts. */
 internal suspend fun admitConnection(localPeer: PeerId, protocol: IProtocolControl?, pool: ConnectionLeasePool,
     lifecycle: CoreSessionLifecycle?, wire: ITransportConnection, expectedPeer: PeerId?, generation: ExecutionGeneration,
-    incoming: Boolean): ProtocolSessionOwner {
+    incoming: Boolean, invitationPresentation: String? = null): ProtocolSessionOwner {
     val binding = ProtocolAdmissionBinding(localPeer, expectedPeer, wire.id, generation, incoming)
-    val usage = ProtocolAdmissionUsage(wire, binding)
+    val usage = ProtocolAdmissionUsage(wire, binding, invitationPresentation)
     var admission: IProtocolAdmissionLease? = null; var registered: ConnectionLeasePool.ConnectionOwner? = null
     var opened: ProtocolSessionOwner? = null
     try {

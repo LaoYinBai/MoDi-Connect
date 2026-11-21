@@ -105,6 +105,25 @@ class ConfirmedConnectionTest {
         assertEquals(0, f.probe.connects); assertTrue(f.sessionControl.getProtocolSessions().isEmpty())
         f.protocol.expired = true; assertTrue(runCatching { f.control.readInvitation(f.caller, "opaque") }.isFailure); f.host.shutdown()
     } }
+    @Test fun `confirmed invitation reaches only its provisional protocol owner`() = runBlocking { withTimeout(5000) {
+        val f = Fixture()
+        f.host.initialize()
+        f.protocol.invitations = true
+        val parsed = f.control.readInvitation(f.caller, "opaque")
+        val id = f.control.confirmInvitation(f.caller, "opaque", parsed.endpoints.single())
+        assertTrue(runCatching { f.control.connect(f.caller, id) }.exceptionOrNull() is ServiceAccessException)
+        assertTrue(runCatching { f.control.connectInvitation(f.caller, id, "other") }.exceptionOrNull() is ServiceAccessException)
+        assertEquals(0, f.probe.connects)
+        var owner: IProtocolInvitationAdmissionUsage? = null
+        f.protocol.runAdmission = { usage ->
+            owner = usage as IProtocolInvitationAdmissionUsage
+            assertEquals("opaque", owner!!.getInvitationPresentation())
+        }
+        f.control.connectInvitation(f.caller, id, "opaque")
+        assertEquals(1, f.probe.connects)
+        assertNull(checkNotNull(owner).getInvitationPresentation())
+        f.host.shutdown()
+    } }
     @Test fun `incompatible protocol feature contract cannot parse or connect`() = runBlocking { withTimeout(5000) {
         val f = Fixture(); f.host.initialize(); f.protocol.invitations = true; f.protocol.contractVersion = "2.0.0"
         val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)

@@ -17,6 +17,10 @@ interface IProtocolAdmissionUsage : IHostControl {
     suspend fun send(bytes: ByteArray): TransportSendReceipt
     fun receive(): Flow<ByteArray>
 }
+/** The confirmed invitation is available only during its provisional admission. */
+interface IProtocolInvitationAdmissionUsage : IProtocolAdmissionUsage {
+    fun getInvitationPresentation(): String?
+}
 /** Optional approved-binary native profile; never resolved as a public plugin service. */
 interface IProtocolAdmissionControl : IHostControl {
     suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease

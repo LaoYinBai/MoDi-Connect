@@ -633,6 +633,8 @@ com.modi.connect.core.protocols.IProtocolControl
   public abstract boolean com.modi.connect.core.protocols.IProtocolControl.isCurrentAuthenticated(com.modi.connect.core.protocols.ProtocolSessionBinding)
   public abstract com.modi.connect.core.protocols.ProtocolAvailability com.modi.connect.core.protocols.IProtocolControl.getSnapshot()
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolControl.openSession(com.modi.connect.core.protocols.ProtocolSessionBinding,com.modi.connect.core.protocols.IProtocolConnectionUsage,kotlin.coroutines.Continuation<? super com.modi.connect.core.protocols.IProtocolSessionLease>)
+com.modi.connect.core.protocols.IProtocolInvitationAdmissionUsage
+  public abstract java.lang.String com.modi.connect.core.protocols.IProtocolInvitationAdmissionUsage.getInvitationPresentation()
 com.modi.connect.core.protocols.IProtocolLocalCapabilities
   public abstract com.modi.connect.core.protocols.ProtocolSessionBinding com.modi.connect.core.protocols.IProtocolLocalCapabilities.getBinding()
   public abstract java.lang.Object com.modi.connect.core.protocols.IProtocolLocalCapabilities.updateLocalCapabilities(java.util.List<com.modi.connect.core.plugins.ProvidedService>,kotlin.coroutines.Continuation<? super kotlin.Unit>)

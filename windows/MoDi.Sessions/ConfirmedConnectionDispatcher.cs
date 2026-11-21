@@ -27,8 +27,9 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
         return target;
     }
     public Task<ProtocolSessionOwner> ConnectAsync(PluginInstanceId caller, Guid confirmation, CancellationToken token) =>
-        ConnectCoreAsync(caller, () => Require(caller, confirmation), ConnectionIntent.ExplicitTarget, token);
-    private async Task<ProtocolSessionOwner> ConnectCoreAsync(PluginInstanceId caller, Func<ConfirmedPeerTarget> authorize, ConnectionIntent intent, CancellationToken token)
+        ConnectCoreAsync(caller, () => RequireExplicitTarget(caller, confirmation, null), ConnectionIntent.ExplicitTarget, token);
+    private async Task<ProtocolSessionOwner> ConnectCoreAsync(PluginInstanceId caller, Func<ConfirmedPeerTarget> authorize, ConnectionIntent intent, CancellationToken token,
+        string? invitationPresentation = null)
     {
         token.ThrowIfCancellationRequested(); var target = authorize(); var confirmation = target.ConfirmationId;
         var status = protocol.GetSnapshot();
@@ -61,7 +62,8 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
                         opened = await sessions.OpenRegisteredConnectionAsync(registered, peer, linked.Token).ConfigureAwait(false);
                     } else {
                         var admissionWire = wire; wire = null; // Admission now owns failed-attempt cleanup.
-                        opened = await sessions.AdmitConnectionAsync(admissionWire, target.ExpectedPeer, attemptGeneration, false, linked.Token).ConfigureAwait(false);
+                        opened = await sessions.AdmitConnectionAsync(admissionWire, target.ExpectedPeer, attemptGeneration, false,
+                            linked.Token, invitationPresentation).ConfigureAwait(false);
                     }
                     linked.Token.ThrowIfCancellationRequested();
                     if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
@@ -96,7 +98,7 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
     }
     public async Task ReleaseAsync(CancellationToken token)
     {
-        IChildResourceScope[] calls; lock (_gate) { _closing = true; _retained.Clear(); _connected.Clear(); calls = _pending.Values.ToArray(); }
+        IChildResourceScope[] calls; lock (_gate) { _closing = true; _retained.Clear(); _connected.Clear(); _confirmedInvitations.Clear(); calls = _pending.Values.ToArray(); }
         var cleanup = Task.WhenAll(calls.Select(call => call.DisposeAsync().AsTask()));
         if (token.CanBeCanceled) await cleanup.WaitAsync(token).ConfigureAwait(false); else await cleanup.ConfigureAwait(false);
     }

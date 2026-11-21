@@ -786,6 +786,8 @@ MoDi.App.Contracts.Protocols.IProtocolControl
   Method Boolean IsCurrentAuthenticated(MoDi.App.Contracts.Protocols.ProtocolSessionBinding)
   Method MoDi.App.Contracts.Protocols.ProtocolAvailability GetSnapshot()
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.IProtocolSessionLease] OpenSessionAsync(MoDi.App.Contracts.Protocols.ProtocolSessionBinding, MoDi.App.Contracts.Protocols.IProtocolConnectionUsage, System.Threading.CancellationToken)
+MoDi.App.Contracts.Protocols.IProtocolInvitationAdmissionUsage
+  Method System.String GetInvitationPresentation()
 MoDi.App.Contracts.Protocols.IProtocolLocalCapabilities
   Method MoDi.App.Contracts.Protocols.ProtocolSessionBinding get_Binding()
   Method System.Threading.Tasks.Task UpdateLocalCapabilitiesAsync(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService], System.Threading.CancellationToken)

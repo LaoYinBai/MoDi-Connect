@@ -57,7 +57,7 @@ internal sealed class PeerConnectionsPlugin(Func<NextCoreProductComposition> pro
     public Task<ProtocolSessionSnapshot> ConnectInvitationAsync(string presentation, ProtocolInvitationEndpoint selected, CancellationToken token) => Owned(async owned => {
         var core = product(); var confirmation = await core.ConnectionControl.ConfirmInvitationAsync(_caller, presentation, selected, owned).ConfigureAwait(false);
         try {
-            var session = await core.ConnectionControl.ConnectAsync(_caller, confirmation, owned).ConfigureAwait(false);
+            var session = await core.ConnectionControl.ConnectInvitationAsync(_caller, confirmation, presentation, owned).ConfigureAwait(false);
             if (session.GetLongTermPeer() is { } peer) core.Peers.RememberPeer(peer, null);
             return session.GetSnapshot();
         } finally { core.Peers.ClearTarget(_caller, confirmation); }

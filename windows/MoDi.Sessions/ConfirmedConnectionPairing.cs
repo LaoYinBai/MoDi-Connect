@@ -1,11 +1,16 @@
 using System.Text;
+using System.Security.Cryptography;
 using MoDi.App.Contracts.Connectivity;
+using MoDi.App.Contracts.Peers;
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
+using MoDi.App.Contracts.Transports;
 
 namespace MoDi.Sessions;
 public sealed partial class ConfirmedConnectionDispatcher
 {
+    private readonly Dictionary<Guid, byte[]> _confirmedInvitations = [];
+
     private IProtocolPairingControl RequirePairing(PluginInstanceId caller)
     {
         lock (_gate) if (_closing || _resources == null) throw new ServiceAccessException(PluginFailureCode.Unavailable);
@@ -53,7 +58,49 @@ public sealed partial class ConfirmedConnectionDispatcher
         var target = await ReadInvitationAsync(caller, presentation, token).ConfigureAwait(false);
         if (!target.Endpoints.Contains(selected)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         RequirePairing(caller); token.ThrowIfCancellationRequested();
-        return (confirmInvitation ?? throw new ServiceAccessException(PluginFailureCode.Unavailable))(caller, target.ExpectedPeer, selected, target.ExpiresAt);
+        var digest = InvitationDigest(presentation);
+        lock (_gate)
+        {
+            if (_closing) throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            var current = peers.GetSnapshot().Targets.Select(item => item.ConfirmationId).ToHashSet();
+            foreach (var stale in _confirmedInvitations.Keys.Where(id => !current.Contains(id)).ToArray()) _confirmedInvitations.Remove(stale);
+            if (_confirmedInvitations.Count >= 128) throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            Guid id = (confirmInvitation ?? throw new ServiceAccessException(PluginFailureCode.Unavailable))(caller, target.ExpectedPeer, selected, target.ExpiresAt);
+            _confirmedInvitations.Add(id, digest);
+            return id;
+        }
+    }
+
+    private static byte[] InvitationDigest(string presentation)
+    {
+        var utf8 = new UTF8Encoding(false, true);
+        if (presentation.Length > 65536 || utf8.GetByteCount(presentation) > 65536)
+            throw new ArgumentException("Invitation presentation exceeds its budget");
+        byte[] bytes = utf8.GetBytes(presentation);
+        try { return SHA256.HashData(bytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    public Task<ProtocolSessionOwner> ConnectInvitationAsync(PluginInstanceId caller, Guid confirmation,
+        string presentation, CancellationToken token)
+    {
+        RequirePairing(caller);
+        var digest = InvitationDigest(presentation);
+        return ConnectCoreAsync(caller, () => RequireExplicitTarget(caller, confirmation, digest),
+            ConnectionIntent.ExplicitTarget, token, presentation);
+    }
+
+    private ConfirmedPeerTarget RequireExplicitTarget(PluginInstanceId caller, Guid id, byte[]? digest)
+    {
+        lock (_gate)
+        {
+            if (_closing) throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            var target = Require(caller, id);
+            var isInvitation = _confirmedInvitations.TryGetValue(id, out var captured);
+            if (isInvitation != (digest is not null) || (digest is not null && !CryptographicOperations.FixedTimeEquals(captured!, digest)))
+                throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+            return target;
+        }
     }
     public async Task<OwnedInvitation> CreateInvitationAsync(PluginInstanceId caller, PeerId localPeer,
         IReadOnlyList<ProtocolInvitationEndpoint> endpoints, CancellationToken token)

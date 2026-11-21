@@ -10,11 +10,15 @@ public sealed partial class SessionDirectoryPlugin
     public PeerId LocalPeer => sessions.LocalPeer;
     /// <summary>Native authorized dispatcher only. Protocol proves identity before any two-party topology is allocated.
     /// Takes wire ownership on entry. Failed admission drains provisional I/O before releasing it.</summary>
-    public async Task<ProtocolSessionOwner> AdmitConnectionAsync(ITransportConnection wire, PeerId? expectedPeer,
-        ExecutionGeneration generation, bool incoming, CancellationToken token)
+    public Task<ProtocolSessionOwner> AdmitConnectionAsync(ITransportConnection wire, PeerId? expectedPeer,
+        ExecutionGeneration generation, bool incoming, CancellationToken token) =>
+        AdmitConnectionAsync(wire, expectedPeer, generation, incoming, token, null);
+
+    internal async Task<ProtocolSessionOwner> AdmitConnectionAsync(ITransportConnection wire, PeerId? expectedPeer,
+        ExecutionGeneration generation, bool incoming, CancellationToken token, string? invitationPresentation)
     {
         var binding = new ProtocolAdmissionBinding(LocalPeer, expectedPeer, wire.Id, generation, incoming);
-        var usage = new ProtocolAdmissionUsage(wire, binding);
+        var usage = new ProtocolAdmissionUsage(wire, binding, invitationPresentation);
         IProtocolAdmissionLease? admission = null; ConnectionLeasePool.ConnectionOwner? registered = null;
         ProtocolSessionOwner? opened = null;
         try {

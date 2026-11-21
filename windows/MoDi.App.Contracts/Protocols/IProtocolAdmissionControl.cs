@@ -20,6 +20,12 @@ public interface IProtocolAdmissionUsage : IHostControl
     IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken cancellationToken);
 }
 
+/// <summary>The confirmed invitation is available only during its provisional admission.</summary>
+public interface IProtocolInvitationAdmissionUsage : IProtocolAdmissionUsage
+{
+    string? GetInvitationPresentation();
+}
+
 /// <summary>Optional approved-binary native profile, not exposed through plugin service resolution.
 /// Admit returns only authenticated identity evidence for this exact attempt, not a peer claim or discovery result.</summary>
 public interface IProtocolAdmissionControl : IHostControl

@@ -7,6 +7,7 @@ import com.modi.connect.core.transports.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import java.util.UUID
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 
 /** Native-only dispatch. Claims/endpoints are not authenticated identity; passive discovery never calls connect. */
@@ -15,6 +16,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     private val confirmInvitation: ((PluginInstanceId, com.modi.connect.core.connectivity.PeerId, ProtocolInvitationEndpoint, java.time.Instant) -> UUID)? = null,
     private val isCurrentCaller: (PluginInstanceId) -> Boolean) : IPlugin {
     private val gate = Any(); private val pending = mutableMapOf<UUID, IChildResourceScope>()
+    private val confirmedInvitations = mutableMapOf<UUID, ByteArray>()
     private var pairing: ProtocolPairingConsumer? = null
     private var resources: IResourceScope? = null; private var closing = false; private val generation = AtomicLong()
     companion object {
@@ -28,8 +30,10 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         if (target == null) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         return target
     }
-    suspend fun connect(caller: PluginInstanceId, confirmation: UUID): ProtocolSessionOwner = connectCore(caller, { require(caller, confirmation) }, ConnectionIntent.ExplicitTarget)
-    private suspend fun connectCore(caller: PluginInstanceId, authorize: () -> ConfirmedPeerTarget, intent: ConnectionIntent): ProtocolSessionOwner {
+    suspend fun connect(caller: PluginInstanceId, confirmation: UUID): ProtocolSessionOwner =
+        connectCore(caller, { requireExplicitTarget(caller, confirmation, null) }, ConnectionIntent.ExplicitTarget)
+    private suspend fun connectCore(caller: PluginInstanceId, authorize: () -> ConfirmedPeerTarget, intent: ConnectionIntent,
+        invitationPresentation: String? = null): ProtocolSessionOwner {
         currentCoroutineContext().ensureActive(); val target = authorize(); val confirmation = target.confirmationId; val expectedPeer = target.expectedPeer; val status = protocol.getSnapshot()
         if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
             throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
@@ -56,7 +60,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
                     } else {
                         val admissionWire = wire
                         wire = null // Admission now owns failed-attempt cleanup.
-                        opened = sessions.admitConnection(admissionWire, expectedPeer, attemptGeneration, false)
+                        opened = sessions.admitConnection(admissionWire, expectedPeer, attemptGeneration, false, invitationPresentation)
                     }
                     currentCoroutineContext().ensureActive()
                     if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
@@ -130,7 +134,37 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         val target = readInvitation(caller, presentation)
         if (selected !in target.endpoints || !isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         currentCoroutineContext().ensureActive()
-        return (confirmInvitation ?: throw ServiceAccessException(PluginFailureCode.Unavailable))(caller, target.expectedPeer, selected, target.expiresAt)
+        val digest = invitationDigest(presentation)
+        return synchronized(gate) {
+            if (closing) throw ServiceAccessException(PluginFailureCode.Unavailable)
+            val current = peers.getSnapshot().targets.map { it.confirmationId }.toSet()
+            confirmedInvitations.keys.retainAll(current)
+            if (confirmedInvitations.size >= 128) throw ServiceAccessException(PluginFailureCode.Unavailable)
+            val id = (confirmInvitation ?: throw ServiceAccessException(PluginFailureCode.Unavailable))(caller, target.expectedPeer, selected, target.expiresAt)
+            confirmedInvitations[id] = digest
+            id
+        }
+    }
+    private fun invitationDigest(presentation: String): ByteArray {
+        require(presentation.length <= 65536)
+        val bytes = presentation.encodeToByteArray(throwOnInvalidSequence = true)
+        try {
+            require(bytes.size <= 65536)
+            return MessageDigest.getInstance("SHA-256").digest(bytes)
+        } finally { bytes.fill(0) }
+    }
+    suspend fun connectInvitation(caller: PluginInstanceId, confirmation: UUID, presentation: String): ProtocolSessionOwner {
+        (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).checkAvailable(caller)
+        val digest = invitationDigest(presentation)
+        return connectCore(caller, { requireExplicitTarget(caller, confirmation, digest) }, ConnectionIntent.ExplicitTarget, presentation)
+    }
+    private fun requireExplicitTarget(caller: PluginInstanceId, id: UUID, digest: ByteArray?): ConfirmedPeerTarget = synchronized(gate) {
+        if (closing) throw ServiceAccessException(PluginFailureCode.Unavailable)
+        val target = require(caller, id)
+        val captured = confirmedInvitations[id]
+        if (if (digest == null) captured != null else captured == null || !MessageDigest.isEqual(captured, digest))
+            throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        target
     }
     suspend fun createInvitation(caller: PluginInstanceId, localPeer: com.modi.connect.core.connectivity.PeerId,
         endpoints: List<ProtocolInvitationEndpoint>): OwnedInvitation =
@@ -179,7 +213,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         }
     }
     override suspend fun release() {
-        val calls = synchronized(gate) { closing = true; retainedTargets.clear(); connected.clear(); pending.values.toList() }
+        val calls = synchronized(gate) { closing = true; retainedTargets.clear(); connected.clear(); confirmedInvitations.clear(); pending.values.toList() }
         val errors = mutableListOf<Throwable>()
         for (call in calls) try { call.release() } catch (error: Throwable) { errors.add(error) }
         if (errors.isNotEmpty()) throw CoreSessionCleanupException(errors)

@@ -210,6 +210,28 @@ public sealed class ConfirmedConnectionTests
         await f.Host.ShutdownAsync(default);
     }
     [Fact]
+    public async Task Confirmed_invitation_reaches_only_its_provisional_protocol_owner()
+    {
+        var f = new Fixture();
+        await f.Host.InitializeAsync();
+        f.Protocol.Invitations = true;
+        var parsed = await f.Control.ReadInvitationAsync(f.Caller, "opaque", default);
+        var id = await f.Control.ConfirmInvitationAsync(f.Caller, "opaque", parsed.Endpoints.Single(), default);
+        await Assert.ThrowsAsync<ServiceAccessException>(() => f.Control.ConnectAsync(f.Caller, id, default));
+        await Assert.ThrowsAsync<ServiceAccessException>(() => f.Control.ConnectInvitationAsync(f.Caller, id, "other", default));
+        Assert.Equal(0, f.Probe.Connects);
+        IProtocolInvitationAdmissionUsage? owner = null;
+        f.Protocol.RunAdmission = usage => {
+            owner = Assert.IsAssignableFrom<IProtocolInvitationAdmissionUsage>(usage);
+            Assert.Equal("opaque", owner.GetInvitationPresentation());
+            return Task.CompletedTask;
+        };
+        await f.Control.ConnectInvitationAsync(f.Caller, id, "opaque", default);
+        Assert.Equal(1, f.Probe.Connects);
+        Assert.Null(Assert.IsAssignableFrom<IProtocolInvitationAdmissionUsage>(owner).GetInvitationPresentation());
+        await f.Host.ShutdownAsync(default);
+    }
+    [Fact]
     public async Task Incompatible_protocol_feature_contracts_are_refused_before_parsing_or_connecting()
     {
         var f = new Fixture(); await f.Host.InitializeAsync(); f.Protocol.Invitations = true; f.Protocol.ContractVersion = "2.0.0";

@@ -153,7 +153,11 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
             }
             val target = confirmation
             current = if (target != null) {
-                try { core().connectionControl.connect(checkNotNull(owner), target) }
+                try {
+                    val invite = selectedInvitation
+                    if (invite == null) core().connectionControl.connect(checkNotNull(owner), target)
+                    else core().connectionControl.connectInvitation(checkNotNull(owner), target, invite.first)
+                }
                 finally { core().peers.clearTarget(checkNotNull(owner), target); if (confirmation == target) confirmation = null }
             } else retained?.let { core().connectionControl.connectRetained(checkNotNull(owner), it) }
                 ?: error("请明确选择目标设备或扫描连接邀请")

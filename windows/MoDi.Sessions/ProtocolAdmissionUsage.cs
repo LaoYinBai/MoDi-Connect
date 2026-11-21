@@ -5,7 +5,8 @@ using MoDi.App.Contracts.Transports;
 namespace MoDi.Sessions;
 
 /// <summary>Provisional single reader/serialized writer; no synthetic Peer or Session. Never closes the wire.</summary>
-internal sealed class ProtocolAdmissionUsage(ITransportConnection wire, ProtocolAdmissionBinding binding) : IProtocolAdmissionUsage
+internal sealed class ProtocolAdmissionUsage(ITransportConnection wire, ProtocolAdmissionBinding binding,
+    string? invitationPresentation = null) : IProtocolInvitationAdmissionUsage
 {
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
@@ -16,6 +17,7 @@ internal sealed class ProtocolAdmissionUsage(ITransportConnection wire, Protocol
     public ProtocolAdmissionBinding Binding => binding;
     public TransportProviderDescriptor Descriptor => wire.Descriptor;
     public bool IsActive { get { lock (_gate) return !_stopped && wire.State == TransportConnectionState.Connected; } }
+    public string? GetInvitationPresentation() { lock (_gate) return IsActive ? invitationPresentation : null; }
     private void Enter()
     {
         lock (_gate) {
@@ -48,7 +50,7 @@ internal sealed class ProtocolAdmissionUsage(ITransportConnection wire, Protocol
     }
     internal async Task QuiesceAsync()
     {
-        Task drain; lock (_gate) { _stopped = true; drain = _drained?.Task ?? Task.CompletedTask; }
+        Task drain; lock (_gate) { _stopped = true; invitationPresentation = null; drain = _drained?.Task ?? Task.CompletedTask; }
         try { await _stop.CancelAsync().ConfigureAwait(false); }
         finally { await drain.ConfigureAwait(false); }
     }
