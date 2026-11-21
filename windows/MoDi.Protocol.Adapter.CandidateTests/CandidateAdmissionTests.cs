@@ -280,7 +280,7 @@ public sealed partial class CandidateRecordReaderTests
         });
     }
 
-    private sealed class AdmissionPeer
+    private sealed partial class AdmissionPeer
     {
         private readonly Queue<byte[]> _outbound = new();
         private readonly ProtocolHostIo _io;
@@ -312,6 +312,7 @@ public sealed partial class CandidateRecordReaderTests
             ProtocolUsageHandoff? physicalUsage = null)
         {
             _id = id;
+            _role = role;
             _qr = qr;
             _pake = role == 0 ? pake : null;
             _expectedPairingPeer = qr?.ExpectedPeer(role) ?? pake?.ExpectedPeer(role);
@@ -422,6 +423,8 @@ public sealed partial class CandidateRecordReaderTests
                 return Task.FromResult<ProtocolHostReceipt?>(new(ProtocolHostPairingMaterial.Reply(
                     _io, request.Operation, 3, setup ? _pake.ProverSetup() : [1])));
             }
+            else if (opcode is 5 or 6 or 8 or 12)
+                return Task.FromResult(HandleChannelOutput(opcode, output));
             else throw new InvalidDataException($"Unexpected candidate output {opcode}");
             return Task.FromResult<ProtocolHostReceipt?>(null);
         }

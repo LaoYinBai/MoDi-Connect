@@ -14,7 +14,7 @@ namespace MoDi.Protocol.Adapter.Tests;
 public sealed partial class CandidateRecordReaderTests
 {
     [Fact]
-    public async Task Windows_session_directory_binds_native_admission_and_releases_the_wire()
+    public async Task Windows_session_directory_binds_native_admission_and_scoped_channel()
     {
         Assert.True(Verified.Value);
         DirectoryInfo root = Directory.CreateTempSubdirectory("modi-candidate-session-");
@@ -32,6 +32,11 @@ public sealed partial class CandidateRecordReaderTests
             var protocolOwner = PluginInstanceId.New();
             var registry = new SessionRegistry(localPeer);
             ulong now = 1;
+            var channelId = ChannelId.Parse("community.example/test");
+            var purpose = CapabilityId.Parse("community.example");
+            var request = new BusinessInstanceRequest(BusinessInstanceId.New(), BusinessScope.ForPeer(remote.Peer), ExecutionGeneration.From(1));
+            var businessOwner = PluginInstanceId.New();
+            byte[] payload = "scoped payload"u8.ToArray();
             var profile = new HandoffProfile(async (usage, bound, token) =>
             {
                 var use = new ProtocolUsageHandoff(usage.SendAsync);
@@ -40,13 +45,17 @@ public sealed partial class CandidateRecordReaderTests
                 await remote.StartAsync(now);
                 bool confirmed = false;
                 var localInput = new Queue<byte[]>();
-                for (int turn = 0; turn < 64 && local.State.VerifiedPeer is null; turn++)
+                async Task TurnConnectedAsync(IAsyncEnumerable<ReadOnlyMemory<byte>> input)
                 {
-                    token.ThrowIfCancellationRequested();
                     remote.MoveOutboundTo(wire.Inbound);
-                    await foreach (var record in usage.ReceiveAsync(token)) localInput.Enqueue(record.ToArray());
+                    await foreach (var record in input) localInput.Enqueue(record.ToArray());
                     await local.TurnAsync(localInput, ++now);
                     await remote.TurnAsync(wire.Outbound, now);
+                }
+                for (int turn = 0; turn < 64 && (local.State.VerifiedPeer is null || remote.State.VerifiedPeer is null); turn++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await TurnConnectedAsync(usage.ReceiveAsync(token));
                     if (confirmed || local.Consent is null || remote.Consent is null) continue;
                     Assert.Equal(local.Consent.Digits, remote.Consent.Digits);
                     Assert.Empty(registry.GetSnapshot().Sessions);
@@ -55,6 +64,7 @@ public sealed partial class CandidateRecordReaderTests
                     confirmed = true;
                 }
                 Assert.Equal(remote.Peer, local.State.VerifiedPeer);
+                Assert.Equal(local.Peer, remote.State.VerifiedPeer);
                 Assert.True(wire.Reads > 0 && wire.Sends > 0);
                 return ProtocolAdmissionHandoff.FromNative(usage, protocolOwner, local.State, async (final, bindToken) =>
                 {
@@ -64,7 +74,42 @@ public sealed partial class CandidateRecordReaderTests
                     int sendsBeforePublication = wire.Sends;
                     await local.PublishCapabilityAsync(++now);
                     Assert.True(wire.Sends > sendsBeforePublication);
-                    var lease = new HandoffLease(final.Binding, local.State, () => local.StopAsync(now));
+                    await remote.PublishCapabilityAsync(now);
+                    for (int turn = 0; turn < 4; turn++)
+                        await TurnConnectedAsync(final.ReceiveAsync(bindToken));
+                    async Task SettleAsync(Func<bool> settled, CancellationToken token)
+                    {
+                        for (int turn = 0; turn < 16 && !settled(); turn++)
+                            await TurnConnectedAsync(final.ReceiveAsync(token));
+                        Assert.True(settled());
+                    }
+                    var lease = new HandoffLease(final.Binding, local.State, () => local.StopAsync(now),
+                        async (openOwner, openRequest, openChannel, openPurpose, direction, openToken) =>
+                        {
+                            Assert.Equal(businessOwner, openOwner);
+                            Assert.Equal(request, openRequest);
+                            Assert.Equal(channelId, openChannel);
+                            Assert.Equal(purpose, openPurpose);
+                            Assert.Equal(ChannelFlowDirection.Duplex, direction);
+                            await local.OpenBusinessChannelAsync(++now);
+                            await SettleAsync(() => local.ChannelAlias > 0 && remote.ChannelAlias == local.ChannelAlias, openToken);
+                            return new HandoffChannel(final.Binding.SessionId, request, channelId, async (bytes, ct) =>
+                            {
+                                await local.SendBusinessMessageAsync(bytes, ++now);
+                                await SettleAsync(() => remote.Delivery is not null, ct);
+                                var delivery = Assert.IsType<ProtocolHostMessage.Delivery>(remote.Delivery);
+                                Assert.Equal(payload, delivery.Message.Payload.ToArray());
+                                Assert.Equal(ChannelSequence.From(1, 64), delivery.Message.Sequence);
+                            }, async ct =>
+                            {
+                                await local.CloseBusinessChannelAsync(++now);
+                                await SettleAsync(() => local.ChannelClosing && remote.ChannelClosing, ct);
+                                Assert.False(local.ChannelClosed);
+                                Assert.False(remote.ChannelClosed);
+                                await remote.ReleaseDeliveredMessageAsync(now);
+                                await SettleAsync(() => local.ChannelClosed && remote.ChannelClosed, ct);
+                            });
+                        });
                     bound(lease);
                     return lease;
                 }, () => local.StopAsync(now));
@@ -81,6 +126,17 @@ public sealed partial class CandidateRecordReaderTests
                 Assert.Equal(remote.Peer, snapshot.Binding.ExpectedPeer);
                 Assert.Equal(remote.Peer, session.GetLongTermPeer());
                 Assert.Equal(0, wire.Closes);
+                var businessScope = new OwnedResourceScope();
+                try
+                {
+                    var channel = await session.OpenChannelAsync(businessOwner, request, channelId, purpose,
+                        ChannelFlowDirection.Duplex, businessScope, default);
+                    await channel.SendAsync(payload, default);
+                    await channel.ReleaseAsync(default);
+                    Assert.Equal(0, wire.Closes);
+                    Assert.Equal(ProtocolSessionPhase.Authenticated, session.GetSnapshot().Phase);
+                }
+                finally { await businessScope.StopAsync(default); }
                 left.Revoke(remote.Peer);
                 Assert.Equal(ProtocolSessionPhase.Revoked, session.GetSnapshot().Phase);
                 await session.CloseAsync(default).WaitAsync(TimeSpan.FromSeconds(10));
@@ -115,7 +171,8 @@ public sealed partial class CandidateRecordReaderTests
         }
     }
 
-    private sealed class HandoffLease(ProtocolSessionBinding binding, ProtocolHostSessionState state, Func<Task> stop)
+    private sealed class HandoffLease(ProtocolSessionBinding binding, ProtocolHostSessionState state, Func<Task> stop,
+        Func<PluginInstanceId, BusinessInstanceRequest, ChannelId, CapabilityId, ChannelFlowDirection, CancellationToken, Task<IChannelLease>> openChannel)
         : IProtocolSessionLease, IProtocolAuthorizationStatus
     {
         public ProtocolSessionSnapshot GetSnapshot() => new(binding, state.Phase, []);
@@ -127,8 +184,21 @@ public sealed partial class CandidateRecordReaderTests
         }
         public Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
             CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken token) =>
-            throw new NotSupportedException("This fixture exercises physical admission and Session ownership");
+            openChannel(owner, request, channel, purpose, direction, token);
         public Task CloseAsync(CancellationToken token) => stop().WaitAsync(token);
+    }
+
+    private sealed class HandoffChannel(SessionId session, BusinessInstanceRequest request, ChannelId channel,
+        Func<ReadOnlyMemory<byte>, CancellationToken, Task> send, Func<CancellationToken, Task> close) : IChannelLease
+    {
+        public BusinessInstanceId OwnerId => request.Id;
+        public SessionId SessionId => session;
+        public ChannelId ChannelId => channel;
+        public ExecutionGeneration Generation => request.Generation;
+        public Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken token) => send(payload, token);
+        public IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken token) =>
+            throw new NotSupportedException("This fixture sends from the Windows business binding");
+        public Task ReleaseAsync(CancellationToken token) => close(token);
     }
 
     private sealed class HandoffWire : ITransportConnection
