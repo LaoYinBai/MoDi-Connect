@@ -7,10 +7,42 @@ import com.modi.connect.core.transports.*
 import com.modi.connect.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import java.net.URLClassLoader
 import org.junit.Assert.*
 import org.junit.Test
 
 class ApprovedProtocolPluginTest {
+    @Test fun `missing protocol classes are reported without stopping core bootstrap`() = runBlocking {
+        val type = ApprovedProtocolPlugin::class.java
+        val loader = object : URLClassLoader(arrayOf(type.protectionDomain.codeSource.location), type.classLoader) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> {
+                if (name.startsWith("com.modi.protocol.")) throw ClassNotFoundException(name)
+                if (name != type.name && !name.startsWith(type.name + "$")) return super.loadClass(name, resolve)
+                return synchronized(getClassLoadingLock(name)) {
+                    val loaded = findLoadedClass(name) ?: findClass(name)
+                    if (resolve) resolveClass(loaded)
+                    loaded
+                }
+            }
+        }
+        loader.use {
+            val plugin = it.loadClass(type.name).getDeclaredConstructor().newInstance() as IPlugin
+            val host = PluginRuntimeHost(listOf(HostPluginDefinition(ApprovedProtocolPlugin.declaration, { plugin })))
+            host.initialize()
+            assertTrue(host.coreBootstrapSucceeded)
+            val protocol = plugin as IProtocolControl
+            val status = protocol.getSnapshot()
+            assertEquals(PluginFailureCode.Incompatible, status.failure?.code)
+            assertEquals("APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED", status.failure?.diagnostic)
+            assertTrue(status.supportedFeatures.isEmpty())
+            val usage = ByteUsage(host.snapshots.single().instanceId)
+            val failure = runCatching { protocol.openSession(usage.binding, usage) }.exceptionOrNull()
+            assertEquals(status.failure?.diagnostic, (failure as ProtocolCapabilityUnavailableException).code)
+            assertEquals(0, usage.sends + usage.reads + usage.releases)
+            host.shutdown()
+        }
+    }
+
     @Test fun `status facade does not expose native protocol control and revokes with its reader`() = runBlocking {
         val plugin = ApprovedProtocolPlugin(); var status: IProtocolStatus? = null
         val id = PluginId.parse("test.protocol-reader")

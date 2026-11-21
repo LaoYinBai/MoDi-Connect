@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.Loader;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
@@ -9,6 +11,38 @@ namespace MoDi.Protocol.Adapter.Tests;
 
 public sealed class ApprovedProtocolPluginTests
 {
+    [Fact]
+    public async Task Unloadable_protocol_reports_failure_without_stopping_core_bootstrap()
+    {
+        var loader = new UnloadableProtocolContext();
+        try
+        {
+            var adapter = loader.LoadFromAssemblyPath(typeof(ApprovedProtocolPlugin).Assembly.Location);
+            var plugin = (IPlugin)Activator.CreateInstance(adapter.GetType(typeof(ApprovedProtocolPlugin).FullName!, throwOnError: true)!)!;
+            var host = new PluginRuntimeHost([new(ApprovedProtocolPlugin.Declaration, () => plugin)]);
+            await host.InitializeAsync();
+            Assert.True(host.CoreBootstrapSucceeded);
+            var protocol = (IProtocolControl)plugin;
+            var status = protocol.GetSnapshot();
+            Assert.Equal(PluginFailureCode.Incompatible, status.Failure?.Code);
+            Assert.Equal("APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED", status.Failure?.Diagnostic);
+            Assert.Empty(status.SupportedFeatures);
+            var usage = new ByteUsage(host.Snapshots.Single().InstanceId);
+            var failure = await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() =>
+                protocol.OpenSessionAsync(usage.Binding, usage, CancellationToken.None));
+            Assert.Equal(status.Failure!.Diagnostic, failure.Code);
+            Assert.Equal(0, usage.Sends + usage.Reads + usage.Releases);
+            await host.ShutdownAsync(CancellationToken.None);
+        }
+        finally { loader.Unload(); }
+    }
+
+    private sealed class UnloadableProtocolContext() : AssemblyLoadContext(isCollectible: true)
+    {
+        protected override Assembly? Load(AssemblyName name) =>
+            name.Name == "MoDi.Protocol" ? throw new FileLoadException("Test protocol dependency cannot be loaded") : null;
+    }
+
     [Fact]
     public async Task Scoped_status_reader_cannot_cast_its_service_into_native_session_control()
     {

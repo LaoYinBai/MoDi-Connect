@@ -16,29 +16,44 @@ class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtoc
     private val gate = Any()
     private var active = false
     private var instance: PluginInstanceId? = null
-    private val artifact: ProtocolAvailability
-    init {
-        require(ApprovedProtocolMetadata.version == "0.1.1") { "No approved binary bridge for this artifact" }
-        artifact = ProtocolAvailability(ApprovedProtocolMetadata.version, ApprovedProtocolMetadata.commit, ApprovedProtocolMetadata.vectors,
-            listOf(ProvidedService(CapabilityId.parse("protocol.legacy-codec"), "0.1.0")),
-            PluginFailure(PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION"))
-    }
+    private var artifact = availability(emptyList(), PluginFailureCode.Unavailable, "PROTOCOL_PLUGIN_NOT_ACTIVE")
+
     override suspend fun initialize(context: IPluginContext) {
         currentCoroutineContext().ensureActive()
-        // Actual public codec from the verified JAR, bounded local bytes only. Never sends a HELLO.
+        val loaded = try {
+            verifyCodec()
+            availability(listOf(ProvidedService(CapabilityId.parse("protocol.legacy-codec"), "0.1.0")),
+                PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
+        } catch (_: LinkageError) {
+            artifactLoadFailed()
+        } catch (_: IllegalStateException) {
+            artifactLoadFailed()
+        }
+        currentCoroutineContext().ensureActive()
+        synchronized(gate) { artifact = loaded; instance = context.instanceId; active = true }
+    }
+
+    private fun verifyCodec() {
+        check(ApprovedProtocolMetadata.version == "0.1.1") { "No approved binary bridge for this artifact" }
         val codec = PacketHeaderCodec(); val packet = Packet(PacketType.DATA, LinkType.WIFI_LAN, 7u, byteArrayOf(1, 2, 3))
         val actual = codec.decode(codec.encode(packet))
         check(actual != null && actual.type == packet.type && actual.sequence == packet.sequence && actual.payload.contentEquals(packet.payload)) {
             "Approved binary codec self-check failed"
         }
-        currentCoroutineContext().ensureActive(); synchronized(gate) { instance = context.instanceId; active = true }
     }
+
+    private fun artifactLoadFailed() =
+        availability(emptyList(), PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED")
+
+    private fun availability(features: List<ProvidedService>, code: PluginFailureCode, diagnostic: String) =
+        ProtocolAvailability(ApprovedProtocolMetadata.version, ApprovedProtocolMetadata.commit, ApprovedProtocolMetadata.vectors,
+            features, PluginFailure(code, diagnostic))
+
     override fun registerServices(publisher: IServicePublisher) {
         publisher.publish(CapabilityId.parse("protocol.status"), IProtocolStatus::class.java) { this }
     }
     override fun getSnapshot(): ProtocolAvailability = synchronized(gate) {
-        if (active) artifact else ProtocolAvailability(artifact.artifactVersion, artifact.sourceCommit, artifact.vectorSha256,
-            artifact.supportedFeatures, PluginFailure(PluginFailureCode.Unavailable, "PROTOCOL_PLUGIN_NOT_ACTIVE"))
+        if (active) artifact else availability(emptyList(), PluginFailureCode.Unavailable, "PROTOCOL_PLUGIN_NOT_ACTIVE")
     }
     override fun isCurrentAuthenticated(binding: ProtocolSessionBinding) = false // No approved session/authentication API in this profile.
     override suspend fun openSession(binding: ProtocolSessionBinding, usage: IProtocolConnectionUsage): IProtocolSessionLease {
@@ -51,7 +66,7 @@ class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtoc
         synchronized(gate) {
             if (!active) throw ProtocolCapabilityUnavailableException("PROTOCOL_PLUGIN_NOT_ACTIVE")
             require(usage.ownerId == instance) { "Byte usage belongs to another plugin load" }
-            throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
+            throw ProtocolCapabilityUnavailableException(checkNotNull(artifact.failure).diagnostic)
         }
     }
     override suspend fun createInvitation(localPeer: PeerId, endpoints: List<ProtocolInvitationEndpoint>, expiresAt: java.time.Instant,
