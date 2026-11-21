@@ -27,13 +27,16 @@
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolUsageHandoff.cs" Link="ProtocolUsageHandoff.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolAdmissionHandoff.cs" Link="ProtocolAdmissionHandoff.cs" />
     <Reference Include="MoDi.Protocol" HintPath="$(MoDiProtocolCandidateRoot)/nuget-extracted/lib/net10.0/MoDi.Protocol.dll" />
+    <!-- Reproducible NuGet timestamps are independent of the selection order. -->
+    <None Include="$(MoDiProtocolCandidateRoot)/nuget-extracted/lib/net10.0/MoDi.Protocol.dll"
+        Link="MoDi.Protocol.dll" CopyToOutputDirectory="Always" />
     <None Include="$(MoDiProtocolCandidateRoot)/nuget-extracted/runtimes/win-x64/native/modi_protocol.dll"
-        Link="modi_protocol.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(MoDiProtocolCandidateRoot)/lifecycle.json" Link="lifecycle.json" CopyToOutputDirectory="PreserveNewest" />
+        Link="modi_protocol.dll" CopyToOutputDirectory="Always" />
+    <None Include="$(MoDiProtocolCandidateRoot)/lifecycle.json" Link="lifecycle.json" CopyToOutputDirectory="Always" />
     <None Include="../../scripts/architecture/nextcore2-pake-verifier-vector.json" Link="pake-verifier-vector.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(MoDiProtocolCandidateRoot)/candidate/manifest.json" Link="candidate-manifest.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MoDiProtocolCandidateRoot)/candidate/manifest.json" Link="candidate-manifest.json" CopyToOutputDirectory="Always" />
     <None Include="$(MoDiProtocolCandidateRoot)/candidate/MoDi.Protocol.0.2.0-alpha.1.nupkg"
-        Link="MoDi.Protocol.0.2.0-alpha.1.nupkg" CopyToOutputDirectory="PreserveNewest" />
+        Link="MoDi.Protocol.0.2.0-alpha.1.nupkg" CopyToOutputDirectory="Always" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
     <Compile Include="../MoDi.Desktop/Platform/Storage/WindowsIdentityProtection.cs" Link="WindowsIdentityProtection.cs" />
     <Compile Include="../MoDi.Desktop/Platform/Runtime/WindowsProtocolClock.cs" Link="WindowsProtocolClock.cs" />
