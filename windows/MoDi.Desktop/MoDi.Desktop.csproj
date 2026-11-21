@@ -19,8 +19,11 @@
   </PropertyGroup>
 
   <Target Name="GenerateVersionAssemblyInfo" BeforeTargets="CoreCompile">
-    <Exec WorkingDirectory="$(ApplicationRepositoryRoot)" Command="pwsh -NoProfile -File &quot;$(ApplicationRepositoryRoot)\scripts\version\Generate-VersionAssemblyInfo.ps1&quot; -RepositoryRoot &quot;$(ApplicationRepositoryRoot)&quot; -OutputPath &quot;$(MSBuildProjectDirectory)\$(GeneratedVersionAssemblyInfo)&quot;" />
+    <Exec WorkingDirectory="$(ApplicationRepositoryRoot)" Command="pwsh -NoProfile -File &quot;$(ApplicationRepositoryRoot)\scripts\version\Generate-VersionAssemblyInfo.ps1&quot; -RepositoryRoot &quot;$(ApplicationRepositoryRoot)&quot; -OutputPath &quot;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(GeneratedVersionAssemblyInfo)'))&quot;" />
     <ItemGroup><Compile Include="$(GeneratedVersionAssemblyInfo)" Visible="false" /></ItemGroup>
+  </Target>
+  <Target Name="RejectIntegrationProtocolPublication" BeforeTargets="PrepareForPublish" Condition="'$(MoDiProtocolIntegrationRoot)' != ''">
+    <Error Text="The local protocol integration profile cannot be published." />
   </Target>
 
   <Target Name="VerifyRepositoryBinaryHygiene" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">

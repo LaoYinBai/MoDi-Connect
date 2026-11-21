@@ -51,7 +51,12 @@ public sealed class ApprovedProtocolPluginTests
         host.RegisterExternal(new(new PluginManifest { Id = PluginId.Parse("test.protocol-reader"), Publisher = "test.publisher", Version = "0.1.0",
             ApiRange = "^0.1.8", Roles = [PluginRole.Business], ServiceDependencies = [new(CapabilityId.Parse("protocol.status"), "^0.1.0")] }, () => reader));
         await host.InitializeAsync(); await host.ActivateExternalAsync(PluginId.Parse("test.protocol-reader"));
-        Assert.Equal("0.1.1", reader.Status!.GetSnapshot().ArtifactVersion); Assert.False(reader.Status is IHostControl);
+#if MODI_PROTOCOL_INTEGRATION
+        Assert.Equal("0.2.0-alpha.1", reader.Status!.GetSnapshot().ArtifactVersion);
+#else
+        Assert.Equal("0.1.1", reader.Status!.GetSnapshot().ArtifactVersion);
+#endif
+        Assert.False(reader.Status is IHostControl);
         await host.DeactivateExternalAsync(PluginId.Parse("test.protocol-reader"), CancellationToken.None);
         Assert.Throws<ServiceAccessException>(() => reader.Status.GetSnapshot()); await host.ShutdownAsync(CancellationToken.None);
     }
@@ -77,8 +82,15 @@ public sealed class ApprovedProtocolPluginTests
         var host = new PluginRuntimeHost([new(ApprovedProtocolPlugin.Declaration, () => plugin)]);
         await host.InitializeAsync();
         var status = plugin.GetSnapshot();
-        Assert.Equal("0.1.1", status.ArtifactVersion); Assert.Equal(40, status.SourceCommit.Length);
+        Assert.True(host.CoreBootstrapSucceeded);
+        Assert.Equal(40, status.SourceCommit.Length);
+#if MODI_PROTOCOL_INTEGRATION
+        Assert.Equal("0.2.0-alpha.1", status.ArtifactVersion);
+        Assert.Equal("protocol.native-abi1", Assert.Single(status.SupportedFeatures).CapabilityId.Value);
+#else
+        Assert.Equal("0.1.1", status.ArtifactVersion);
         Assert.Equal("310b3342525c97967da9b9d487c1d815601d30be9e00b24890d335b203383236", status.VectorSha256);
+#endif
         Assert.DoesNotContain(status.SupportedFeatures, feature => feature.CapabilityId.Value == "protocol.peer-binding");
         var usage = new ByteUsage(host.Snapshots.Single().InstanceId);
         Assert.False(plugin.IsCurrentAuthenticated(usage.Binding));

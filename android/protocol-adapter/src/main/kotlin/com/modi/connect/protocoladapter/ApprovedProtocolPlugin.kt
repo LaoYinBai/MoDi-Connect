@@ -21,8 +21,11 @@ class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtoc
     override suspend fun initialize(context: IPluginContext) {
         currentCoroutineContext().ensureActive()
         val loaded = try {
-            verifyCodec()
-            availability(listOf(ProvidedService(CapabilityId.parse("protocol.legacy-codec"), "0.1.0")),
+            val capability = if (ApprovedProtocolMetadata.verifyIntegration()) "protocol.native-abi1" else {
+                verifyCodec()
+                "protocol.legacy-codec"
+            }
+            availability(listOf(ProvidedService(CapabilityId.parse(capability), "0.1.0")),
                 PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
         } catch (_: LinkageError) {
             artifactLoadFailed()

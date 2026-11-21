@@ -29,13 +29,48 @@ val verifyApprovedProtocol = tasks.register("verifyApprovedProtocol") {
         check(artifact.length() == (claim["size"] as Number).toLong() && digest == claim["sha256"]) { "Resolved protocol artifact differs from approved bytes" }
     }
 }
+val integrationRoot = providers.gradleProperty("modiProtocolIntegrationRoot").orNull?.let { file(it) }
+val integrationBundle = integrationRoot?.resolve("candidate")
+val metadataFile = integrationBundle?.resolve("manifest.json") ?: approvedFile
+val lifecycle = integrationRoot?.resolve("lifecycle.json")
+val verifyIntegrationCandidate = integrationRoot?.let { root ->
+    val hash = providers.gradleProperty("modiProtocolIntegrationManifestSha256").get()
+    val verifier = rootProject.file("../scripts/protocol/Verify-IntegrationProtocolCandidate.ps1")
+    dependencies.add("compileOnly", files(integrationBundle!!.resolve("modi-protocol-jvm-0.2.0-alpha.1.jar")))
+    tasks.register<Exec>("verifyIntegrationProtocolCandidate") {
+        commandLine("pwsh", "-NoProfile", "-File", verifier, "-CandidateRoot", root.absolutePath,
+            "-ManifestSha256", hash)
+    }
+}
 val generated = layout.buildDirectory.dir("generated/approved-metadata")
 val generateApprovedMetadata = tasks.register("generateApprovedMetadata") {
-    dependsOn(verifyApprovedProtocol); inputs.file(approvedFile); outputs.dir(generated)
+    dependsOn(verifyIntegrationCandidate ?: verifyApprovedProtocol)
+    inputs.file(metadataFile)
+    lifecycle?.let { inputs.file(it) }
+    outputs.dir(generated)
     doLast {
-        val manifest = groovy.json.JsonSlurper().parse(approvedFile) as Map<*, *>
-        val version = manifest["protocolVersion"] as String; val commit = manifest["sourceCommit"] as String
-        val vectors = (manifest["vectorSet"] as Map<*, *>)["sha256"] as String
+        val manifest = groovy.json.JsonSlurper().parse(metadataFile) as Map<*, *>
+        val version = (manifest["artifactVersion"] ?: manifest["protocolVersion"]) as String
+        val commit = manifest["sourceCommit"] as String
+        val vectors = (if (lifecycle == null) {
+            (manifest["vectorSet"] as Map<*, *>)["sha256"]
+        } else {
+            (manifest["files"] as List<*>).map { it as Map<*, *> }.single { it["file"] == lifecycle.name }["sha256"]
+        } as String).lowercase()
+        val probe = if (lifecycle == null) "fun verifyIntegration(): Boolean = false" else {
+            val record = (groovy.json.JsonSlurper().parse(lifecycle) as Map<*, *>)["framingRecordHex"] as String
+            check(record.length in 80..8192 && record.length % 2 == 0 && Regex("[0-9a-f]+").matches(record))
+            val bytes = record.chunked(2).joinToString(", ") { it.toInt(16).toByte().toString() }
+            """fun verifyIntegration(): Boolean {
+        val record = byteArrayOf($bytes)
+        val hint = try { cn.modiconnect.protocol.ProtocolSession.inspectRecord(record, false) }
+        catch (failure: cn.modiconnect.protocol.ProtocolSession.ProtocolException) {
+            throw IllegalStateException("Integration native ABI self-check failed", failure)
+        }
+        check(hint.status == 0 && hint.bytes == record.size.toLong())
+        return true
+    }"""
+        }
         check(Regex("[0-9A-Za-z.+-]{1,128}").matches(version) && Regex("[0-9a-f]{40}").matches(commit) && Regex("[0-9a-f]{64}").matches(vectors))
         val output = generated.get().file("com/modi/connect/protocoladapter/ApprovedProtocolMetadata.kt").asFile
         output.parentFile.mkdirs()
@@ -44,6 +79,7 @@ internal object ApprovedProtocolMetadata {
     const val version = "$version"
     const val commit = "$commit"
     const val vectors = "$vectors"
+    $probe
 }
 """)
     }

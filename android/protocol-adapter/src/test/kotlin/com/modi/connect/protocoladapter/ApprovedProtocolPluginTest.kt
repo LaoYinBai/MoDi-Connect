@@ -16,8 +16,12 @@ class ApprovedProtocolPluginTest {
         val type = ApprovedProtocolPlugin::class.java
         val loader = object : URLClassLoader(arrayOf(type.protectionDomain.codeSource.location), type.classLoader) {
             override fun loadClass(name: String, resolve: Boolean): Class<*> {
-                if (name.startsWith("com.modi.protocol.")) throw ClassNotFoundException(name)
-                if (name != type.name && !name.startsWith(type.name + "$")) return super.loadClass(name, resolve)
+                if (name.startsWith("com.modi.protocol.") || name.startsWith("cn.modiconnect.protocol.")) {
+                    throw ClassNotFoundException(name)
+                }
+                if (name != ApprovedProtocolMetadata::class.java.name && name != type.name && !name.startsWith(type.name + "$")) {
+                    return super.loadClass(name, resolve)
+                }
                 return synchronized(getClassLoadingLock(name)) {
                     val loaded = findLoadedClass(name) ?: findClass(name)
                     if (resolve) resolveClass(loaded)
@@ -56,7 +60,7 @@ class ApprovedProtocolPluginTest {
         host.registerExternal(HostPluginDefinition(PluginManifest(id, "test.publisher", "0.1.0", "^0.1.8", roles = listOf(PluginRole.Business),
             serviceDependencies = listOf(ServiceDependency(CapabilityId.parse("protocol.status"), "^0.1.0"))), { reader }))
         host.initialize(); host.activateExternal(id)
-        assertEquals("0.1.1", status!!.getSnapshot().artifactVersion); assertFalse(status is IHostControl)
+        assertEquals(ApprovedProtocolMetadata.version, status!!.getSnapshot().artifactVersion); assertFalse(status is IHostControl)
         host.deactivateExternal(id)
         assertTrue(runCatching { status!!.getSnapshot() }.exceptionOrNull() is ServiceAccessException)
         host.shutdown()
@@ -64,8 +68,15 @@ class ApprovedProtocolPluginTest {
     @Test fun `approved binary links but cannot authenticate or grant a nextcore channel`() = runBlocking {
         val plugin = ApprovedProtocolPlugin(); val host = PluginRuntimeHost(listOf(HostPluginDefinition(ApprovedProtocolPlugin.declaration, { plugin })))
         host.initialize()
-        val status = plugin.getSnapshot(); assertEquals("0.1.1", status.artifactVersion); assertEquals(40, status.sourceCommit.length)
-        assertEquals("310b3342525c97967da9b9d487c1d815601d30be9e00b24890d335b203383236", status.vectorSha256)
+        assertTrue(host.coreBootstrapSucceeded)
+        val status = plugin.getSnapshot()
+        assertEquals(ApprovedProtocolMetadata.version, status.artifactVersion)
+        assertEquals(40, status.sourceCommit.length)
+        if (ApprovedProtocolMetadata.version == "0.1.1") {
+            assertEquals("310b3342525c97967da9b9d487c1d815601d30be9e00b24890d335b203383236", status.vectorSha256)
+        } else {
+            assertEquals("protocol.native-abi1", status.supportedFeatures.single().capabilityId.value)
+        }
         assertTrue(status.supportedFeatures.none { it.capabilityId.value == "protocol.peer-binding" })
         val usage = ByteUsage(host.snapshots.single().instanceId)
         assertFalse(plugin.isCurrentAuthenticated(usage.binding))

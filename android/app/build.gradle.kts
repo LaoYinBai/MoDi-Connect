@@ -18,6 +18,7 @@ val keystoreProperties: Map<String, String> = rootProject.file("keystore.propert
     ?: emptyMap()
 
 val applicationRepositoryRoot = rootProject.projectDir.parentFile
+val protocolIntegrationRoot = providers.gradleProperty("modiProtocolIntegrationRoot").orNull?.let { file(it) }
 val versionSourceText = applicationRepositoryRoot.resolve("version.json").readText()
 fun versionString(name: String): String = Regex("\\\"$name\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"").find(versionSourceText)?.groupValues?.get(1)
     ?: error("version.json is missing string field '$name'")
@@ -222,9 +223,16 @@ val generateBuildIdentity = tasks.register("generateBuildIdentity") {
 android.sourceSets.getByName("main").assets.srcDir(provenanceDir)
 tasks.named("preBuild").configure { dependsOn(generateBuildIdentity) }
 
+androidComponents.beforeVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    if (protocolIntegrationRoot != null) variant.enable = false
+}
+
 dependencies {
     implementation(project(":core-contracts"))
     implementation(project(":protocol-adapter"))
+    if (protocolIntegrationRoot != null) {
+        debugImplementation(files(protocolIntegrationRoot.resolve("candidate/modi-protocol-android-0.2.0-alpha.1.aar")))
+    }
     implementation(project(":transport-lan-android"))
     implementation(project(":transport-usb"))
     implementation(project(":transport-bluetooth-android"))

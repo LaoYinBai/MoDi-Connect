@@ -8,7 +8,7 @@ namespace MoDi.Protocol.Adapter;
 
 /// <summary>Approved binary consumer only. The current artifact has no approved NextCore authentication,
 /// Session/Channel or companion API. No legacy HELLO fallback or application-private wire is created.</summary>
-public sealed class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl, IProtocolPairingControl, IProtocolAdmissionControl
+public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl, IProtocolPairingControl, IProtocolAdmissionControl
 {
     private readonly object _gate = new();
     private ProtocolAvailability _artifact = new("", "", "", [],
@@ -37,6 +37,17 @@ public sealed class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolS
                 ?? throw new InvalidDataException("Missing approved artifact metadata");
             using var document = JsonDocument.Parse(input);
             var root = document.RootElement;
+#if MODI_PROTOCOL_INTEGRATION
+            expected = new(root.GetProperty("artifactVersion").GetString() ?? "",
+                root.GetProperty("sourceCommit").GetString() ?? "",
+                CandidateDigest(root, "lifecycle.json"), []);
+            VerifyIntegrationArtifact(root, expected);
+            return expected with
+            {
+                SupportedFeatures = Array.AsReadOnly(new[] { new ProvidedService(CapabilityId.Parse("protocol.native-abi1"), "0.1.0") }),
+                Failure = new(PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION"),
+            };
+#else
             expected = new(root.GetProperty("protocolVersion").GetString() ?? "",
                 root.GetProperty("sourceCommit").GetString() ?? "",
                 root.GetProperty("vectorSet").GetProperty("sha256").GetString() ?? "", []);
@@ -46,16 +57,22 @@ public sealed class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolS
                 SupportedFeatures = Array.AsReadOnly(new[] { new ProvidedService(CapabilityId.Parse("protocol.legacy-codec"), "0.1.0") }),
                 Failure = new(PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION"),
             };
+#endif
         }
         catch (Exception error) when (error is IOException or InvalidDataException or BadImageFormatException or
             TypeLoadException or MissingMemberException or TypeInitializationException or JsonException or
-            KeyNotFoundException or InvalidOperationException or ArgumentException)
+            KeyNotFoundException or InvalidOperationException or ArgumentException
+#if MODI_PROTOCOL_INTEGRATION
+            or DllNotFoundException or FormatException
+#endif
+            )
         {
             return expected with { Failure = new(PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED") };
         }
     }
 
     // Dependency resolution can fail when the JIT enters the codec method.
+#if !MODI_PROTOCOL_INTEGRATION
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void VerifyCodec(ProtocolAvailability expected)
     {
@@ -72,6 +89,7 @@ public sealed class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolS
         if (decoded is not { } actual || actual.Type != packet.Type || actual.Sequence != packet.Sequence || !actual.Payload.AsSpan().SequenceEqual(packet.Payload.AsSpan()))
             throw new InvalidDataException("Approved codec self-check failed");
     }
+#endif
     public ProtocolAvailability GetSnapshot() { lock (_gate) return _active ? _artifact : _artifact with {
         SupportedFeatures = [], Failure = new(PluginFailureCode.Unavailable, "PROTOCOL_PLUGIN_NOT_ACTIVE") }; }
     public void RegisterServices(IServicePublisher publisher) => publisher.Publish<IProtocolStatus>(CapabilityId.Parse("protocol.status"), _ => this);
