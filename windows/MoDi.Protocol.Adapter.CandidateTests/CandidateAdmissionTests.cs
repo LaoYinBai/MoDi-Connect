@@ -306,9 +306,11 @@ public sealed partial class CandidateRecordReaderTests
         internal long? Deadline => _temporary?.DeadlineUs;
         private int _releases;
         private bool _consented;
+        private bool _stopping;
 
         internal AdmissionPeer(byte id, byte role, NextCoreStateStore store, ProtectedLocalIdentity identity, bool temporary,
-            ProtectedLocalIdentity? domainRoot = null, CandidateQrMaterial? qr = null, CandidatePakeMaterial? pake = null)
+            ProtectedLocalIdentity? domainRoot = null, CandidateQrMaterial? qr = null, CandidatePakeMaterial? pake = null,
+            ProtocolUsageHandoff? physicalUsage = null)
         {
             _id = id;
             _qr = qr;
@@ -336,11 +338,15 @@ public sealed partial class CandidateRecordReaderTests
                 if (registration is not null) writer.Write(registration);
                 writer.Write(_instance); writer.Write(1UL); writer.Write(_instance); writer.Write((ushort)0);
             }));
-            _io = new(_instance, 1, 1, (bytes, _) =>
+            _io = new(_instance, 1, 1, physicalUsage is not null ? physicalUsage.SendAsync : (bytes, _) =>
             {
                 _outbound.Enqueue(bytes.ToArray());
                 return Task.FromResult(new TransportSendReceipt(bytes.Length));
-            }, _ => { _releases++; return Task.CompletedTask; });
+            }, async _ =>
+            {
+                _releases++;
+                if (physicalUsage is not null) await physicalUsage.ReleaseAsync();
+            });
             State = new(_instance);
             _admission = new(new(_io, _instance), State, request =>
                 (request.Entry == 2 && _consented && Consent?.Peer.Value == Convert.ToHexStringLower(request.RemotePeer.Span) ||
@@ -380,7 +386,7 @@ public sealed partial class CandidateRecordReaderTests
             var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(identity.Sign(publicKey, bytes)));
             _driver = new(_io, signer, _native.TryPoll, (bytes, now) => (int)_native.DriveAsync(bytes, now, 1).Result.Status,
                 () => _now, CompleteHostAsync, (alias, generation) => alias == _activeAlias && generation == alias ? _recoveryIo : null,
-                () => State.MaintainAuthority(_io, _now), qrConsumption, pakeVerifier);
+                () => _stopping ? null : State.MaintainAuthority(_io, _now), qrConsumption, pakeVerifier);
         }
 
         private Task<ProtocolHostReceipt?> CompleteHostAsync(ushort opcode, byte[] output, ulong now, CancellationToken token)
@@ -421,8 +427,8 @@ public sealed partial class CandidateRecordReaderTests
             return Task.FromResult<ProtocolHostReceipt?>(null);
         }
 
-        internal async Task StartAsync(ulong now) => Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(
-            _io.AddPath(_instance, Guid.NewGuid(), new(TransportProviderId.Parse("community.test"), TransportDeliveryMode.Message, 1200),
+        internal async Task StartAsync(ulong now, ITransportConnection? wire = null) => Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(
+            _io.AddPath(_instance, wire?.Id.Value ?? Guid.NewGuid(), wire?.Descriptor ?? new(TransportProviderId.Parse("community.test"), TransportDeliveryMode.Message, 1200),
                 [1], _instance, 1), now, 1)).Status);
 
         internal async Task<Candidate.IncomingOfferHint> InspectPendingOfferAsync(ulong now)
@@ -432,16 +438,23 @@ public sealed partial class CandidateRecordReaderTests
             return Candidate.ProtocolSession.InspectIncomingOffer(_outbound.Peek());
         }
 
-        internal async Task TurnAsync(AdmissionPeer other, ulong now)
+        internal async Task TurnAsync(AdmissionPeer other, ulong now) => await TurnAsync(other._outbound, now);
+
+        internal void MoveOutboundTo(Queue<byte[]> destination)
+        {
+            while (_outbound.TryDequeue(out var record)) destination.Enqueue(record);
+        }
+
+        internal async Task TurnAsync(Queue<byte[]> incoming, ulong now)
         {
             _now = now;
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, now, 1)).Status);
-            while (other._outbound.TryPeek(out var record))
+            while (incoming.TryPeek(out var record))
             {
                 var result = await _native.DriveAsync((_recoveryIo ?? _io).Receive(record), now, 1);
                 if (result.Status == Candidate.NativeStatus.Backpressure) break;
                 Assert.Equal(Candidate.NativeStatus.Ok, result.Status);
-                other._outbound.Dequeue();
+                incoming.Dequeue();
             }
             Assert.False(await _driver.DrainAsync(32, default));
         }
@@ -450,6 +463,30 @@ public sealed partial class CandidateRecordReaderTests
         {
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(_confirmation.Respond(Consent!, true, now), now, 1)).Status);
             _consented = true;
+        }
+
+        internal async Task PublishCapabilityAsync(ulong now)
+        {
+            var catalog = Encode(writer =>
+            {
+                writer.Write((ushort)1);
+                writer.Write((ushort)17);
+                writer.Write("community.example"u8);
+                writer.Write((ushort)1);
+                writer.Write("1"u8);
+                writer.Write((byte)3);
+                writer.Write((byte)7);
+                writer.Write(512u);
+            });
+            var command = _io.Command(18, Encode(writer =>
+            {
+                writer.Write(1UL);
+                writer.Write((ushort)catalog.Length);
+                writer.Write(catalog);
+            }));
+            _now = now;
+            Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(command, now, 1)).Status);
+            Assert.False(await _driver.DrainAsync(32, default));
         }
 
         internal async Task DrainRevocationAsync(ulong now)
@@ -514,6 +551,7 @@ public sealed partial class CandidateRecordReaderTests
         internal async Task StopAsync(ulong now)
         {
             _now = now;
+            _stopping = true;
             _native.Stop(now);
             Assert.False(await _driver.DrainAsync(32, default));
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, now, 1)).Status);

@@ -8,6 +8,8 @@
   <ItemGroup>
     <ProjectReference Include="../MoDi.App.Contracts/MoDi.App.Contracts.csproj" />
     <ProjectReference Include="../MoDi.State/MoDi.State.csproj" />
+    <ProjectReference Include="../MoDi.Sessions/MoDi.Sessions.csproj" />
+    <ProjectReference Include="../MoDi.Runtime/MoDi.Runtime.csproj" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordReader.cs" Link="ProtocolRecordReader.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordRoutes.cs" Link="ProtocolRecordRoutes.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostIo.cs" Link="ProtocolHostIo.cs" />
@@ -22,6 +24,7 @@
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSignature.cs" Link="ProtocolHostSignature.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostDriver.cs" Link="ProtocolHostDriver.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolUsageHandoff.cs" Link="ProtocolUsageHandoff.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolAdmissionHandoff.cs" Link="ProtocolAdmissionHandoff.cs" />
     <Reference Include="MoDi.Protocol" HintPath="$(MoDiProtocolCandidateRoot)/nuget-extracted/lib/net10.0/MoDi.Protocol.dll" />
     <None Include="$(MoDiProtocolCandidateRoot)/nuget-extracted/runtimes/win-x64/native/modi_protocol.dll"
         Link="modi_protocol.dll" CopyToOutputDirectory="PreserveNewest" />
