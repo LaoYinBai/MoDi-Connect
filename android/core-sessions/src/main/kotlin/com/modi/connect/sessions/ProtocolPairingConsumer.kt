@@ -4,7 +4,22 @@ import com.modi.connect.core.connectivity.PeerId
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.protocols.*
 import kotlinx.coroutines.*
+import java.nio.charset.CharacterCodingException
 import java.time.Instant
+
+private const val MAX_INVITATION_BYTES = 65_536
+
+internal fun <T> useInvitationBytes(presentation: String, use: (ByteArray) -> T): T {
+    require(presentation.length <= MAX_INVITATION_BYTES && presentation.isNotBlank() && '\u0000' !in presentation) {
+        "Invalid invitation presentation"
+    }
+    val bytes = try { presentation.encodeToByteArray(throwOnInvalidSequence = true) }
+    catch (error: CharacterCodingException) { throw IllegalArgumentException("Invalid invitation presentation", error) }
+    try {
+        require(bytes.size <= MAX_INVITATION_BYTES) { "Invalid invitation presentation" }
+        return use(bytes)
+    } finally { bytes.fill(0) }
+}
 
 /** Native consumer only. It never serializes a wire/QR format or authenticates a peer. */
 internal class ProtocolPairingConsumer(private val protocol: IProtocolControl, private val transports: TransportRuntime,
@@ -22,9 +37,8 @@ internal class ProtocolPairingConsumer(private val protocol: IProtocolControl, p
         val providers = transports.getProviders().map { it.id }.toSet()
         require(endpoints.size in 1..8 && endpoints.distinct().size == endpoints.size && endpoints.all { it.provider in providers && it.endpoint.value.isNotBlank() }) { "Unsupported invitation endpoints" }
     }
-    private fun validatePresentation(presentation: String) { require(presentation.isNotBlank() && '\u0000' !in presentation && presentation.toByteArray(Charsets.UTF_8).size <= 65536) { "Invalid invitation presentation" } }
     suspend fun read(caller: PluginInstanceId, presentation: String): ProtocolInvitationTarget {
-        val pairing = require(caller); validatePresentation(presentation); val call = resources.createChild()
+        val pairing = require(caller); useInvitationBytes(presentation) {}; val call = resources.createChild()
         var result: ProtocolInvitationTarget? = null; var failure: Throwable? = null
         try {
             val work = call.resources.launch { try { result = pairing.readInvitation(presentation) } catch (error: Throwable) { failure = error } }
@@ -43,7 +57,7 @@ internal class ProtocolPairingConsumer(private val protocol: IProtocolControl, p
                 catch (error: Throwable) { failure = error }
             }
             work.awaitCompletion(); currentCoroutineContext().ensureActive(); require(caller); failure?.let { throw it }
-            val document = checkNotNull(result); validateExpiry(document.expiresAt); validatePresentation(document.presentation)
+            val document = checkNotNull(result); validateExpiry(document.expiresAt); useInvitationBytes(document.presentation) {}
             return OwnedInvitation(document, call)
         } catch (error: Throwable) { withContext(NonCancellable) { call.release() }; throw error }
     }

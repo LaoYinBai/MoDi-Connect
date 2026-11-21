@@ -220,6 +220,9 @@ public sealed class ConfirmedConnectionTests
         var f = new Fixture(); await f.Host.InitializeAsync();
         await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => f.Control.ReadInvitationAsync(f.Caller, "opaque", default)); Assert.Equal(0, f.Protocol.Reads);
         f.Protocol.Invitations = true;
+        foreach (string invalid in new[] { new string('a', 65_537), new string('中', 21_846), "\uD800" })
+            await Assert.ThrowsAsync<ArgumentException>(() => f.Control.ReadInvitationAsync(f.Caller, invalid, default));
+        Assert.Equal(0, f.Protocol.Reads);
         var parsed = await f.Control.ReadInvitationAsync(f.Caller, "opaque", default); Assert.Equal("remote", parsed.ExpectedPeer.Value);
         await using (var invitation = await f.Control.CreateInvitationAsync(f.Caller, PeerId.Parse("local"), parsed.Endpoints, default))
         { Assert.Equal("opaque", invitation.Document.Presentation); Assert.Equal(0, f.Protocol.IssuerReleases); }

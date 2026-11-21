@@ -145,14 +145,8 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
             id
         }
     }
-    private fun invitationDigest(presentation: String): ByteArray {
-        require(presentation.length <= 65536)
-        val bytes = presentation.encodeToByteArray(throwOnInvalidSequence = true)
-        try {
-            require(bytes.size <= 65536)
-            return MessageDigest.getInstance("SHA-256").digest(bytes)
-        } finally { bytes.fill(0) }
-    }
+    private fun invitationDigest(presentation: String): ByteArray =
+        useInvitationBytes(presentation) { MessageDigest.getInstance("SHA-256").digest(it) }
     suspend fun connectInvitation(caller: PluginInstanceId, confirmation: UUID, presentation: String): ProtocolSessionOwner {
         (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).checkAvailable(caller)
         val digest = invitationDigest(presentation)

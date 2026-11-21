@@ -9,7 +9,17 @@ using MoDi.App.Contracts.Transports;
 namespace MoDi.Sessions;
 public sealed partial class ConfirmedConnectionDispatcher
 {
+    private const int MaxInvitationBytes = 65_536;
+    private static readonly Encoding InvitationEncoding = new UTF8Encoding(false, true);
     private readonly Dictionary<Guid, byte[]> _confirmedInvitations = [];
+
+    private static bool IsValidInvitationPresentation(string presentation)
+    {
+        if (presentation is null || presentation.Length > MaxInvitationBytes || string.IsNullOrWhiteSpace(presentation) || presentation.Contains('\0'))
+            return false;
+        try { return InvitationEncoding.GetByteCount(presentation) <= MaxInvitationBytes; }
+        catch (EncoderFallbackException) { return false; }
+    }
 
     private IProtocolPairingControl RequirePairing(PluginInstanceId caller)
     {
@@ -31,7 +41,7 @@ public sealed partial class ConfirmedConnectionDispatcher
     public async Task<ProtocolInvitationTarget> ReadInvitationAsync(PluginInstanceId caller, string presentation, CancellationToken token)
     {
         var pairing = RequirePairing(caller);
-        if (string.IsNullOrWhiteSpace(presentation) || presentation.Contains('\0') || Encoding.UTF8.GetByteCount(presentation) > 65536) throw new ArgumentException("Invalid invitation presentation");
+        if (!IsValidInvitationPresentation(presentation)) throw new ArgumentException("Invalid invitation presentation");
         await using var call = _resources!.CreateChild(); ProtocolInvitationTarget? result = null; Exception? failure = null;
         var work = call.Resources.Run(async owned => {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(owned, token);
@@ -73,10 +83,9 @@ public sealed partial class ConfirmedConnectionDispatcher
 
     private static byte[] InvitationDigest(string presentation)
     {
-        var utf8 = new UTF8Encoding(false, true);
-        if (presentation.Length > 65536 || utf8.GetByteCount(presentation) > 65536)
-            throw new ArgumentException("Invitation presentation exceeds its budget");
-        byte[] bytes = utf8.GetBytes(presentation);
+        if (!IsValidInvitationPresentation(presentation))
+            throw new ArgumentException("Invalid invitation presentation");
+        byte[] bytes = InvitationEncoding.GetBytes(presentation);
         try { return SHA256.HashData(bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
@@ -118,7 +127,7 @@ public sealed partial class ConfirmedConnectionDispatcher
             await work.Completion.ConfigureAwait(false); token.ThrowIfCancellationRequested(); RequirePairing(caller);
             if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             var document = result ?? throw new InvalidDataException("Missing invitation"); ValidateExpiry(document.ExpiresAt);
-            if (string.IsNullOrWhiteSpace(document.Presentation) || document.Presentation.Contains('\0') || Encoding.UTF8.GetByteCount(document.Presentation) > 65536) throw new InvalidDataException("Invalid invitation presentation");
+            if (!IsValidInvitationPresentation(document.Presentation)) throw new InvalidDataException("Invalid invitation presentation");
             return new(document, call);
         }
         catch { await call.DisposeAsync().ConfigureAwait(false); throw; }

@@ -112,7 +112,12 @@ class ConfirmedConnectionTest {
     @Test fun `invitation consumer never connects and only releases issuer scope`() = runBlocking { withTimeout(5000) {
         val f = Fixture(); f.host.initialize()
         assertTrue(runCatching { f.control.readInvitation(f.caller, "opaque") }.exceptionOrNull() is ProtocolCapabilityUnavailableException); assertEquals(0, f.protocol.reads)
-        f.protocol.invitations = true; val parsed = f.control.readInvitation(f.caller, "opaque"); assertEquals("remote", parsed.expectedPeer.value)
+        f.protocol.invitations = true
+        for (invalid in listOf("a".repeat(65_537), "中".repeat(21_846), "\uD800")) {
+            assertTrue(runCatching { f.control.readInvitation(f.caller, invalid) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertEquals(0, f.protocol.reads)
+        val parsed = f.control.readInvitation(f.caller, "opaque"); assertEquals("remote", parsed.expectedPeer.value)
         val invitation = f.control.createInvitation(f.caller, PeerId.parse("local"), parsed.endpoints)
         assertEquals("opaque", invitation.document.presentation); assertEquals(0, f.protocol.issuerReleases); invitation.release()
         assertEquals(1, f.protocol.issuerReleases)
