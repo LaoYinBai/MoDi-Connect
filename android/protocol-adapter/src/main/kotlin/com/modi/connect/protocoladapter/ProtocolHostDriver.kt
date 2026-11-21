@@ -1,6 +1,7 @@
 package com.modi.connect.protocoladapter
 
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +35,7 @@ internal class ProtocolHostDriver(
     private val reader = Mutex()
     private val entropy = ProtocolHostEntropy(io)
     private var pending: ProtocolHostReceipt? = null
+    private var authorizationAttempt: Job? = null
     private var closed = false
 
     suspend fun drain(budget: Int): Boolean = reader.withLock {
@@ -56,21 +58,26 @@ internal class ProtocolHostDriver(
                     }
                     else -> host(opcode, output, now())
                 }
+                // Capture the attempt providing admission policy, SAS consent or pairing material.
+                if (pending != null && (opcode == 3 || opcode == 4 || opcode == 14)) {
+                    authorizationAttempt = currentCoroutineContext()[Job]
+                }
             }
             val receipt = pending ?: continue
+            val origin = authorizationAttempt
+            val requiresActiveAttempt = receipt.sensitive || origin != null
             val status = try {
-                if (receipt.sensitive) currentCoroutineContext().ensureActive()
+                if (requiresActiveAttempt) {
+                    if (origin?.isCancelled == true) origin.ensureActive()
+                    currentCoroutineContext().ensureActive()
+                }
                 submit(receipt.command, now())
             } catch (error: Throwable) {
-                if (receipt.sensitive) {
-                    pending = null
-                    receipt.clearSensitiveCommand()
-                }
+                if (requiresActiveAttempt) clearPending()
                 throw error
             }
             if (status == 5) return@withLock true
-            pending = null
-            receipt.clearSensitiveCommand()
+            clearPending()
             if (status != 0) throw IOException("Native host receipt rejected: status $status")
             receipt.accepted?.invoke()
         }
@@ -80,9 +87,14 @@ internal class ProtocolHostDriver(
     suspend fun close() = withContext(NonCancellable) {
         reader.withLock {
             closed = true
-            pending?.clearSensitiveCommand()
-            pending = null
+            clearPending()
         }
+    }
+
+    private fun clearPending() {
+        pending?.clearSensitiveCommand()
+        pending = null
+        authorizationAttempt = null
     }
 
     private suspend fun completeIo(output: ByteArray): ByteArray {

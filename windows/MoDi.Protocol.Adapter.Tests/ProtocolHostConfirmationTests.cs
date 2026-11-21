@@ -5,6 +5,29 @@ namespace MoDi.Protocol.Adapter.Tests;
 
 public sealed class ProtocolHostConfirmationTests
 {
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(14)]
+    public async Task Cancelled_pairing_authority_cannot_resume_after_backpressure(ushort opcode)
+    {
+        using var attempt = new CancellationTokenSource();
+        byte[] instance = Enumerable.Repeat((byte)5, 16).ToArray();
+        var io = new ProtocolHostIo(instance, 1, 2, (_, _) => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        var signer = new ProtocolHostSignature(io, instance, [1], (_, _) => throw new InvalidOperationException());
+        var output = new Queue<byte[]>([io.Command(opcode, [])]);
+        int submitted = 0, applied = 0;
+        await using var driver = new ProtocolHostDriver(io, signer, () => output.TryDequeue(out var next) ? next : null,
+            (_, _) => ++submitted == 1 ? 5 : 0, () => 12,
+            (_, _, _, _) => Task.FromResult<ProtocolHostReceipt?>(new(io.Command(10, []), () => applied++)));
+        Assert.True(await driver.DrainAsync(1, attempt.Token));
+        attempt.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => driver.DrainAsync(1, default));
+        Assert.Equal(1, submitted);
+        Assert.Equal(0, applied);
+        Assert.False(await driver.DrainAsync(1, default));
+    }
+
     [Fact]
     public async Task Pake_verifier_setup_keeps_one_reserved_receipt_across_backpressure_then_wipes_it()
     {

@@ -1,6 +1,10 @@
 package com.modi.connect.protocoladapter
 
 import com.modi.connect.core.protocols.ProtocolSessionPhase
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -11,6 +15,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProtocolHostSessionStateTest {
+    @Test fun cancelledPairingAuthorityCannotResumeAfterBackpressure() = kotlinx.coroutines.runBlocking {
+        for (opcode in listOf(3, 4, 14)) {
+            val instance = ByteArray(16) { 5 }
+            val io = ProtocolHostIo(instance, 1, 2, { error("Unexpected send") }, {})
+            val signer = ProtocolHostSignature(io, instance, byteArrayOf(1)) { error("Unexpected sign") }
+            val output = ArrayDeque(listOf(io.command(opcode, ByteArray(0))))
+            var submitted = 0
+            var applied = 0
+            val driver = ProtocolHostDriver(io, signer, output::removeFirstOrNull,
+                { _, _ -> if (++submitted == 1) 5 else 0 }, { 12 }) { _, _, _ ->
+                ProtocolHostReceipt(io.command(10, ByteArray(0))) { applied++ }
+            }
+            val queued = CompletableDeferred<Boolean>()
+            val attempt = launch {
+                queued.complete(driver.drain(1))
+                awaitCancellation()
+            }
+            assertTrue(queued.await())
+            attempt.cancelAndJoin()
+            val rejected = try {
+                driver.drain(1)
+                false
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                true
+            }
+            assertTrue(rejected)
+            assertEquals(1, submitted)
+            assertEquals(0, applied)
+            assertEquals(false, driver.drain(1))
+            driver.close()
+        }
+    }
+
     @Test fun pakeVerifierSetupKeepsOneReservedReceiptAcrossBackpressureThenWipesIt() = kotlinx.coroutines.runBlocking {
         val instance = ByteArray(16) { 5 }
         val io = ProtocolHostIo(instance, 1, 2, { error("Unexpected send") }, {})

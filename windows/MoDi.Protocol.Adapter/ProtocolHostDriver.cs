@@ -29,6 +29,7 @@ internal sealed class ProtocolHostDriver(
     private readonly SemaphoreSlim _reader = new(1, 1);
     private readonly ProtocolHostEntropy _entropy = new(io);
     private ProtocolHostReceipt? _pending;
+    private CancellationToken? _authorizationAttempt;
     private bool _disposed;
 
     internal async Task<bool> DrainAsync(int budget, CancellationToken token)
@@ -58,24 +59,30 @@ internal sealed class ProtocolHostDriver(
                             pakeVerifier.Complete(output, now(), token),
                         _ => await host(opcode, output, now(), token).ConfigureAwait(false)
                     };
+                    // Admission decision, local SAS confirmation and pairing material belong
+                    // to the original attempt even when another drain retries backpressure.
+                    if (_pending is not null && opcode is 3 or 4 or 14) _authorizationAttempt = token;
                 }
 
                 if (_pending is not { } receipt) continue;
+                bool requiresActiveAttempt = receipt.Sensitive || _authorizationAttempt.HasValue;
                 int status;
                 try
                 {
-                    if (receipt.Sensitive) token.ThrowIfCancellationRequested();
+                    if (requiresActiveAttempt)
+                    {
+                        _authorizationAttempt?.ThrowIfCancellationRequested();
+                        token.ThrowIfCancellationRequested();
+                    }
                     status = submit(receipt.Command, now());
                 }
-                catch when (receipt.Sensitive)
+                catch when (requiresActiveAttempt)
                 {
-                    _pending = null;
-                    receipt.ClearSensitiveCommand();
+                    ClearPending();
                     throw;
                 }
                 if (status == 5) return true;
-                _pending = null;
-                receipt.ClearSensitiveCommand();
+                ClearPending();
                 if (status != 0) throw new IOException($"Native host receipt rejected: status {status}");
                 receipt.Accepted?.Invoke();
             }
@@ -90,10 +97,16 @@ internal sealed class ProtocolHostDriver(
         try
         {
             _disposed = true;
-            _pending?.ClearSensitiveCommand();
-            _pending = null;
+            ClearPending();
         }
         finally { _reader.Release(); }
+    }
+
+    private void ClearPending()
+    {
+        _pending?.ClearSensitiveCommand();
+        _pending = null;
+        _authorizationAttempt = null;
     }
 
     private Task<byte[]> CompleteIoAsync(byte[] output, CancellationToken token)
