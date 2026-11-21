@@ -11,6 +11,33 @@ import java.io.File
 import java.nio.file.Files
 
 class NextCoreStateStoreTest {
+    @Test fun olderBackupFromTheSameRemoteSourceCannotReplaceThePendingReview() = withRoot { dir ->
+        // The isolated fixture exercises state ordering with a deterministic signing callback.
+        fun digest(algorithm: String, bytes: ByteArray) = java.security.MessageDigest.getInstance(algorithm).digest(bytes)
+        fun identity(domainRoot: Boolean = false) = ProtectedLocalIdentity(dir, ByteArray::copyOf, ByteArray::copyOf,
+            { digest("SHA-256", it) }, { _, message -> digest("SHA-512", message) }, trustDomainRoot = domainRoot)
+        val root = identity(domainRoot = true)
+        fun open() = NextCoreStateStore.openBound(dir, identity(), { digest("SHA-256", it) }, root,
+            { _, message, signature -> digest("SHA-512", message).contentEquals(signature) })
+        val key = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
+        fun seal(snapshot: TrustConfigurationSnapshot) =
+            TrustConfigurationBackup.seal(snapshot, key) { root.sign(root.readPublicKey(), it) }
+        val remote = open().use { store ->
+            store.createFirstTrustDomain()
+            val snapshot = store.captureTrustConfiguration().copy(sourcePeer = "a".repeat(64), sourceRevision = 12)
+            store.commitTrustConfigurationImport(store.stageTrustConfigurationImport(seal(snapshot), key))
+            snapshot
+        }
+        open().use { reopened ->
+            val older = remote.copy(sourceRevision = 11)
+            assertEquals(TrustImportDisposition.StaleSource, reopened.previewTrustConfiguration(older).disposition)
+            assertThrows(IllegalStateException::class.java) { reopened.stageTrustConfigurationImport(seal(older), key) }
+            assertEquals(12L, reopened.getSnapshot().pendingTrustImport?.sourceRevision)
+            assertEquals(TrustImportDisposition.PendingVerification,
+                reopened.previewTrustConfiguration(older.copy(sourcePeer = "b".repeat(64))).disposition)
+        }
+    }
+
     @Test fun pakeVerifierIsProtectedBoundToTheProfileAndWipedAfterUse() = withRoot { root ->
         val key = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         fun seal(input: ByteArray): ByteArray {

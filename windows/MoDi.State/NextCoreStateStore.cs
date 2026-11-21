@@ -311,7 +311,10 @@ public sealed class NextCoreStateStore : IDisposable
             var presented = candidate.Peers.Select(item => item.PeerId).ToHashSet(StringComparer.Ordinal);
             var revoked = _state.Peers.Where(item => item.Policy == RememberedPeerPolicy.Revoked).Select(item => item.Id);
             var blocked = presented.Intersect(revoked, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            if (candidate.SourcePeer == _state.LocalPeer && candidate.SourceRevision < _state.Revision)
+            bool olderThanLocal = candidate.SourcePeer == _state.LocalPeer && candidate.SourceRevision < _state.Revision;
+            bool olderThanPending = _state.PendingTrustImport is { } pendingReview &&
+                candidate.SourcePeer == pendingReview.SourcePeer && candidate.SourceRevision < pendingReview.SourceRevision;
+            if (olderThanLocal || olderThanPending)
                 return new(TrustImportDisposition.StaleSource, [], Array.AsReadOnly(blocked));
             var pending = presented.Except(blocked, StringComparer.Ordinal).Except(candidate.RevokedPeers, StringComparer.Ordinal)
                 .Where(peer => peer != _state.LocalPeer).Order(StringComparer.Ordinal).ToArray();

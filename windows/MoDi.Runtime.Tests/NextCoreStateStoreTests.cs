@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
 using MoDi.State;
@@ -9,6 +10,37 @@ namespace MoDi.Runtime.Tests;
 
 public sealed class NextCoreStateStoreTests
 {
+    [Fact]
+    public void Older_backup_from_the_same_remote_source_cannot_replace_the_pending_review()
+    {
+        using var dir = new TestRoot();
+        // The isolated fixture exercises state ordering with a deterministic signing callback.
+        ProtectedLocalIdentity Identity(bool domainRoot = false) =>
+            new(dir.Path, seed => seed.ToArray(), bytes => bytes.ToArray(), SHA256.HashData,
+                (_, message) => SHA512.HashData(message.Span), trustDomainRoot: domainRoot);
+        var root = Identity(domainRoot: true);
+        NextCoreStateStore Open() => NextCoreStateStore.OpenBound(dir.Path, Identity(), SHA256.HashData, root,
+            (_, message, signature) => SHA512.HashData(message).AsSpan().SequenceEqual(signature));
+        byte[] key = RandomNumberGenerator.GetBytes(32);
+        TrustConfigurationSnapshot remote;
+        byte[] Seal(TrustConfigurationSnapshot snapshot) =>
+            TrustConfigurationBackup.Seal(snapshot, key, message => root.Sign(root.ReadPublicKey(), message));
+        using (var store = Open())
+        {
+            store.CreateFirstTrustDomain();
+            remote = store.CaptureTrustConfiguration() with { SourcePeer = new('a', 64), SourceRevision = 12 };
+            store.CommitTrustConfigurationImport(store.StageTrustConfigurationImport(Seal(remote), key));
+        }
+
+        using var reopened = Open();
+        var older = remote with { SourceRevision = 11 };
+        Assert.Equal(TrustImportDisposition.StaleSource, reopened.PreviewTrustConfiguration(older).Disposition);
+        Assert.Throws<InvalidOperationException>(() => reopened.StageTrustConfigurationImport(Seal(older), key));
+        Assert.Equal(12, reopened.GetSnapshot().PendingTrustImport!.SourceRevision);
+        Assert.Equal(TrustImportDisposition.PendingVerification,
+            reopened.PreviewTrustConfiguration(older with { SourcePeer = new('b', 64) }).Disposition);
+    }
+
     [Fact]
     public void Pake_budget_is_scoped_to_the_registration_and_survives_restart()
     {

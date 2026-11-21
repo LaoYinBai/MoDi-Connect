@@ -247,7 +247,11 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         val presented = candidate.peers.map { it.peerId }.toSet()
         val revoked = state.peers.filter { it.policy == RememberedPeerPolicy.Revoked }.map { it.id }
         val blocked = presented.intersect(revoked).sorted()
-        if (candidate.sourcePeer == state.localPeer && candidate.sourceRevision < state.revision)
+        val olderThanLocal = candidate.sourcePeer == state.localPeer && candidate.sourceRevision < state.revision
+        val pendingReview = state.pendingTrustImport
+        val olderThanPending = pendingReview != null && candidate.sourcePeer == pendingReview.sourcePeer &&
+            candidate.sourceRevision < pendingReview.sourceRevision
+        if (olderThanLocal || olderThanPending)
             return@synchronized TrustImportPreview(TrustImportDisposition.StaleSource, emptyList(), Collections.unmodifiableList(blocked))
         val pending = (presented - blocked.toSet() - candidate.revokedPeers.toSet() - state.localPeer).sorted()
         TrustImportPreview(TrustImportDisposition.PendingVerification, Collections.unmodifiableList(pending),
