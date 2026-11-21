@@ -157,6 +157,7 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
                     val invite = selectedInvitation
                     if (invite == null) core().connectionControl.connect(checkNotNull(owner), target)
                     else core().connectionControl.connectInvitation(checkNotNull(owner), target, invite.first)
+                        .also { selectedInvitation = null }
                 }
                 finally { core().peers.clearTarget(checkNotNull(owner), target); if (confirmation == target) confirmation = null }
             } else retained?.let { core().connectionControl.connectRetained(checkNotNull(owner), it) }

@@ -137,9 +137,10 @@ No key, credential, private source or guessed wire algorithm belongs in this SDK
 
 Map those APIs inside the protocol plugin and update artifact references/approval metadata and
 vectors. Kernel, transport implementations, Audio and UI must not begin decoding protocol messages.
-Actual binary APIs are not delivered yet: a thin mapping and integration debugging may still be
-needed; replacing one DLL/JAR without any adapter work is not promised. Candidate APIs are reviewed
-again against actual consumers before the takeover is closed, not silently treated as stable SDK.
+Local 0.2.0 development candidates provide native admission, framing and Session APIs for isolated
+test consumers. The approved production profile remains 0.1.1 and lacks a NextCore Session. Activation
+of a new profile requires the approved artifact, its explicit adapter, and product validation against
+the live application consumers. Candidate API signatures can still change before that approval.
 
 ## Invitation / pairing consumer profile (SDK 0.1.13)
 
@@ -148,6 +149,9 @@ again against actual consumers before the takeover is closed, not silently treat
 The actual protected connection dispatcher consumes the profile: current caller, explicit feature `protocol.invitations`, bounded presentation (64 KiB UTF-8), bounded lifetime (at most ten minutes), and 1–8 distinct registered generic provider endpoints. An owned returned invitation releases only its issuer scope. The UI consumer must release the previous issuer before refreshing and pass a selected parsed endpoint through the same owner-bound target confirmation/connection path. It must not log presentation bodies. The existing approved 0.1.1 bridge explicitly refuses both methods; test producers are not shipped or granted real authentication.
 
 `ConfirmInvitationAsync` / `confirmInvitation` checks that the selected endpoint came from the parsed document, then records a caller-owned, expiring target in the Peer directory. The dispatcher binds the confirmation to a digest of the exact presentation. The host-only `IProtocolInvitationAdmissionUsage` exposes the presentation to the approved adapter during provisional admission and drops it when that usage quiesces. Invitation and Session feature contracts use version 0.1.0. The dispatcher checks the advertised contract versions before parser or transport calls.
+
+After a successful Android invitation connection, the audio screen releases its selected presentation.
+Any later trusted reconnect is governed by the retained target and current authorization.
 
 Full UI mounting remains a takeover consumer; the companion Session control profile is described below.
 
