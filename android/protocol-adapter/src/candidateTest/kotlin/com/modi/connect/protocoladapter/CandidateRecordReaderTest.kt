@@ -784,7 +784,11 @@ class CandidateRecordReaderTest {
             }
 
             suspend fun close(now: Long = 102) {
-                native.stop(now)
+                clock = now
+                pump.requestStop {
+                    val request = native.stop(now)
+                    assertTrue(request.status == ProtocolSession.OK || request.status == ProtocolSession.BUSY)
+                }
                 outputs(now)
                 assertEquals(ProtocolSession.OK, native.drive(ByteArray(0), now, 1).status)
                 outputs(now)

@@ -30,7 +30,22 @@ internal sealed class ProtocolHostDriver(
     private readonly ProtocolHostEntropy _entropy = new(io);
     private ProtocolHostReceipt? _pending;
     private CancellationToken? _authorizationAttempt;
+    private bool _pendingMaintenance, _stopping;
     private bool _disposed;
+
+    internal async Task RequestStopAsync(Action stopNative, CancellationToken token)
+    {
+        await _reader.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _stopping = true;
+            // Native never accepted a maintenance command that returned backpressure.
+            if (_pendingMaintenance) ClearPending();
+            stopNative();
+        }
+        finally { _reader.Release(); }
+    }
 
     internal async Task<bool> DrainAsync(int budget, CancellationToken token)
     {
@@ -41,7 +56,11 @@ internal sealed class ProtocolHostDriver(
             ObjectDisposedException.ThrowIf(_disposed, this);
             for (int step = 0; step < budget; step++)
             {
-                _pending ??= beforePoll?.Invoke();
+                if (_pending is null && !_stopping)
+                {
+                    _pending = beforePoll?.Invoke();
+                    _pendingMaintenance = _pending is not null;
+                }
                 if (_pending is null)
                 {
                     var output = poll();
@@ -106,6 +125,7 @@ internal sealed class ProtocolHostDriver(
     {
         _pending?.ClearSensitiveCommand();
         _pending = null;
+        _pendingMaintenance = false;
         _authorizationAttempt = null;
     }
 

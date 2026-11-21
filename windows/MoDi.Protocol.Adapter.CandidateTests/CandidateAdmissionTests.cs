@@ -306,7 +306,6 @@ public sealed partial class CandidateRecordReaderTests
         internal long? Deadline => _temporary?.DeadlineUs;
         private int _releases;
         private bool _consented;
-        private bool _stopping;
 
         internal AdmissionPeer(byte id, byte role, NextCoreStateStore store, ProtectedLocalIdentity identity, bool temporary,
             ProtectedLocalIdentity? domainRoot = null, CandidateQrMaterial? qr = null, CandidatePakeMaterial? pake = null,
@@ -386,7 +385,7 @@ public sealed partial class CandidateRecordReaderTests
             var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(identity.Sign(publicKey, bytes)));
             _driver = new(_io, signer, _native.TryPoll, (bytes, now) => (int)_native.DriveAsync(bytes, now, 1).Result.Status,
                 () => _now, CompleteHostAsync, (alias, generation) => alias == _activeAlias && generation == alias ? _recoveryIo : null,
-                () => _stopping ? null : State.MaintainAuthority(_io, _now), qrConsumption, pakeVerifier);
+                () => State.MaintainAuthority(_io, _now), qrConsumption, pakeVerifier);
         }
 
         private Task<ProtocolHostReceipt?> CompleteHostAsync(ushort opcode, byte[] output, ulong now, CancellationToken token)
@@ -551,8 +550,11 @@ public sealed partial class CandidateRecordReaderTests
         internal async Task StopAsync(ulong now)
         {
             _now = now;
-            _stopping = true;
-            _native.Stop(now);
+            await _driver.RequestStopAsync(() =>
+            {
+                var request = _native.Stop(now);
+                Assert.True(request.Status is Candidate.NativeStatus.Ok or Candidate.NativeStatus.Busy);
+            }, default);
             Assert.False(await _driver.DrainAsync(32, default));
             Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, now, 1)).Status);
             Assert.False(await _driver.DrainAsync(32, default));

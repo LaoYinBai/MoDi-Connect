@@ -36,13 +36,26 @@ internal class ProtocolHostDriver(
     private val entropy = ProtocolHostEntropy(io)
     private var pending: ProtocolHostReceipt? = null
     private var authorizationAttempt: Job? = null
+    private var pendingMaintenance = false
+    private var stopping = false
     private var closed = false
+
+    suspend fun requestStop(stopNative: () -> Unit) = reader.withLock {
+        check(!closed) { "Protocol host driver is closed" }
+        stopping = true
+        // Native never accepted a maintenance command that returned backpressure.
+        if (pendingMaintenance) clearPending()
+        stopNative()
+    }
 
     suspend fun drain(budget: Int): Boolean = reader.withLock {
         require(budget > 0)
         check(!closed) { "Protocol host driver is closed" }
         for (step in 0 until budget) {
-            if (pending == null) pending = beforePoll()
+            if (pending == null && !stopping) {
+                pending = beforePoll()
+                pendingMaintenance = pending != null
+            }
             if (pending == null) {
                 val output = poll() ?: return@withLock false
                 if (output.size < 32) throw IOException("Truncated native output")
@@ -94,6 +107,7 @@ internal class ProtocolHostDriver(
     private fun clearPending() {
         pending?.clearSensitiveCommand()
         pending = null
+        pendingMaintenance = false
         authorizationAttempt = null
     }
 

@@ -15,6 +15,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProtocolHostSessionStateTest {
+    @Test fun nativeStopDiscardsUnsubmittedMaintenanceAndDrainsCompletion() = kotlinx.coroutines.runBlocking {
+        val instance = ByteArray(16) { 5 }
+        val io = ProtocolHostIo(instance, 1, 2, { error("Unexpected send") }, {})
+        val signer = ProtocolHostSignature(io, instance, byteArrayOf(1)) { error("Unexpected sign") }
+        val output = ArrayDeque<ByteArray>()
+        var maintenance = 0
+        var submitted = 0
+        var stopped = false
+        var completed = false
+        val driver = ProtocolHostDriver(io, signer, output::removeFirstOrNull, { command, _ ->
+            submitted++
+            val opcode = ByteBuffer.wrap(command).order(ByteOrder.LITTLE_ENDIAN).getShort(2).toInt()
+            assertEquals(if (stopped) 11 else 21, opcode)
+            if (stopped) 0 else 5
+        }, { 12 }, beforePoll = {
+            maintenance++
+            ProtocolHostReceipt(io.command(21, ByteArray(0))) { error("Unsubmitted maintenance committed") }
+        }) { _, _, _ ->
+            ProtocolHostReceipt(io.command(11, ByteArray(0))) { completed = true }
+        }
+        assertTrue(driver.drain(1))
+        driver.requestStop {
+            stopped = true
+            output.add(io.command(7, ByteArray(0)))
+        }
+        assertEquals(false, driver.drain(2))
+        assertTrue(completed)
+        assertEquals(1, maintenance)
+        assertEquals(2, submitted)
+        driver.close()
+    }
+
     @Test fun cancelledPairingAuthorityCannotResumeAfterBackpressure() = kotlinx.coroutines.runBlocking {
         for (opcode in listOf(3, 4, 14)) {
             val instance = ByteArray(16) { 5 }

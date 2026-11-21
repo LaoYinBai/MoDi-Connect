@@ -5,6 +5,40 @@ namespace MoDi.Protocol.Adapter.Tests;
 
 public sealed class ProtocolHostConfirmationTests
 {
+    [Fact]
+    public async Task Native_stop_discards_unsubmitted_maintenance_and_drains_completion()
+    {
+        byte[] instance = Enumerable.Repeat((byte)5, 16).ToArray();
+        var io = new ProtocolHostIo(instance, 1, 2, (_, _) => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        var signer = new ProtocolHostSignature(io, instance, [1], (_, _) => throw new InvalidOperationException());
+        var output = new Queue<byte[]>();
+        int maintenance = 0, submitted = 0;
+        bool stopped = false, completed = false;
+        await using var driver = new ProtocolHostDriver(io, signer, () => output.TryDequeue(out var next) ? next : null,
+            (command, _) =>
+            {
+                submitted++;
+                var opcode = BinaryPrimitives.ReadUInt16LittleEndian(command.AsSpan(2));
+                Assert.Equal(stopped ? 11 : 21, opcode);
+                return stopped ? 0 : 5;
+            }, () => 12, (_, _, _, _) => Task.FromResult<ProtocolHostReceipt?>(new(io.Command(11, []), () => completed = true)),
+            beforePoll: () =>
+            {
+                maintenance++;
+                return new(io.Command(21, []), () => throw new InvalidOperationException("Unsubmitted maintenance committed"));
+            });
+        Assert.True(await driver.DrainAsync(1, default));
+        await driver.RequestStopAsync(() =>
+        {
+            stopped = true;
+            output.Enqueue(io.Command(7, []));
+        }, default);
+        Assert.False(await driver.DrainAsync(2, default));
+        Assert.True(completed);
+        Assert.Equal(1, maintenance);
+        Assert.Equal(2, submitted);
+    }
+
     [Theory]
     [InlineData(3)]
     [InlineData(4)]
