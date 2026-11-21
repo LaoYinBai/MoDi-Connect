@@ -41,9 +41,10 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
             lock (_gate)
             {
                 if (_nativePhase == 10) return ProtocolSessionPhase.Closed;
+                if (_nativePhase is 9 or 11) return ProtocolSessionPhase.Failed;
                 if (!PolicyAllowsUse()) return ProtocolSessionPhase.Revoked;
                 if (_nativePhase == 8) return ProtocolSessionPhase.Closing;
-                if (_confirmationFailed || _nativePhase is 9 or 11) return ProtocolSessionPhase.Failed;
+                if (_confirmationFailed) return ProtocolSessionPhase.Failed;
                 if (_recovering && _authorization is not null) return ProtocolSessionPhase.Recovering;
                 return _nativePhase == 6 && _authorization is not null && _paths.Count > 0 && _confirmAdmission is null
                     ? ProtocolSessionPhase.Authenticated : ProtocolSessionPhase.Authenticating;

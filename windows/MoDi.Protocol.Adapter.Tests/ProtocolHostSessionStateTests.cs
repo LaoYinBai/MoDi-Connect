@@ -206,6 +206,11 @@ public sealed class ProtocolHostSessionStateTests
         pending.Accepted!();
         Assert.Equal(ProtocolSessionPhase.Revoked, state.Phase);
         Assert.Null(state.PrepareWithdrawal(io));
+        state.Observe(io.Command(7, [9, 0, 0]));
+        Assert.Equal(ProtocolSessionPhase.Failed, state.Phase);
+        Assert.Null(state.VerifiedPeer);
+        state.Observe(io.Command(7, [10, 0, 0]));
+        Assert.Equal(ProtocolSessionPhase.Closed, state.Phase);
     }
 
     [Fact]

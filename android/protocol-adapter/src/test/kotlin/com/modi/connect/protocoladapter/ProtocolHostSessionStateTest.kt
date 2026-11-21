@@ -205,6 +205,11 @@ class ProtocolHostSessionStateTest {
         assertTrue(state.withdraw(instance, 1))
         state.observe(io.command(17, completion), 61)
         assertEquals(ProtocolSessionPhase.Revoked, state.phase)
+        phase(9)
+        assertEquals(ProtocolSessionPhase.Failed, state.phase)
+        assertEquals(null, state.verifiedPeer())
+        phase(10)
+        assertEquals(ProtocolSessionPhase.Closed, state.phase)
     }
 
     private fun buffer(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)

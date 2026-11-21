@@ -45,9 +45,10 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     val phase: ProtocolSessionPhase
         @Synchronized get() = when {
             nativePhase == 10 -> ProtocolSessionPhase.Closed
+            nativePhase == 9 || nativePhase == 11 -> ProtocolSessionPhase.Failed
             !policyAllowsUse() -> ProtocolSessionPhase.Revoked
             nativePhase == 8 -> ProtocolSessionPhase.Closing
-            confirmationFailed || nativePhase == 9 || nativePhase == 11 -> ProtocolSessionPhase.Failed
+            confirmationFailed -> ProtocolSessionPhase.Failed
             recovering && authorization != null -> ProtocolSessionPhase.Recovering
             nativePhase == 6 && authorization != null && paths.isNotEmpty() && confirmAdmission == null -> ProtocolSessionPhase.Authenticated
             else -> ProtocolSessionPhase.Authenticating
