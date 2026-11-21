@@ -129,17 +129,29 @@ internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposit
         catch (Exception error) { _error = FailureCode(error); return OperationResult.Failure(_error, "当前协议尚不支持连接邀请"); }
         finally { Publish(); _commands.Release(); }
     }
-    private static string FailureCode(Exception error) => error is ProtocolCapabilityUnavailableException ? "PROTOCOL_CAPABILITY_UNAVAILABLE" : "CLIENT_" + error.GetType().Name.ToUpperInvariant();
+    private const string ProtocolArtifactLoadFailure = "APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED";
+    private static string FailureCode(Exception error) => error switch
+    {
+        ProtocolCapabilityUnavailableException { Code: ProtocolArtifactLoadFailure } => ProtocolArtifactLoadFailure,
+        ProtocolCapabilityUnavailableException => "PROTOCOL_CAPABILITY_UNAVAILABLE",
+        _ => "CLIENT_" + error.GetType().Name.ToUpperInvariant(),
+    };
     private void Publish() {
-        var core = product(); var missing = !core.Protocol.GetSnapshot().SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions");
+        var core = product();
+        var protocol = core.Protocol.GetSnapshot();
+        var missing = !protocol.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions");
+        var loadFailure = protocol.Failure?.Diagnostic == ProtocolArtifactLoadFailure;
         var metrics = core.AudioClient.Prepared is { } request ? core.AudioRoot.GetMetrics(request) : null;
         var session = _session?.GetSnapshot(); var authenticated = session?.Phase == ProtocolSessionPhase.Authenticated;
         var state = _recovery?.IsRunning == true ? ReceiverState.Reconnecting : _connecting ? ReceiverState.Connecting : authenticated ? metrics?.IsReceiving == true ? ReceiverState.Streaming : ReceiverState.Connected : ReceiverState.Idle;
         var provider = core.Sessions.GetSnapshot().Sessions.FirstOrDefault(item => item.Id == session?.Binding.SessionId)?.Connections.FirstOrDefault(item => item.Id == session?.Binding.ConnectionId)?.Provider;
-        var code = _error ?? (missing ? "PROTOCOL_CAPABILITY_UNAVAILABLE" : core.AudioClient.Failure?.Code.ToString());
+        var code = _error ?? (loadFailure ? ProtocolArtifactLoadFailure :
+            missing ? "PROTOCOL_CAPABILITY_UNAVAILABLE" : core.AudioClient.Failure?.Code.ToString());
         var links = core.Transports.GetProviders().Select(provider => new LinkStatusSnapshot(MapLink(provider.Id), LinkAvailability.Inactive, provider.Id.Value,
             missing ? "等待协议支持" : "可用")).ToArray();
-        _receiver.Set(new(state, missing ? "当前协议尚不支持NextCore连接；本地功能可用" : state.ToString(), authenticated && provider is { } activeProvider ? MapLink(activeProvider) : LinkKind.None,
+        var message = loadFailure ? "协议制品加载失败，本地功能可用" :
+            missing ? "当前协议尚不支持NextCore连接；本地功能可用" : state.ToString();
+        _receiver.Set(new(state, message, authenticated && provider is { } activeProvider ? MapLink(activeProvider) : LinkKind.None,
             metrics?.Route ?? 1, "系统音频", metrics?.Route >= 2 ? "CABLE Input（虚拟麦克风）" : "系统默认扬声器", metrics?.Rms ?? 0, links, false, false, 0, code, code == null ? null : "连接能力尚未就绪"), presentationContext);
         var observations = core.Peers.GetSnapshot().Observations;
         _pairing.Set(_pairing.Snapshot with { Devices = observations.Select(item => new PairedDeviceSnapshot(item.Id.ToString(), item.AdvertisedName ?? "附近设备", "尚未连接")).ToArray(), ErrorCode = code, ErrorMessage = code == null ? null : "当前协议尚不支持连接邀请" }, presentationContext);

@@ -57,7 +57,7 @@ public sealed partial class SessionDirectoryPlugin
         if (protocol is not IProtocolAdmissionControl profile || status?.Failure != null || status == null ||
             !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.admission" && item.ContractVersion == "0.1.0") ||
             !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions" && item.ContractVersion == "0.1.0"))
-            throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION");
+            throw new ProtocolCapabilityUnavailableException(status?.Failure?.Diagnostic ?? "APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION");
         return profile;
     }
 }

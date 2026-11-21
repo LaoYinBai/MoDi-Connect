@@ -96,7 +96,11 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
         if (synchronized(gate) { closing }) return
         if (queued.trySend(body).isFailure) reportError("操作队列已满，请稍后重试")
     }
-    private fun errorMessage(error: Throwable) = if (error is ProtocolCapabilityUnavailableException) "当前协议尚不支持NextCore连接" else "操作失败：${error.javaClass.simpleName}"
+    private fun errorMessage(error: Throwable) = when {
+        error is ProtocolCapabilityUnavailableException && error.code == "APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED" -> "协议制品加载失败，本地功能可用"
+        error is ProtocolCapabilityUnavailableException -> "当前协议尚不支持NextCore连接"
+        else -> "操作失败：${error.javaClass.simpleName}"
+    }
     override fun currentStartRequest() = synchronized(gate) { LinkStartRequest(selected, generation) }
     private suspend fun detachSelectedSession() {
         val old = session ?: return
@@ -214,7 +218,13 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     override fun resetConfiguration(): String { requestAudioStop(); action { stopRecoveryOwner(true); stopOwned(); detachSelectedSession(); clearConfirmation(); selectedObservation = null; selectedInvitation = null; selectedRoute = 0; core().audioCapture.selectRoute(1); core().audioCapture.setVolume(1f); generation++; publish() }; return "已请求重置墨堤配置" }
     override fun forceDisconnect() = clearPairing()
     override fun networkDiagnostics() = "已发现设备：${core().peers.getSnapshot().observations.size}；当前状态：${states.value.statusMessage}"
-    override fun diagnosticsText() = "墨堤 / NextCore 2.0\n${networkDiagnostics()}\n协议制品：${core().protocol.getSnapshot().artifactVersion}"
+    override fun diagnosticsText(): String {
+        val protocol = core().protocol.getSnapshot()
+        return buildString {
+            append("墨堤 / NextCore 2.0\n${networkDiagnostics()}\n协议制品：${protocol.artifactVersion}")
+            protocol.failure?.let { append("\n协议状态：${it.diagnostic}") }
+        }
+    }
     override fun audioConfigLabel() = "Opus"
     private fun publish() {
         val root = core(); val missing = root.protocol.getSnapshot().supportedFeatures.none { it.capabilityId.value == "protocol.sessions" }

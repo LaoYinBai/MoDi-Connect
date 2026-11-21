@@ -36,7 +36,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         invitationPresentation: String? = null): ProtocolSessionOwner {
         currentCoroutineContext().ensureActive(); val target = authorize(); val confirmation = target.confirmationId; val expectedPeer = target.expectedPeer; val status = protocol.getSnapshot()
         if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
-            throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
+            throw ProtocolCapabilityUnavailableException(status.failure?.diagnostic ?: "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
         val needsAdmission = intent != ConnectionIntent.TrustedReconnect || expectedPeer == null
         if (needsAdmission) sessions.requireAdmission()
         val call = synchronized(gate) {

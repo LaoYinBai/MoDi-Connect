@@ -80,6 +80,22 @@ class ConfirmedConnectionTest {
         assertTrue(runCatching { f.control.connect(f.caller, target) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
         assertEquals(0, f.probe.connects); assertTrue(f.sessionControl.getProtocolSessions().isEmpty()); f.host.shutdown()
     } }
+    @Test fun `artifact load failure is reported before any transport effect`() = runBlocking { withTimeout(5000) {
+        val f = Fixture()
+        f.host.initialize()
+        f.protocol.failure = PluginFailure(PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED")
+        try {
+            val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+            val connect = runCatching { f.control.connect(f.caller, target) }.exceptionOrNull() as ProtocolCapabilityUnavailableException
+            val listen = runCatching { f.control.listen(f.caller, f.probe.descriptor.id) { } }.exceptionOrNull() as ProtocolCapabilityUnavailableException
+            val invite = runCatching { f.control.readInvitation(f.caller, "opaque") }.exceptionOrNull() as ProtocolCapabilityUnavailableException
+            assertEquals(f.protocol.failure?.diagnostic, connect.code)
+            assertEquals(connect.code, listen.code)
+            assertEquals(connect.code, invite.code)
+            assertEquals(0, f.probe.connects + f.probe.listens + f.protocol.reads)
+            assertTrue(f.sessionControl.getProtocolSessions().isEmpty())
+        } finally { f.host.shutdown() }
+    } }
     @Test fun `revoked target after physical return closes new wire without authenticating`() = runBlocking { withTimeout(5000) {
         val f = Fixture(); f.host.initialize(); val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
         f.probe.beforeReturn = { f.source.close() }
@@ -214,7 +230,8 @@ class ConfirmedConnectionTest {
         var admittedPeer = PeerId.parse("remote")
         var runAdmission: (suspend (IProtocolAdmissionUsage) -> Unit)? = null
         var contractVersion = "0.1.0"; var available = true; var admissionAvailable = true; var foreignAdmission = false; var admissionCloses = 0; var invitations = false; var expired = false; var reads = 0; var issuerReleases = 0
-        override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion), ProvidedService(CapabilityId.parse("protocol.admission"), contractVersion)).filter { admissionAvailable || it.capabilityId.value != "protocol.admission" } + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList())
+        var failure: PluginFailure? = null
+        override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion), ProvidedService(CapabilityId.parse("protocol.admission"), contractVersion)).filter { admissionAvailable || it.capabilityId.value != "protocol.admission" } + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList(), failure)
         override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
             beforeAdmission?.invoke()
             lastAdmission = binding

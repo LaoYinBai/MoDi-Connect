@@ -11,7 +11,7 @@ internal fun requireAdmission(protocol: IProtocolControl?): IProtocolAdmissionCo
     if (protocol !is IProtocolAdmissionControl || status?.failure != null || status == null ||
         status.supportedFeatures.none { it.capabilityId.value == "protocol.admission" && it.contractVersion == "0.1.0" } ||
         status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
-        throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION")
+        throw ProtocolCapabilityUnavailableException(status?.failure?.diagnostic ?: "APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION")
     return protocol
 }
 

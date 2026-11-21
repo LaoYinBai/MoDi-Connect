@@ -34,7 +34,7 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
         token.ThrowIfCancellationRequested(); var target = authorize(); var confirmation = target.ConfirmationId;
         var status = protocol.GetSnapshot();
         if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions" && item.ContractVersion == "0.1.0"))
-            throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION");
+            throw new ProtocolCapabilityUnavailableException(status.Failure?.Diagnostic ?? "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION");
         bool needsAdmission = intent != ConnectionIntent.TrustedReconnect || target.ExpectedPeer == null;
         if (needsAdmission) sessions.RequireAdmission();
         IChildResourceScope call;

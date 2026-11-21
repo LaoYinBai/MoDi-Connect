@@ -13,7 +13,7 @@ internal class ProtocolPairingConsumer(private val protocol: IProtocolControl, p
         if (!currentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         val status = protocol.getSnapshot()
         if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.invitations" && it.contractVersion == "0.1.0" } || protocol !is IProtocolPairingControl)
-            throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
+            throw ProtocolCapabilityUnavailableException(status.failure?.diagnostic ?: "APPROVED_PROTOCOL_MISSING_INVITATIONS")
         return protocol
     }
     fun checkAvailable(caller: PluginInstanceId) { require(caller) }

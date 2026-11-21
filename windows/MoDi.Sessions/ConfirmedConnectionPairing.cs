@@ -17,7 +17,7 @@ public sealed partial class ConfirmedConnectionDispatcher
         if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         var status = protocol.GetSnapshot();
         if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.invitations" && item.ContractVersion == "0.1.0") || protocol is not IProtocolPairingControl pairing)
-            throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS");
+            throw new ProtocolCapabilityUnavailableException(status.Failure?.Diagnostic ?? "APPROVED_PROTOCOL_MISSING_INVITATIONS");
         return pairing;
     }
     private static void ValidateExpiry(DateTimeOffset expires)
