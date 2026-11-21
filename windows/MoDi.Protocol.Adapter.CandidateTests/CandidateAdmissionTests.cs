@@ -157,8 +157,14 @@ public sealed partial class CandidateRecordReaderTests
     {
         ulong now = checked((ulong)WindowsProtocolClock.NowUs());
         var a = new AdmissionPeer(81, 0, left, leftIdentity, temporary, leftRoot, qr, pake);
-        var b = new AdmissionPeer(82, 1, right, rightIdentity, temporary, qr: qr, pake: pake);
         await a.StartAsync(now);
+        var incoming = await a.InspectPendingOfferAsync(now);
+        Assert.Equal(Candidate.NativeStatus.Ok, incoming.Status);
+        Assert.Equal(qr is not null ? (byte)1 : pake is not null ? (byte)3 : (byte)2, incoming.Entry);
+        Assert.Equal(temporary ? (byte)2 : (byte)1, incoming.Mode);
+        Assert.Equal(qr?.InvitationId ?? pake?.Registration ?? new byte[16], incoming.Invitation.ToArray());
+        var b = new AdmissionPeer(82, 1, right, rightIdentity, temporary, qr: qr, pake: pake);
+        Assert.Null(b.State.VerifiedPeer);
         await b.StartAsync(now);
         now++;
         async Task UntilAsync(Func<bool> condition)
@@ -418,6 +424,13 @@ public sealed partial class CandidateRecordReaderTests
         internal async Task StartAsync(ulong now) => Assert.Equal(Candidate.NativeStatus.Ok, (await _native.DriveAsync(
             _io.AddPath(_instance, Guid.NewGuid(), new(TransportProviderId.Parse("community.test"), TransportDeliveryMode.Message, 1200),
                 [1], _instance, 1), now, 1)).Status);
+
+        internal async Task<Candidate.IncomingOfferHint> InspectPendingOfferAsync(ulong now)
+        {
+            _now = now;
+            Assert.False(await _driver.DrainAsync(32, default));
+            return Candidate.ProtocolSession.InspectIncomingOffer(_outbound.Peek());
+        }
 
         internal async Task TurnAsync(AdmissionPeer other, ulong now)
         {

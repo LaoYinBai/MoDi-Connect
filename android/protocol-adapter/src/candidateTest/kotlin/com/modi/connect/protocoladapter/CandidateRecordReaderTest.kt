@@ -795,8 +795,16 @@ class CandidateRecordReaderTest {
             }
         }
         val a = Peer(41, 0, sockets?.first, left, leftIdentity, leftDomainRoot)
+        assertEquals(ProtocolSession.OK, a.native.drive(a.path(), 0, 1).status)
+        a.outputs(0)
+        val incomingOffer = ProtocolSession.inspectIncomingOffer(a.outgoing.first())
+        assertEquals(ProtocolSession.OK, incomingOffer.status)
+        assertEquals(entry, incomingOffer.entry)
+        assertEquals(if (temporary) 2 else 1, incomingOffer.mode)
+        assertArrayEquals(registration ?: ByteArray(16), incomingOffer.invitation())
         val b = Peer(42, 1, sockets?.second, right, rightIdentity)
-        for (peer in listOf(a, b)) assertEquals(ProtocolSession.OK, peer.native.drive(peer.path(), 0, 1).status)
+        assertNull(b.projection.verifiedPeer())
+        assertEquals(ProtocolSession.OK, b.native.drive(b.path(), 0, 1).status)
         suspend fun turn(now: Long) {
             for ((peer, other) in listOf(a to b, b to a)) {
                 peer.transferFrom(other)
