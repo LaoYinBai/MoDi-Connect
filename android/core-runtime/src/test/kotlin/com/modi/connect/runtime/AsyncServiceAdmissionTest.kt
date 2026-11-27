@@ -10,6 +10,7 @@ interface IDeferredResultService { suspend fun read(): Deferred<Int> }
 interface INestedFlowService { suspend fun read(): Flow<Int> }
 interface ICustomCounterFlow : Flow<Int>
 interface ICustomFlowService { fun read(): ICustomCounterFlow }
+interface IByteArrayFlowService { fun read(): Flow<ByteArray> }
 interface ILeakedScopeService { suspend fun read(): IResourceScope }
 interface INativeControlProfile : IHostControl { suspend fun inspect(): Int }
 
@@ -20,6 +21,15 @@ class AsyncServiceAdmissionTest {
     @Test fun `unmanaged nested job is rejected`() = reject(IDeferredResultService::class.java)
     @Test fun `unwrapped flow returned from suspend is rejected`() = reject(INestedFlowService::class.java)
     @Test fun `unwrapped flow subtype is rejected`() = reject(ICustomFlowService::class.java)
+    @Test fun `top level byte array flow is accepted`() = runBlocking {
+        val scope = OwnedResourceScope(); val registry = ScopedServiceRegistry(); val cap = CapabilityId.parse("test.byte-flow")
+        val manifest = PluginManifest(PluginId.parse("test.byte-flow-provider"), "test.publisher", "0.1.0", "*",
+            roles = listOf(PluginRole.CoreService), providedServices = listOf(ProvidedService(cap, "0.1.0")))
+        registry.bindPublisher(manifest, PluginInstanceId.new(), scope).publish(cap, IByteArrayFlowService::class.java) {
+            object : IByteArrayFlowService { override fun read() = kotlinx.coroutines.flow.emptyFlow<ByteArray>() }
+        }
+        scope.stop()
+    }
     @Test fun `scope authority cannot escape in suspended result`() = reject(ILeakedScopeService::class.java)
     private fun <T : Any> reject(contract: Class<T>) = runBlocking {
         val scope = OwnedResourceScope(); val registry = ScopedServiceRegistry(); val cap = CapabilityId.parse("test.admission")
