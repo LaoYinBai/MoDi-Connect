@@ -67,6 +67,7 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
                     }
                     linked.Token.ThrowIfCancellationRequested();
                     if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    linked.Token.ThrowIfCancellationRequested();
                     result = opened;
                 }
                 catch (Exception error)

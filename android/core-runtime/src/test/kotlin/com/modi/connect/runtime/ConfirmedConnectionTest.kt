@@ -51,6 +51,23 @@ class ConfirmedConnectionTest {
         assertEquals(f.probe.lastRequest!!.generation, f.protocol.lastAdmission!!.attemptGeneration)
         f.host.shutdown()
     } }
+    @Test fun `cancellation at final authority check closes the admitted session`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(false)
+        f.host.initialize()
+        val caller = SupervisorJob()
+        f.protocol.afterOpen = { currentCoroutineContext().cancel() }
+        try {
+            val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+            val result = runCatching { withContext(caller) { f.control.connect(f.caller, target) } }
+            assertTrue(result.exceptionOrNull() is CancellationException)
+            assertEquals(1, f.probe.wire.closes)
+            assertTrue(f.sessionControl.getProtocolSessions().isEmpty())
+        } finally {
+            caller.cancel()
+            f.host.shutdown()
+        }
+    } }
+
     @Test fun `claimed peer constrains admission and cannot skip the proof`() = runBlocking { withTimeout(5000) {
         val f = Fixture(); f.host.initialize()
         val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
@@ -219,7 +236,9 @@ class ConfirmedConnectionTest {
         private val registry = SessionRegistry(PeerId.parse("local")); private val pool = ConnectionLeasePool(registry)
         private val hub = TransportRuntime { host.isCurrentPlugin(it) }
         val sessionControl = SessionDirectoryPlugin(registry, pool, protocol, { PluginInstanceId.new() })
-        val control = ConfirmedConnectionDispatcher(directory, hub, pool, sessionControl, protocol, confirmInvitation = directory::confirmInvitationTarget) { it == caller }
+        val control = ConfirmedConnectionDispatcher(directory, hub, pool, sessionControl, protocol, confirmInvitation = directory::confirmInvitationTarget) {
+            it == caller
+        }
         val source = directory.openSource(probe.descriptor.id)
         init {
             val manifest = PluginManifest(PluginId.parse("test.transport"), "test", "0.1.0", "*", roles = listOf(PluginRole.Transport))
@@ -236,6 +255,7 @@ class ConfirmedConnectionTest {
         var runAdmission: (suspend (IProtocolAdmissionUsage) -> Unit)? = null
         var contractVersion = "0.1.0"; var available = true; var admissionAvailable = true; var foreignAdmission = false; var admissionCloses = 0; var invitations = false; var expired = false; var reads = 0; var issuerReleases = 0
         var failure: PluginFailure? = null
+        var afterOpen: (suspend () -> Unit)? = null
         override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion), ProvidedService(CapabilityId.parse("protocol.admission"), contractVersion)).filter { admissionAvailable || it.capabilityId.value != "protocol.admission" } + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList(), failure)
         override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
             beforeAdmission?.invoke()
@@ -247,7 +267,7 @@ class ConfirmedConnectionTest {
             override val isCurrent = true
             override suspend fun bindSession(binding: ProtocolSessionBinding, final: IProtocolConnectionUsage): IProtocolSessionLease {
                 assertFalse(usage.isActive); assertEquals(this.binding.connectionId, binding.connectionId); assertEquals(verifiedPeer, binding.expectedPeer)
-                return inner.openSession(binding, final)
+                return inner.openSession(binding, final).also { afterOpen?.invoke() }
             }
             override suspend fun close() { admissionCloses++ }
         }

@@ -58,6 +58,23 @@ public sealed class ConfirmedConnectionTests
         await f.Host.ShutdownAsync(default);
     }
     [Fact]
+    public async Task Cancellation_at_final_authority_check_closes_the_admitted_session()
+    {
+        var f = new Fixture(false);
+        await f.Host.InitializeAsync();
+        using var caller = new CancellationTokenSource();
+        f.Protocol.AfterOpen = caller.Cancel;
+        try
+        {
+            var target = f.Directory.ConfirmTarget(f.Caller, f.Directory.GetSnapshot().Observations.Single().Id);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => f.Control.ConnectAsync(f.Caller, target, caller.Token));
+            Assert.Equal(1, f.Probe.Wire.Closes);
+            Assert.Empty(f.SessionControl.GetProtocolSessions());
+        }
+        finally { await f.Host.ShutdownAsync(default); }
+    }
+
+    [Fact]
     public async Task Claimed_peer_constrains_admission_and_cannot_skip_the_proof()
     {
         var f = new Fixture(); await f.Host.InitializeAsync();
@@ -306,6 +323,7 @@ public sealed class ConfirmedConnectionTests
         internal PeerId AdmittedPeer = PeerId.Parse("remote");
         internal ProtocolAuthorizationMode? Mode { set => _inner.AuthorizationMode = value; }
         internal Func<IProtocolAdmissionUsage, Task>? RunAdmission;
+        internal Action? AfterOpen;
         public async Task<IProtocolAdmissionLease> AdmitAsync(ProtocolAdmissionBinding binding, IProtocolAdmissionUsage usage, CancellationToken token) {
             if (BeforeAdmission != null) await BeforeAdmission(token);
             LastAdmission = binding;
@@ -323,7 +341,12 @@ public sealed class ConfirmedConnectionTests
             public Task CloseAsync(CancellationToken token) { protocol.AdmissionCloses++; return Task.CompletedTask; }
         }
         public bool IsCurrentAuthenticated(ProtocolSessionBinding binding) => _inner.IsCurrentAuthenticated(binding);
-        public Task<IProtocolSessionLease> OpenSessionAsync(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, CancellationToken token) => _inner.OpenSessionAsync(binding, usage, token);
+        public async Task<IProtocolSessionLease> OpenSessionAsync(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, CancellationToken token)
+        {
+            var lease = await _inner.OpenSessionAsync(binding, usage, token);
+            AfterOpen?.Invoke();
+            return lease;
+        }
     }
     private sealed class Probe : IPlugin, ITransport, ITransportConnector, ITransportPreparation, ITransportListener
     {

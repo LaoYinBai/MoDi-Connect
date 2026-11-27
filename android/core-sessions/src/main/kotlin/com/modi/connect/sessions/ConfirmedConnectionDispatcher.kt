@@ -64,6 +64,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
                     }
                     currentCoroutineContext().ensureActive()
                     if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                    currentCoroutineContext().ensureActive()
                     result = opened
                 } catch (error: Throwable) {
                     failure = error
