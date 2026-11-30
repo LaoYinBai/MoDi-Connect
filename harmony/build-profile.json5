@@ -1,0 +1,62 @@
+{
+  // DevEco Studio 26.x（API 26）的 SDK 版本写法：裸版本号，不要带括号（带括号会报 00303313）。
+  // compileSdkVersion 必须保留，IDE 的「自动签名」对话框靠它定位内置 SDK。
+  // 若用 5.x（API 12），三处版本都换成 "5.0.0(12)"。
+  //
+  // 签名：本文件刻意不写 debug 签名 —— 日常调试的签名材料由 DevEco 的「自动签名」写到
+  // 本地的 .sign/sign-config.json5（已 .gitignore），构建时优先于本文件生效。
+  // 这样仓库里永远不会出现证书路径与口令。
+  //
+  // 上架用的 release 签名：在 AGC「证书、APP ID 和 Profile」生成 release 证书与 Profile 后，
+  // 按下面注释的形状补上（字段名保持驼峰，路径可用 ${projectDir} 相对写法）。
+  //
+  // "signingConfigs": [
+  //   {
+  //     "name": "releaseConfig",
+  //     "type": "HarmonyOS",
+  //     "material": {
+  //       "certpath": "signature/modi-release.cer",
+  //       "storePassword": "<加密后的口令>",
+  //       "keyAlias": "modi",
+  //       "keyPassword": "<加密后的口令>",
+  //       "profile": "signature/modi-release.p7b",
+  //       "signAlg": "SHA256withECDSA",
+  //       "storeFile": "signature/modi-release.p12"
+  //     }
+  //   }
+  // ],
+  "app": {
+    "signingConfigs": [],
+    "products": [
+      {
+        "name": "default",
+        "compileSdkVersion": "26.0.1",
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.1",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      { "name": "debug" },
+      { "name": "release" }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [ "default" ]
+        }
+      ]
+    }
+  ]
+}

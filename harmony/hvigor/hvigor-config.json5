@@ -1,0 +1,9 @@
+{
+  // DevEco Studio 26.x / hvigor 6.x 的配置格式。
+  // modelVersion 必须 >= 6.0.0（API 26 起强制），且此处不能再写 hvigorVersion，
+  // 版本由 IDE 自带的 hvigor 决定。
+  "modelVersion": "6.0.0",
+  "dependencies": {},
+  "execution": { "daemon": false, "incremental": true },
+  "logging": { "level": "info" }
+}

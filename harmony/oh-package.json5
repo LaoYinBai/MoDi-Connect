@@ -1,0 +1,11 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "modi-harmony",
+  "version": "1.0.0",
+  "description": "MoDi Connect (墨堤互联) for HarmonyOS NEXT",
+  "main": "",
+  "author": "",
+  "license": "GPL-3.0",
+  "dependencies": {},
+  "devDependencies": {}
+}
