@@ -1,5 +1,3 @@
-> 本目录是**鸿蒙（HarmonyOS）端适配工程**，位于本仓库的 `harmony/` 下；仓库其余部分是原作者的 Android / Windows 实现，未做任何改动。
-
 # 墨堤互联 · 鸿蒙版（MoDi Connect for HarmonyOS）
 
 把手机的声音，变成电脑的声音。
@@ -128,6 +126,20 @@ entry/src/main/cpp/                   NAPI 桥 + vendored libopus 1.5.2
 tools/fake-receiver.py                电脑端模拟接收器（mDNS + 握手 + 音频统计）
 docs/                                 协议、架构、路线图、验证与第三方说明
 ```
+
+## 上架准备（应用市场）
+
+工程已按应用商店审核口径改造：
+
+- 首启隐私政策弹窗（不同意则退出），未同意前不申请任何权限、不联网；
+- 麦克风 / 蓝牙全部改为「用到才申请」，启动时不再打扰用户；
+- 应用内可随时打开隐私政策（我的 → 关于 → 隐私政策），并展示联系邮箱；
+- 系统内录由系统「共享屏幕」弹窗单独征求同意，不录屏、不保存。
+
+具体操作步骤、AGC 填写顺序、可直接粘贴的应用介绍 / 权限说明 / 审核备注，见
+**[docs/release-checklist.md](docs/release-checklist.md)**。
+
+> 提审前记得把 `entry/src/main/ets/core/util/AppInfo.ets` 里的 `CONTACT_EMAIL` 换成真实邮箱。
 
 ## 常见问题
 

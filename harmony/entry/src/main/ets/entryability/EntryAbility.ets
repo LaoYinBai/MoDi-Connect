@@ -1,10 +1,15 @@
 /*
  * MoDi Connect for HarmonyOS — GPL-3.0
+ *
+ * 上架合规要点：
+ * 1. 启动时不申请任何敏感权限（麦克风/蓝牙都在用户点「开始推流」「连接蓝牙」时才申请），
+ *    这是应用商店审核的高频驳回点；
+ * 2. 也不在启动时联网，mDNS 搜索只在用户操作后开始；
+ * 3. 隐私政策首启弹窗在 Index 页面里，未同意前不进入任何采集/联网流程。
  */
 
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { Logger } from '../core/util/Logger';
 import { disposeSession } from '../core/session/SessionHub';
@@ -13,7 +18,7 @@ import { AppSettings } from '../core/settings/AppSettings';
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     Logger.info('EntryAbility onCreate');
-    // 提前把持久化设置读进内存，界面首帧就能显示上次的路线与增益。
+    // 只读本机偏好设置（不联网、不动权限），界面首帧就能显示上次的路线与增益。
     AppSettings.init(this.context);
   }
 
@@ -35,7 +40,6 @@ export default class EntryAbility extends UIAbility {
       } catch (error) {
         Logger.warn('set window background failed');
       }
-      this.requestMicPermission();
     });
   }
 
@@ -68,17 +72,5 @@ export default class EntryAbility extends UIAbility {
     }).catch((error: BusinessError) => {
       Logger.warn('setWindowLayoutFullScreen failed: ' + error.code);
     });
-  }
-
-  private requestMicPermission(): void {
-    const permissions: Permissions[] = ['ohos.permission.MICROPHONE', 'ohos.permission.ACCESS_BLUETOOTH'];
-    const manager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
-    manager.requestPermissionsFromUser(this.context, permissions)
-      .then((result) => {
-        Logger.info('mic permission result: ' + JSON.stringify(result.authResults));
-      })
-      .catch((error: BusinessError) => {
-        Logger.warn('mic permission request failed: ' + error.code);
-      });
   }
 }

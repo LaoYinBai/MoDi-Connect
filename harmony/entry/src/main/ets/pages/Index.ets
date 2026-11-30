@@ -13,6 +13,8 @@ import { BtDevice } from '../core/bluetooth/BtLink';
 import { DiscoveredDevice } from '../core/net/Discovery';
 import { Logger } from '../core/util/Logger';
 import { AppSettings } from '../core/settings/AppSettings';
+import { AppInfo } from '../core/util/AppInfo';
+import { AppPermissions } from '../core/permissions/AppPermissions';
 import { Haptics } from '../core/util/Haptics';
 import { AmbientLight } from '../core/sensor/AmbientLight';
 import { window } from '@kit.ArkUI';
@@ -55,6 +57,10 @@ struct Index {
   @State showBluetooth: boolean = false;
   @State showUsb: boolean = false;
   @State manualIp: string = '';
+  /** 是否已读完「是否同意隐私政策」的判断（未读完前不显示弹窗，避免启动闪一下） */
+  @State privacyReady: boolean = false;
+  /** 用户是否已同意隐私政策；未同意时不允许申请权限、不允许联网 */
+  @State privacyAgreed: boolean = true;
   /** 环境光：夜里纸压暗、正午纸透亮 */
   @State lux: number = 120;
   @State kelvin: number = 5000;
@@ -86,6 +92,8 @@ struct Index {
     // 冷启动时 preferences 还没加载完，等它读完再把纸色补上
     void AppSettings.init(context).then(() => {
       this.tone = AppSettings.getTone();
+      this.privacyAgreed = AppSettings.isPrivacyAgreed();
+      this.privacyReady = true;
     });
     this.ambient.start((lux: number, kelvin: number) => {
       this.lux = lux;
@@ -179,6 +187,11 @@ struct Index {
       }
       if (this.showUsb) {
         this.UsbSheet()
+      }
+
+      // 未同意隐私政策前不允许使用任何联网/采集功能
+      if (this.privacyReady && !this.privacyAgreed) {
+        this.PrivacyGate()
       }
     }
     .width('100%')
@@ -662,7 +675,11 @@ struct Index {
       return;
     }
     if (this.snap.state === SessionState.IDLE || this.snap.state === SessionState.ERROR) {
-      controller.start();
+      this.preparePermission(false).then((ok: boolean) => {
+        if (ok) {
+          controller.start();
+        }
+      });
     }
   }
 
@@ -718,6 +735,150 @@ struct Index {
     .width('100%')
   }
 
+  @Builder
+  PrivacyGate() {
+    Column() {
+      Column() {
+        Text('隐私与权限')
+          .fontSize(Typography.TITLE_SIZE)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Palette.INK)
+          .width('100%')
+
+        Text('开始使用前，请阅读并同意《隐私政策》。本应用不收集个人信息，声音只在你自己的手机与电脑之间传输。')
+          .fontSize(Typography.LABEL_SIZE)
+          .fontColor(Palette.INK_SECOND)
+          .lineHeight(20)
+          .width('100%')
+          .margin({ top: 10 })
+
+        Text('会用到这些系统能力')
+          .fontSize(Typography.CAPTION_SIZE)
+          .fontColor(Palette.INK_MUTED)
+          .width('100%')
+          .margin({ top: 16, bottom: 6 })
+
+        Column() {
+          Text('· 麦克风：推流时采集你的声音，停止推流即停止')
+            .fontSize(Typography.CAPTION_SIZE)
+            .fontColor(Palette.INK_SECOND)
+            .width('100%')
+          Text('· 蓝牙：选择蓝牙链路时连接你已配对的电脑')
+            .fontSize(Typography.CAPTION_SIZE)
+            .fontColor(Palette.INK_SECOND)
+            .width('100%')
+            .margin({ top: 4 })
+          Text('· 系统内录：由系统的共享屏幕弹窗单独征求同意，不录屏、不保存')
+            .fontSize(Typography.CAPTION_SIZE)
+            .fontColor(Palette.INK_SECOND)
+            .width('100%')
+            .margin({ top: 4 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+        .padding(12)
+        .backgroundColor(Palette.PAPER)
+        .borderRadius(Metrics.INNER_RADIUS)
+
+        Text('查看完整《隐私政策》')
+          .fontSize(Typography.LABEL_SIZE)
+          .fontColor(Palette.CINNABAR)
+          .decoration({ type: TextDecorationType.Underline, color: Palette.CINNABAR })
+          .margin({ top: 14 })
+          .onClick(() => {
+            const router = this.getUIContext().getRouter();
+            router.pushUrl({ url: 'pages/Privacy' })
+              .then(() => Logger.info('privacy pushUrl ok'))
+              .catch((e: Error) => Logger.error('privacy pushUrl failed: ' + e.message));
+          })
+
+        Row() {
+          Column() {
+            Text('不同意，退出')
+              .fontSize(Typography.LABEL_SIZE)
+              .fontColor(Palette.INK_SECOND)
+          }
+          .layoutWeight(1)
+          .height(46)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(23)
+          .border({ width: 1, color: Palette.HAIRLINE })
+          .onClick(() => {
+            this.declinePrivacy();
+          })
+
+          Column() {
+            Text('同意并继续')
+              .fontSize(Typography.LABEL_SIZE)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Palette.PAPER_LIGHT)
+          }
+          .layoutWeight(1)
+          .height(46)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(23)
+          .backgroundColor(Palette.INK)
+          .margin({ left: 10 })
+          .onClick(() => {
+            this.agreePrivacy();
+          })
+        }
+        .width('100%')
+        .margin({ top: 18 })
+      }
+      .width('90%')
+      .padding(20)
+      .backgroundColor(Palette.PAPER_LIGHT)
+      .borderRadius(Metrics.CARD_RADIUS)
+      .shadow({ radius: 30, color: Palette.SHADOW, offsetY: 8 })
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#CC1C1A17')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  private agreePrivacy(): void {
+    this.privacyAgreed = true;
+    Haptics.confirm();
+    void AppSettings.setPrivacyAgreed();
+    Logger.info('privacy agreed');
+  }
+
+  private declinePrivacy(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.getUIContext().getPromptAction().showToast({ message: '需要同意隐私政策才能使用', duration: 1500 });
+    Haptics.tap();
+    Logger.info('privacy declined');
+    setTimeout(() => {
+      context.terminateSelf();
+    }, 900);
+  }
+
+  /** 推流前统一处理：隐私同意 + 权限申请（用到才申请） */
+  private async preparePermission(withBluetooth: boolean): Promise<boolean> {
+    if (!this.privacyAgreed) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先同意隐私政策', duration: 1500 });
+      return false;
+    }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    if (withBluetooth) {
+      const btOk: boolean = await AppPermissions.ensureBluetooth(context);
+      if (!btOk) {
+        this.getUIContext().getPromptAction().showToast({ message: '没有蓝牙权限，无法使用蓝牙链路', duration: 2000 });
+        return false;
+      }
+    }
+    const micOk: boolean = await AppPermissions.ensureMicrophone(context);
+    if (!micOk) {
+      this.getUIContext().getPromptAction().showToast({ message: '没有麦克风权限，无法推流', duration: 2000 });
+      return false;
+    }
+    return true;
+  }
+
   private openBluetooth(): void {
     if (this.controller === null) {
       return;
@@ -732,7 +893,11 @@ struct Index {
       return;
     }
     this.closeSheets();
-    this.controller.startBluetooth(device);
+    this.preparePermission(true).then((ok: boolean) => {
+      if (ok && this.controller !== null) {
+        this.controller.startBluetooth(device);
+      }
+    });
   }
 
   private openUsb(): void {
@@ -1292,6 +1457,33 @@ struct Index {
           this.getUIContext().getPromptAction().showToast({ message: text, duration: 3000 });
         })
 
+        Row() {
+          Text('隐私政策')
+            .fontSize(Typography.LABEL_SIZE)
+            .fontColor(Palette.INK)
+          Blank()
+          Text('›')
+            .fontSize(Typography.LABEL_SIZE)
+            .fontColor(Palette.INK_MUTED)
+        }
+        .width('100%')
+        .padding({ top: 12, bottom: 12 })
+        .onClick(() => {
+          this.getUIContext().getRouter().pushUrl({ url: 'pages/Privacy' });
+        })
+
+        Row() {
+          Text('联系邮箱')
+            .fontSize(Typography.LABEL_SIZE)
+            .fontColor(Palette.INK)
+          Blank()
+          Text(AppInfo.CONTACT_EMAIL)
+            .fontSize(Typography.CAPTION_SIZE)
+            .fontColor(Palette.INK_MUTED)
+        }
+        .width('100%')
+        .padding({ top: 0, bottom: 12 })
+
         Text('本应用遵循 GPL-3.0，基于墨堤互联（MoDi Connect）的协议实现，鸿蒙端适配已获原作者授权。')
           .fontSize(Typography.CAPTION_SIZE)
           .fontColor(Palette.INK_MUTED)
@@ -1320,8 +1512,12 @@ struct Index {
     if (controller === null) {
       return;
     }
-    controller.stop().then(() => {
-      controller.startWith(device);
+    this.preparePermission(false).then((ok: boolean) => {
+      if (ok) {
+        controller.stop().then(() => {
+          controller.startWith(device);
+        });
+      }
     });
   }
 

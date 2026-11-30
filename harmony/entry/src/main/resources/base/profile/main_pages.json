@@ -1,6 +1,7 @@
 {
   "src": [
     "pages/Index",
-    "pages/SelfTest"
+    "pages/SelfTest",
+    "pages/Privacy"
   ]
 }

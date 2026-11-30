@@ -15,6 +15,7 @@ const KEY_TONE: string = 'tone';
 const KEY_LAST_DEVICE: string = 'last_device';
 const KEY_LAST_HOST: string = 'last_host';
 const KEY_FORM_IDS: string = 'form_ids';
+const KEY_PRIVACY: string = 'privacy_agreed';
 
 export class AppSettings {
   private static store: preferences.Preferences | null = null;
@@ -24,6 +25,7 @@ export class AppSettings {
   private static lastDevice: string = '';
   private static lastHost: string = '';
   private static formIds: string = '';
+  private static privacyAgreed: boolean = false;
   private static initialized: boolean = false;
   private static initializing: Promise<void> | null = null;
 
@@ -50,6 +52,7 @@ export class AppSettings {
       AppSettings.lastDevice = store.getSync(KEY_LAST_DEVICE, '') as string;
       AppSettings.lastHost = store.getSync(KEY_LAST_HOST, '') as string;
       AppSettings.formIds = store.getSync(KEY_FORM_IDS, '') as string;
+      AppSettings.privacyAgreed = store.getSync(KEY_PRIVACY, false) as boolean;
       if (!RouteMode.isValid(AppSettings.route)) {
         AppSettings.route = RouteMode.VIRTUAL_MIC;
       }
@@ -71,6 +74,15 @@ export class AppSettings {
     return AppSettings.gain;
   }
 
+  /** 是否已同意隐私政策；未同意时不允许申请任何权限、不允许联网 */
+  static isPrivacyAgreed(): boolean {
+    return AppSettings.privacyAgreed;
+  }
+
+  static async setPrivacyAgreed(): Promise<void> {
+    AppSettings.privacyAgreed = true;
+    await AppSettings.put(KEY_PRIVACY, true);
+  }
   static getTone(): number {
     return AppSettings.tone;
   }
