@@ -1,0 +1,40 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "墨堤互联 · 把手机的声音送进电脑"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "墨堤互联主界面"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "墨堤互联"
+    },
+    {
+      "name": "reason_microphone",
+      "value": "采集麦克风声音并推流到电脑"
+    },
+    {
+      "name": "reason_bluetooth",
+      "value": "通过蓝牙连接你的电脑"
+    },
+    {
+      "name": "widget_display_name",
+      "value": "墨堤推流卡片"
+    },
+    {
+      "name": "widget_desc",
+      "value": "在桌面看推流状态，点一下打开墨堤"
+    },
+    {
+      "name": "EntryFormAbility_label",
+      "value": "墨堤卡片"
+    },
+    {
+      "name": "EntryFormAbility_desc",
+      "value": "显示推流状态的桌面卡片"
+    }
+  ]
+}

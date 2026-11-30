@@ -1,0 +1,40 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MoDi Connect · stream your phone audio to the PC"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "MoDi Connect main screen"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MoDi Connect"
+    },
+    {
+      "name": "reason_microphone",
+      "value": "Capture microphone audio and stream it to the PC"
+    },
+    {
+      "name": "reason_bluetooth",
+      "value": "Connect to your computer over Bluetooth"
+    },
+    {
+      "name": "widget_display_name",
+      "value": "MoDi stream card"
+    },
+    {
+      "name": "widget_desc",
+      "value": "See streaming status on your home screen"
+    },
+    {
+      "name": "EntryFormAbility_label",
+      "value": "MoDi card"
+    },
+    {
+      "name": "EntryFormAbility_desc",
+      "value": "Home screen card showing streaming status"
+    }
+  ]
+}
