@@ -32,6 +32,16 @@
       Command="pwsh -NoProfile -File &quot;$(ApplicationRepositoryRoot)\scripts\repository\Test-RepositoryBinaryHygiene.ps1&quot; -RepositoryRoot &quot;$(ApplicationRepositoryRoot)&quot;" />
   </Target>
 
+  <Target Name="StageBundledUsbAdbRuntime" AfterTargets="Build" Condition="'$(MoDiUsbAdbRuntimeRoot)' != ''">
+    <ItemGroup>
+      <MoDiUsbAdbRuntimeFiles Include="$(MoDiUsbAdbRuntimeRoot)\adb.exe" />
+      <MoDiUsbAdbRuntimeFiles Include="$(MoDiUsbAdbRuntimeRoot)\AdbWinApi.dll" />
+      <MoDiUsbAdbRuntimeFiles Include="$(MoDiUsbAdbRuntimeRoot)\AdbWinUsbApi.dll" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(MoDiUsbAdbRuntimeRoot)\adb.exe') Or !Exists('$(MoDiUsbAdbRuntimeRoot)\AdbWinApi.dll') Or !Exists('$(MoDiUsbAdbRuntimeRoot)\AdbWinUsbApi.dll')" Text="MoDiUsbAdbRuntimeRoot must contain adb.exe, AdbWinApi.dll, and AdbWinUsbApi.dll." />
+    <Copy SourceFiles="@(MoDiUsbAdbRuntimeFiles)" DestinationFolder="$(TargetDir)tools\adb" SkipUnchangedFiles="true" />
+  </Target>
+
   <ItemGroup>
     <ProjectReference Include="../MoDi.Transports.P2p.Windows/MoDi.Transports.P2p.Windows.csproj" />
     <ProjectReference Include="../MoDi.Transports.Bluetooth.Windows/MoDi.Transports.Bluetooth.Windows.csproj" />
