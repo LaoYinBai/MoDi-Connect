@@ -54,6 +54,23 @@ class NextCoreAndroidClientTest {
             assertEquals(.4f, client.audioStates.value.streamVolume)
         } finally { product.shutdown(); check(directory.deleteRecursively()) }
     }
+    @Test fun `starting USB without an explicit target shows the required action before preparing audio`() = runBlocking {
+        val directory = Files.createTempDirectory("nextcore-usb-no-target").toFile()
+        lateinit var product: NextCoreProductComposition
+        val client = NextCoreAndroidClient(null) { product }
+        product = NextCoreProductComposition.open(directory, listOf(HostPluginDefinition(NextCoreAndroidClient.declaration, { client })))
+        try {
+            product.initialize()
+            client.selectLink(LinkChoice.USB)
+            val request = client.currentStartRequest()
+            assertEquals(LinkChoice.USB, client.audioStates.value.link.selected)
+            assertFalse(client.prepareStart(request))
+            assertEquals("请明确选择目标设备或扫描连接邀请", client.audioStates.value.statusMessage)
+            assertTrue(product.sessions.getSnapshot().sessions.isEmpty())
+            assertNull(product.audioClient.prepared)
+            assertFalse(client.hasMediaProjection)
+        } finally { product.shutdown(); check(directory.deleteRecursively()) }
+    }
     @Test fun `repeated explicit selection retires command scopes and never trial connects nearby devices`() = runBlocking {
         val directory = Files.createTempDirectory("nextcore-client-budget").toFile()
         lateinit var product: NextCoreProductComposition

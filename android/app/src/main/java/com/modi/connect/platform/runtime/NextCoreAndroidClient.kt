@@ -165,7 +165,10 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
                 }
                 finally { core().peers.clearTarget(checkNotNull(owner), target); if (confirmation == target) confirmation = null }
             } else retained?.let { core().connectionControl.connectRetained(checkNotNull(owner), it) }
-                ?: error("请明确选择目标设备或扫描连接邀请")
+                ?: run {
+                    reportError("请明确选择目标设备或扫描连接邀请")
+                    return@owned false
+                }
             session = current
             val longTermPeer = current.getLongTermPeer()
             longTermPeer?.let { core().peers.rememberPeer(it, null) }
