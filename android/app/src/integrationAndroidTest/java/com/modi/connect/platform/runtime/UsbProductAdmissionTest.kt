@@ -95,7 +95,15 @@ class UsbProductAdmissionTest {
                 }
             } finally {
                 trace("Stopping Android product host")
-                core.shutdown()
+                val diagnosis = launch(kotlinx.coroutines.Dispatchers.IO) {
+                    delay(4_000)
+                    trace("Host shutdown pending: " + core.host.snapshots.joinToString { "${it.id.value}=${it.state}" })
+                    core.nativeLan?.let { lan ->
+                        trace("LAN shutdown pending: discovery=${lan.discoveryState}, advertisement=${lan.advertisementState}")
+                    }
+                }
+                try { withTimeout(20_000) { core.shutdown() } }
+                finally { diagnosis.cancelAndJoin() }
                 trace("Android product host stopped")
             }
         } finally {

@@ -25,10 +25,37 @@ class AndroidLanTransportPluginTest {
             }
         } finally { api.events!!.onDiscoveryStarted("_modi._udp."); host.shutdown() }
     } }
-    private class Native : ILanNsdOperations {
+    @Test fun `missing NSD terminal callback fails shutdown and still closes UDP`() = runBlocking {
+        withTimeout(5_000) {
+            val api = Native(completeStop = false)
+            val plugin = AndroidLanTransportPlugin(
+                LanTransportPlugin("127.0.0.1", 0), AndroidLanDiscovery(api), nativeCleanupTimeoutMillis = 100,
+            )
+            val host = PluginRuntimeHost(listOf(HostPluginDefinition(LanTransportPlugin.declaration, { plugin })))
+            host.initialize()
+            api.entered.await()
+            val events = checkNotNull(api.events)
+            events.onDiscoveryStarted("_modi._udp.")
+            val port = checkNotNull(plugin.listeningPort)
+            try {
+                val failure = runCatching { host.shutdown() }.exceptionOrNull()
+                assertTrue(failure is OwnedCleanupException)
+                assertEquals(PluginRuntimeState.ReleaseFailed, host.snapshots.single().state)
+                assertEquals(LanDiscoveryState.Closing, plugin.discoveryState)
+                DatagramSocket(port, InetAddress.getLoopbackAddress()).use { assertTrue(it.isBound) }
+            } finally {
+                events.onDiscoveryStopped("_modi._udp.")
+            }
+            assertEquals(LanDiscoveryState.Closed, plugin.discoveryState)
+        }
+    }
+
+    private class Native(private val completeStop: Boolean = true) : ILanNsdOperations {
         val entered = CompletableDeferred<Unit>(); var events: NsdManager.DiscoveryListener? = null
         override fun discover(events: NsdManager.DiscoveryListener) { this.events = events; entered.complete(Unit) }
-        override fun stop(events: NsdManager.DiscoveryListener) { events.onDiscoveryStopped("_modi._udp.") }
+        override fun stop(events: NsdManager.DiscoveryListener) {
+            if (completeStop) events.onDiscoveryStopped("_modi._udp.")
+        }
         override fun resolve(service: NsdServiceInfo, result: NsdManager.ResolveListener) { error("No candidate resolution expected") }
     }
 }

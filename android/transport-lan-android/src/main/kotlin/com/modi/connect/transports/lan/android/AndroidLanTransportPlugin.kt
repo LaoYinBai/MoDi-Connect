@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.Flow
 /** Android composition only. Portable LAN sockets never import Android NSD or legacy application code. */
 class AndroidLanTransportPlugin internal constructor(private val transport: LanTransportPlugin,
     private val discovery: AndroidLanDiscovery, private val registration: ILanNsdRegistrationOperations? = null,
-    private val advertiseName: String? = null) : IPlugin, ITransport, ITransportConnector, ITransportListener, ITransportDiscovery {
+    private val advertiseName: String? = null, private val nativeCleanupTimeoutMillis: Long = 10_000) :
+    IPlugin, ITransport, ITransportConnector, ITransportListener, ITransportDiscovery {
     constructor(context: Context) : this(LanTransportPlugin(), AndroidLanDiscovery(context))
     constructor(context: Context, listenAddress: String, listenPort: Int) : this(LanTransportPlugin(listenAddress, listenPort), AndroidLanDiscovery(context))
     constructor(context: Context, listenAddress: String, listenPort: Int, serviceName: String) : this(LanTransportPlugin(listenAddress, listenPort),
@@ -61,7 +62,11 @@ class AndroidLanTransportPlugin internal constructor(private val transport: LanT
                         supervisorScope {
                             // Begin both: a pending NSD callback must not prevent socket teardown from starting.
                             val owned = synchronized(gate) { advertisement }
-                            val operations = listOf(async { discovery.close() }, async { transport.release() }, async { owned?.close(); Unit })
+                            val operations = listOf(
+                                async { closeNative("discovery", discovery::close) },
+                                async { transport.release() },
+                                async { if (owned != null) closeNative("advertisement", owned::close) },
+                            )
                             val failures = mutableListOf<Exception>()
                             operations.forEach { try { it.await() } catch (error: Exception) { failures.add(error) } }
                             try { native?.awaitCompletion() } catch (_: CancellationException) { /* Own worker cancellation is expected shutdown. */ } catch (error: Exception) { failures.add(error) }
@@ -73,5 +78,11 @@ class AndroidLanTransportPlugin internal constructor(private val transport: LanT
             }
         }
         operation.start(); operation.await()
+    }
+
+    private suspend fun closeNative(operation: String, close: suspend () -> Unit) {
+        // The NSD owner keeps its pending callback and can finish after this waiter times out.
+        val closed = withTimeoutOrNull(nativeCleanupTimeoutMillis) { close(); true }
+        check(closed == true) { "Android LAN $operation cleanup did not receive a terminal callback" }
     }
 }
