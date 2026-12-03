@@ -30,6 +30,54 @@ class LanNsdRuntimeTest {
         try { assertEquals("udp://127.0.0.1:2222", discovery.discover().single().endpoint.value) }
         finally { val close = async(start = CoroutineStart.UNDISPATCHED) { discovery.close() }; api.events.onDiscoveryStopped("_modi._udp."); close.await() }
     }
+    @Test fun duplicateServiceFoundWithoutLossDoesNotInvalidateInFlightLookupOrQueueBurst(): Unit = runBlocking {
+        var nowNanos = 1_000_000_000L
+        val api = FakeNsd(); val discovery = AndroidLanDiscovery(api) { nowNanos }
+        val start = async(start = CoroutineStart.UNDISPATCHED) { discovery.start() }; api.events.onDiscoveryStarted("_modi._udp."); start.await()
+        try {
+            api.events.onServiceFound(service("one", 1))
+            api.events.onServiceFound(service("one", 1))
+            assertEquals(1, api.resolves.size)
+            api.resolves[0].second.onServiceResolved(service("one", 2222).apply { serviceType = "._modi._udp" })
+            assertEquals("udp://127.0.0.1:2222", discovery.discover().single().endpoint.value)
+            assertEquals(1, api.resolves.size)
+            nowNanos += 500_000_000L
+            api.events.onServiceFound(service("one", 1))
+            assertEquals(1, api.resolves.size)
+            nowNanos += 2_500_000_000L
+            api.events.onServiceFound(service("one", 3))
+            assertEquals(2, api.resolves.size)
+            api.resolves[1].second.onServiceResolved(service("one", 3333).apply { serviceType = "._modi._udp" })
+            assertEquals("udp://127.0.0.1:3333", discovery.discover().single().endpoint.value)
+        } finally {
+            val close = async(start = CoroutineStart.UNDISPATCHED) { discovery.close() }
+            api.events.onDiscoveryStopped("_modi._udp.")
+            while (!close.isCompleted && api.resolves.isNotEmpty()) {
+                val last = api.resolves.removeAt(api.resolves.lastIndex)
+                last.second.onResolveFailed(last.first, 0)
+            }
+            withTimeout(2_000) { close.await() }
+        }
+    }
+    @Test fun repeatedActualHostStartAndShutdownWithSelfAdvertisementConvergesCleanly(): Unit = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        repeat(4) { round ->
+            val name = "modi-nc2-r$round-" + java.util.UUID.randomUUID().toString().take(8)
+            val plugin = AndroidLanTransportPlugin(context, "0.0.0.0", 0, name)
+            val host = PluginRuntimeHost(listOf(HostPluginDefinition(LanTransportPlugin.declaration, { plugin })))
+            try {
+                withTimeout(10_000) { host.initialize() }
+                withTimeout(10_000) {
+                    while (plugin.advertisedName == null) delay(20)
+                }
+                delay(300)
+            } finally {
+                withTimeout(10_000) { host.shutdown() }
+            }
+            assertEquals(LanDiscoveryState.Closed, plugin.discoveryState)
+            assertEquals(LanAdvertisementState.Closed, plugin.advertisementState)
+        }
+    }
     @Test fun advertisementWaitsForRegistrationThenUnregistersBeforeReportingClosed(): Unit = runBlocking {
         val api = FakeRegistration(); val ad = AndroidLanAdvertisement(api, "modi-nc2-ad", 31234)
         val start = async(start = CoroutineStart.UNDISPATCHED) { runCatching { ad.start() } }
@@ -92,7 +140,7 @@ class LanNsdRuntimeTest {
         val plugin = AndroidLanTransportPlugin(context, "127.0.0.1", 0); val host = PluginRuntimeHost(emptyList())
         host.registerExternal(HostPluginDefinition(LanTransportPlugin.declaration, { plugin }))
         try {
-            withTimeout(10000) { host.initialize() }
+            withTimeout(10000) { host.initialize(); plugin.discover() }
             assertEquals(LanDiscoveryState.Active, plugin.discoveryState)
             assertTrue(runCatching { host.deactivateExternal(LanTransportPlugin.declaration.id) }.isFailure)
             val port = plugin.listeningPort!!

@@ -42,7 +42,11 @@ internal class AndroidNsdOperations(context: Context) : ILanNsdOperations, ILanN
     @Suppress("DEPRECATION") // minSdk 29: one in flight; its terminal callback must drain before release
     override fun resolve(service: NsdServiceInfo, result: NsdManager.ResolveListener) {
         val release = retain()
-        try { manager.resolveService(service, object : NsdManager.ResolveListener {
+        val query = NsdServiceInfo().apply {
+            serviceName = service.serviceName
+            serviceType = service.serviceType
+        }
+        try { manager.resolveService(query, object : NsdManager.ResolveListener {
             override fun onServiceResolved(info: NsdServiceInfo) { release(); Log.d("MoDiLanNsd", "resolution completed: IPv4=${info.host is java.net.Inet4Address}, type=${info.serviceType}"); result.onServiceResolved(info) }
             override fun onResolveFailed(info: NsdServiceInfo, code: Int) { release(); Log.d("MoDiLanNsd", "resolution failed: $code"); result.onResolveFailed(info, code) }
         }) } catch (error: Exception) { release(); throw error }

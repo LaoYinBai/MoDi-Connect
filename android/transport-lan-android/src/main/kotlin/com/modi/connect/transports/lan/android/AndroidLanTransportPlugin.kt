@@ -60,12 +60,20 @@ class AndroidLanTransportPlugin internal constructor(private val transport: LanT
                     try {
                         val native = nativeWork; native?.requestCancel()
                         supervisorScope {
-                            // Begin both: a pending NSD callback must not prevent socket teardown from starting.
+                            // Begin socket teardown alongside NSD cleanup; drain discovery before unregistering
+                            // self-advertisement so an in-flight local resolve is never starved of its record.
                             val owned = synchronized(gate) { advertisement }
                             val operations = listOf(
-                                async { closeNative("discovery", discovery::close) },
+                                async {
+                                    var failure: Exception? = null
+                                    try { closeNative("discovery", discovery::close) } catch (error: Exception) { failure = error }
+                                    if (owned != null) {
+                                        try { closeNative("advertisement", owned::close) }
+                                        catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
+                                    }
+                                    if (failure != null) throw failure
+                                },
                                 async { transport.release() },
-                                async { if (owned != null) closeNative("advertisement", owned::close) },
                             )
                             val failures = mutableListOf<Exception>()
                             operations.forEach { try { it.await() } catch (error: Exception) { failures.add(error) } }

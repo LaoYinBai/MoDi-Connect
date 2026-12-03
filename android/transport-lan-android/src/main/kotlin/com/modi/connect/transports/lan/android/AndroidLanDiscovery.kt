@@ -18,7 +18,7 @@ enum class LanDiscoveryState { New, Starting, Active, Closing, Closed, ReleaseFa
 /** Application-owned NSD callbacks, metadata only. A service endpoint is never a trusted identity.
  * API 29 resolve cannot be cancelled: close waits for its terminal callback, not just discovery stop.
  * A missing callback therefore leaves Closing, never a false successful release or a new epoch. */
-class AndroidLanDiscovery(private val native: ILanNsdOperations) : ITransportDiscovery {
+class AndroidLanDiscovery(private val native: ILanNsdOperations, private val nanoTime: () -> Long = System::nanoTime) : ITransportDiscovery {
     constructor(context: Context) : this(AndroidNsdOperations(context.applicationContext))
     private val gate = Any()
     private val observations = LanServiceObservations()
@@ -29,9 +29,10 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations) : ITransportDis
     private var stopRequested = false
     private var nativeStopped = false
     private val pending = linkedMapOf<String, Pending>()
+    private val resolvedAtNanos = hashMapOf<String, Long>()
     private var resolving: Pending? = null
     val state get() = synchronized(gate) { currentState }
-    private data class Pending(val service: NsdServiceInfo, val lookup: LanServiceObservations.Epoch.Lookup)
+    private class Pending(val key: String, val service: NsdServiceInfo, val lookup: LanServiceObservations.Epoch.Lookup, var lost: Boolean = false)
 
     suspend fun start() {
         currentCoroutineContext().ensureActive()
@@ -48,7 +49,8 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations) : ITransportDis
         synchronized(gate) {
             if (currentState == LanDiscoveryState.New) { currentState = LanDiscoveryState.Closed; nativeStopped = true; stopped.complete(Unit) }
             else if (currentState == LanDiscoveryState.Starting || currentState == LanDiscoveryState.Active) {
-                currentState = LanDiscoveryState.Closing; epoch?.close(); pending.values.forEach { it.lookup.cancel() }; pending.clear()
+                currentState = LanDiscoveryState.Closing; epoch?.close(); resolvedAtNanos.clear(); pending.values.forEach { it.lookup.cancel() }; pending.clear()
+                resolving?.lost = true
             }
         }
         requestStopIfStarted()
@@ -69,7 +71,8 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations) : ITransportDis
     private fun fail(error: Exception) {
         synchronized(gate) {
             if (currentState == LanDiscoveryState.Closed || currentState == LanDiscoveryState.ReleaseFailed) return
-            currentState = LanDiscoveryState.ReleaseFailed; epoch?.close(); pending.values.forEach { it.lookup.cancel() }; pending.clear()
+            currentState = LanDiscoveryState.ReleaseFailed; epoch?.close(); resolvedAtNanos.clear(); pending.values.forEach { it.lookup.cancel() }; pending.clear()
+            resolving?.lost = true
             started.completeExceptionally(error); stopped.completeExceptionally(error)
         }
     }
@@ -90,15 +93,26 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations) : ITransportDis
         override fun onServiceFound(service: NsdServiceInfo) {
             val key = key(service) ?: return
             synchronized(gate) {
-                if (currentState != LanDiscoveryState.Active || key !in pending && pending.size >= 128) return
+                if (currentState != LanDiscoveryState.Active) return
+                if (key in pending || (resolving?.key == key && resolving?.lost == false)) return
+                val previousNanos = resolvedAtNanos[key]
+                if (previousNanos != null && nanoTime() - previousNanos < DUPLICATE_COALESCE_NANOS) return
+                if (pending.size >= 128) return
                 val lookup = try { epoch!!.beginLookup(key) } catch (_: IllegalStateException) { return }
-                pending[key] = Pending(service, lookup)
+                pending[key] = Pending(key, service, lookup)
             }
             pump()
         }
         override fun onServiceLost(service: NsdServiceInfo) {
             val key = key(service) ?: return
-            synchronized(gate) { if (currentState == LanDiscoveryState.Active) { epoch?.lost(key); pending.remove(key)?.lookup?.cancel() } }
+            synchronized(gate) {
+                if (currentState == LanDiscoveryState.Active) {
+                    epoch?.lost(key)
+                    resolvedAtNanos.remove(key)
+                    pending.remove(key)?.lookup?.cancel()
+                    if (resolving?.key == key) resolving?.lost = true
+                }
+            }
         }
     }
     private fun pump() {
@@ -116,12 +130,14 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations) : ITransportDis
         synchronized(gate) {
             if (resolving !== operation) return // duplicate terminal callback must not clear a newer resolve
             resolving = null
-            if (currentState == LanDiscoveryState.Active && info != null) {
+            if (currentState == LanDiscoveryState.Active && !operation.lost && info != null) {
                 try {
                     val host = info.host
-                    if (host is Inet4Address && info.port in 1..65535 && key(info) == key(operation.service))
-                        operation.lookup.resolve(TransportEndpoint.parse("udp://${host.hostAddress}:${info.port}"), info.serviceName, Duration.ofSeconds(120))
-                    else operation.lookup.cancel()
+                    if (host is Inet4Address && info.port in 1..65535 && key(info) == operation.key) {
+                        if (operation.lookup.resolve(TransportEndpoint.parse("udp://${host.hostAddress}:${info.port}"), info.serviceName, Duration.ofSeconds(120))) {
+                            resolvedAtNanos[operation.key] = nanoTime()
+                        }
+                    } else operation.lookup.cancel()
                 } catch (_: IllegalArgumentException) { operation.lookup.cancel() }
             } else operation.lookup.cancel()
             finishIfDrained()
@@ -134,5 +150,8 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations) : ITransportDis
         // Normalize only the optional boundary dots, never accept another service namespace.
         if (name.isBlank() || name.length > 128 || name.any(Char::isISOControl) || type.removePrefix(".").removeSuffix(".") != "_modi._udp") return null
         return "$name|_modi._udp"
+    }
+    private companion object {
+        const val DUPLICATE_COALESCE_NANOS = 2_000_000_000L
     }
 }
