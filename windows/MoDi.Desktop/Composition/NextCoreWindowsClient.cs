@@ -132,8 +132,7 @@ internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposit
     private const string ProtocolArtifactLoadFailure = "APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED";
     private static string FailureCode(Exception error) => error switch
     {
-        ProtocolCapabilityUnavailableException { Code: ProtocolArtifactLoadFailure } => ProtocolArtifactLoadFailure,
-        ProtocolCapabilityUnavailableException => "PROTOCOL_CAPABILITY_UNAVAILABLE",
+        ProtocolCapabilityUnavailableException unavailable => unavailable.Code,
         _ => "CLIENT_" + error.GetType().Name.ToUpperInvariant(),
     };
     private void Publish() {

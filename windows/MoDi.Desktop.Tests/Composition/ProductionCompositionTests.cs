@@ -34,7 +34,10 @@ public sealed class ProductionCompositionTests
         Assert.NotNull(composition.UiServices.PluginCompanions);
         Assert.Equal(MoDi.App.Contracts.ReceiverState.Idle, composition.Receiver.Snapshot.State);
         Assert.NotNull(composition.Receiver.Snapshot.ErrorCode);
-        Assert.False((await composition.Pairing.RefreshQrAsync(default)).IsSuccess);
+        var invitation = await composition.Pairing.RefreshQrAsync(default);
+        Assert.False(invitation.IsSuccess);
+        Assert.Equal("APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION", invitation.ErrorCode);
+        Assert.Equal(invitation.ErrorCode, composition.Pairing.Snapshot.ErrorCode);
         Assert.Empty(composition.Pairing.Snapshot.QrPng.ToArray());
         Assert.False((await composition.Pairing.ConnectAsync("not-a-target", default)).IsSuccess);
         Assert.True((await composition.UiServices.Audio.SetVolumeAsync(.35, default)).IsSuccess);

@@ -47,7 +47,7 @@ class NextCoreAndroidClientTest {
             assertTrue(client.audioStates.value.statusMessage.contains("协议"))
             assertFalse(client.prepareStart(client.currentStartRequest()))
             client.applyInvitation("opaque-invitation")
-            assertTrue(client.audioStates.value.statusMessage.contains("协议"))
+            assertEquals("当前协议制品尚未启用 NextCore 会话", client.audioStates.value.statusMessage)
             assertNull(product.audioClient.prepared); assertFalse(client.hasMediaProjection)
             assertTrue(product.sessions.getSnapshot().sessions.isEmpty())
             assertEquals(.4f, client.setStreamVolume(.4f))

@@ -97,8 +97,11 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
         if (queued.trySend(body).isFailure) reportError("操作队列已满，请稍后重试")
     }
     private fun errorMessage(error: Throwable) = when {
-        error is ProtocolCapabilityUnavailableException && error.code == "APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED" -> "协议制品加载失败，本地功能可用"
-        error is ProtocolCapabilityUnavailableException -> "当前协议尚不支持NextCore连接"
+        error is ProtocolCapabilityUnavailableException -> when (error.code) {
+            "APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED" -> "协议制品加载失败，本地功能可用"
+            "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION" -> "当前协议制品尚未启用 NextCore 会话"
+            else -> "当前协议尚不支持NextCore连接"
+        }
         else -> "操作失败：${error.javaClass.simpleName}"
     }
     override fun currentStartRequest() = synchronized(gate) { LinkStartRequest(selected, generation) }
