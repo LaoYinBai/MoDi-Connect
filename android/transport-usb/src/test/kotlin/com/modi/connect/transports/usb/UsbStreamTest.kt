@@ -66,12 +66,17 @@ class UsbStreamTest {
     }
     @Test fun `host owns listener and transport refuses hot unload and reopening`(): Unit = runBlocking {
         val plugin = UsbTransportPlugin(0); assertNull(plugin.listeningPort); val host = PluginRuntimeHost(emptyList())
+        assertTrue(runCatching { plugin.prepareLocalEndpoints() }.isFailure)
         host.registerExternal(HostPluginDefinition(UsbTransportPlugin.declaration, { plugin })); host.initialize()
         try {
-            assertTrue(plugin.listeningPort!! > 0); assertTrue(runCatching { host.deactivateExternal(UsbTransportPlugin.declaration.id) }.isFailure)
-            client(plugin.listeningPort!!).use {
+            val port = checkNotNull(plugin.listeningPort)
+            assertTrue(port > 0)
+            assertEquals("usb://loopback/tcp/$port", plugin.prepareLocalEndpoints().single().value)
+            assertTrue(runCatching { host.deactivateExternal(UsbTransportPlugin.declaration.id) }.isFailure)
+            client(port).use {
                 val wire = withTimeout(5000) { plugin.accept().first() }; host.shutdown(); assertEquals(TransportConnectionState.Closed, wire.state)
             }
+            assertTrue(runCatching { plugin.prepareLocalEndpoints() }.isFailure)
             assertTrue(runCatching { plugin.accept().first() }.isFailure)
         } finally { host.shutdown() }
     }

@@ -35,10 +35,12 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     private suspend fun connectCore(caller: PluginInstanceId, authorize: () -> ConfirmedPeerTarget, intent: ConnectionIntent,
         invitationPresentation: String? = null): ProtocolSessionOwner {
         currentCoroutineContext().ensureActive(); val target = authorize(); val confirmation = target.confirmationId; val expectedPeer = target.expectedPeer; val status = protocol.getSnapshot()
-        if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
+        val qr = invitationPresentation != null
+        fun supports(id: String) = status.supportedFeatures.any { it.capabilityId.value == id && it.contractVersion == "0.1.0" }
+        if (status.failure != null || !(supports("protocol.sessions") || qr && supports("protocol.qr-admission")))
             throw ProtocolCapabilityUnavailableException(status.failure?.diagnostic ?: "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
         val needsAdmission = intent != ConnectionIntent.TrustedReconnect || expectedPeer == null
-        if (needsAdmission) sessions.requireAdmission()
+        if (needsAdmission) sessions.requireAdmission(qr)
         val call = synchronized(gate) {
             if (closing || resources == null || pending.size >= 128 || confirmation in pending) throw ServiceAccessException(PluginFailureCode.Unavailable)
             resources!!.createChild().also { pending[confirmation] = it }
@@ -132,7 +134,10 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         return consumer.create(caller, localPeer, endpoints)
     }
     suspend fun confirmInvitation(caller: PluginInstanceId, presentation: String, selected: ProtocolInvitationEndpoint): UUID {
-        val target = readInvitation(caller, presentation)
+        val consumer = pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
+        consumer.checkAvailable(caller)
+        val target = consumer.read(caller, presentation)
+        consumer.checkAvailable(caller)
         if (selected !in target.endpoints || !isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         currentCoroutineContext().ensureActive()
         val digest = invitationDigest(presentation)
@@ -171,7 +176,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     suspend fun listen(caller: PluginInstanceId, provider: TransportProviderId, onSession: suspend (ProtocolSessionOwner) -> Unit) {
         currentCoroutineContext().ensureActive()
         if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
-        sessions.requireAdmission()
+        sessions.requireAdmission(qr = true)
         val id = UUID.randomUUID()
         val call = synchronized(gate) {
             if (closing || resources == null || pending.size >= 128 || !listeners.add(provider)) throw ServiceAccessException(PluginFailureCode.Unavailable)

@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
 
@@ -15,6 +16,50 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
         new(PluginFailureCode.Unavailable, "PROTOCOL_PLUGIN_NOT_ACTIVE"));
     private bool _active;
     private PluginInstanceId _instance;
+    private readonly PeerId? _localPeer;
+    private readonly ProtocolInvitationIssuer? _invitationIssuer;
+
+    public ApprovedProtocolPlugin() { }
+
+    public ApprovedProtocolPlugin(PeerId localPeer, Func<byte[]> readPublicKey)
+    {
+        ArgumentNullException.ThrowIfNull(readPublicKey);
+        _localPeer = localPeer;
+        _invitationIssuer = new(localPeer, readPublicKey, () => DateTimeOffset.UtcNow);
+    }
+    private readonly IProtocolAdmissionAuthority? _admissionAuthority;
+    private readonly Func<ulong>? _monotonicClock;
+
+    public ApprovedProtocolPlugin(PeerId localPeer, IProtocolAdmissionAuthority admissionAuthority, Func<ulong> monotonicClock)
+        : this(localPeer, admissionAuthority.ReadPublicKey)
+    {
+        _admissionAuthority = admissionAuthority;
+        _monotonicClock = monotonicClock ?? throw new ArgumentNullException(nameof(monotonicClock));
+    }
+
+    public sealed record IdentityCrypto(
+        Func<byte[], byte[]> PublicKey,
+        Func<byte[], byte[]> InitialPeerId,
+        Func<byte[], ReadOnlyMemory<byte>, byte[]> Sign);
+
+    public static bool IsIntegrationBuild =>
+#if MODI_PROTOCOL_INTEGRATION
+        true;
+#else
+        false;
+#endif
+
+    public static IdentityCrypto GetIntegrationIdentityCrypto()
+    {
+#if MODI_PROTOCOL_INTEGRATION
+        return LoadArtifact().SupportedFeatures.Any(feature => feature.CapabilityId.Value == "protocol.native-abi1")
+            ? CreateIdentityCrypto()
+            : throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED");
+#else
+        throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION");
+#endif
+    }
+
     public static PluginManifest Declaration => new() {
         Id = PluginId.Parse("core.protocol"), Publisher = "modi.core", Version = "0.1.0", ApiRange = "^0.1.8",
         Roles = [PluginRole.CoreService], ProvidedServices = [new(CapabilityId.Parse("protocol.status"), "0.1.0")],
@@ -23,6 +68,20 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
     {
         cancellationToken.ThrowIfCancellationRequested();
         var artifact = LoadArtifact();
+#if MODI_PROTOCOL_INTEGRATION
+        if (_admissionAuthority is not null &&
+            artifact.SupportedFeatures.Any(feature => feature.CapabilityId.Value == "protocol.native-abi1"))
+        {
+            artifact = artifact with
+            {
+                SupportedFeatures = Array.AsReadOnly(artifact.SupportedFeatures.Concat([
+                    new ProvidedService(CapabilityId.Parse("protocol.invitations"), "0.1.0"),
+                    new ProvidedService(CapabilityId.Parse("protocol.qr-admission"), "0.1.0"),
+                ]).ToArray()),
+                Failure = null,
+            };
+        }
+#endif
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate) { _artifact = artifact; _instance = context.InstanceId; _active = true; }
         return Task.CompletedTask;
@@ -44,7 +103,10 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
             VerifyIntegrationArtifact(root, expected);
             return expected with
             {
-                SupportedFeatures = Array.AsReadOnly(new[] { new ProvidedService(CapabilityId.Parse("protocol.native-abi1"), "0.1.0") }),
+                SupportedFeatures = Array.AsReadOnly(new[] {
+                    new ProvidedService(CapabilityId.Parse("protocol.native-abi1"), "0.1.0"),
+                    new ProvidedService(CapabilityId.Parse("protocol.invitation-preview"), "0.1.0"),
+                }),
                 Failure = new(PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION"),
             };
 #else
@@ -93,7 +155,15 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
     public ProtocolAvailability GetSnapshot() { lock (_gate) return _active ? _artifact : _artifact with {
         SupportedFeatures = [], Failure = new(PluginFailureCode.Unavailable, "PROTOCOL_PLUGIN_NOT_ACTIVE") }; }
     public void RegisterServices(IServicePublisher publisher) => publisher.Publish<IProtocolStatus>(CapabilityId.Parse("protocol.status"), _ => this);
-    public bool IsCurrentAuthenticated(ProtocolSessionBinding binding) => false; // This approved profile cannot create authenticated sessions.
+    public bool IsCurrentAuthenticated(ProtocolSessionBinding binding)
+    {
+#if MODI_PROTOCOL_INTEGRATION
+        lock (_gate)
+            return _active && _sessions.Any(session => session.IsCurrent(binding));
+#else
+        return false;
+#endif
+    }
     public Task<IProtocolSessionLease> OpenSessionAsync(ProtocolSessionBinding binding, IProtocolConnectionUsage usage, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested(); ArgumentNullException.ThrowIfNull(binding); ArgumentNullException.ThrowIfNull(usage);
@@ -107,15 +177,59 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
         {
             if (!_active) return Task.FromException<IProtocolSessionLease>(new ProtocolCapabilityUnavailableException("PROTOCOL_PLUGIN_NOT_ACTIVE"));
             if (usage.OwnerId != _instance) return Task.FromException<IProtocolSessionLease>(new ArgumentException("Byte usage belongs to another plugin load"));
-            return Task.FromException<IProtocolSessionLease>(new ProtocolCapabilityUnavailableException(_artifact.Failure!.Diagnostic));
+            return Task.FromException<IProtocolSessionLease>(new ProtocolCapabilityUnavailableException(_artifact.Failure?.Diagnostic ?? "APPROVED_PROTOCOL_MISSING_DIRECT_SESSION"));
         }
     }
-    public Task<ProtocolInvitationDocument> CreateInvitationAsync(App.Contracts.Connectivity.PeerId localPeer,
+    public Task<ProtocolInvitationDocument> CreateInvitationAsync(PeerId localPeer,
         IReadOnlyList<ProtocolInvitationEndpoint> endpoints, DateTimeOffset expiresAt, IResourceScope resources, CancellationToken token)
-    { token.ThrowIfCancellationRequested(); return Task.FromException<ProtocolInvitationDocument>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")); }
+    {
+        token.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (!_active || _invitationIssuer is null ||
+                !_artifact.SupportedFeatures.Any(feature => feature.CapabilityId.Value == "protocol.invitation-preview"))
+                return Task.FromException<ProtocolInvitationDocument>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS"));
+            if (_localPeer != localPeer) return Task.FromException<ProtocolInvitationDocument>(
+                new ArgumentException("Invitation requires the owned local identity", nameof(localPeer)));
+            return Task.FromResult(_invitationIssuer.Issue(endpoints, expiresAt, resources));
+        }
+    }
     public Task<IProtocolAdmissionLease> AdmitAsync(ProtocolAdmissionBinding binding, IProtocolAdmissionUsage usage, CancellationToken token)
-        => Task.FromException<IProtocolAdmissionLease>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION"));
+    {
+#if MODI_PROTOCOL_INTEGRATION
+        return AdmitIntegrationAsync(binding, usage, token);
+#else
+        return Task.FromException<IProtocolAdmissionLease>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION"));
+#endif
+    }
     public Task<ProtocolInvitationTarget> ReadInvitationAsync(string presentation, CancellationToken token)
-    { token.ThrowIfCancellationRequested(); return Task.FromException<ProtocolInvitationTarget>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")); }
-    public Task ReleaseAsync(CancellationToken cancellationToken) { lock (_gate) _active = false; return Task.CompletedTask; }
+    {
+        token.ThrowIfCancellationRequested();
+#if MODI_PROTOCOL_INTEGRATION
+        lock (_gate)
+        {
+            if (_active && _artifact.SupportedFeatures.Any(feature => feature.CapabilityId.Value == "protocol.invitation-preview"))
+                return Task.FromResult(PreviewIntegrationInvitation(presentation, DateTimeOffset.UtcNow));
+        }
+#endif
+        return Task.FromException<ProtocolInvitationTarget>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS"));
+    }
+    public Task ReleaseAsync(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            _active = false;
+            _invitationIssuer?.RevokeAll();
+#if MODI_PROTOCOL_INTEGRATION
+            if (_sessionCleanup is null)
+            {
+                var sessions = _sessions.ToArray();
+                _sessionCleanup = Task.Run(() => CloseIntegrationSessionsAsync(sessions));
+            }
+            return _sessionCleanup.WaitAsync(cancellationToken);
+#else
+            return Task.CompletedTask;
+#endif
+        }
+    }
 }

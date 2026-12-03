@@ -69,9 +69,9 @@ internal sealed class AudioReceiveInstance : IBusinessInstance
                 await foreach (var message in channel.ReceiveMessagesAsync(token).WithCancellation(token).ConfigureAwait(false))
                 {
                     Interlocked.Increment(ref _receivedPackets);
-                    if (message.Sequence is not { BitWidth: 32 } sequence)
-                        throw new NotSupportedException("Audio requires approved 32-bit channel sequence metadata");
-                    pipeline.Accept(generation, (uint)sequence.Value, message.Payload);
+                    if (message.Sequence is not { BitWidth: 32 or 64 } sequence)
+                        throw new NotSupportedException("Audio requires approved channel sequence metadata");
+                    pipeline.Accept(generation, unchecked((uint)sequence.Value), message.Payload);
                 }
                 throw new EndOfStreamException("Audio channel ended");
             });

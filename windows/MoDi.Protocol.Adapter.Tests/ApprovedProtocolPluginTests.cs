@@ -68,6 +68,53 @@ public sealed class ApprovedProtocolPluginTests
         await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => plugin.ReadInvitationAsync("old-or-untrusted-presentation", default));
         await scope.StopAsync(default);
     }
+#if MODI_PROTOCOL_INTEGRATION
+    [Fact]
+    public async Task Candidate_issues_and_previews_an_invitation_for_the_owned_identity()
+    {
+        using var stream = typeof(ApprovedProtocolPlugin).Assembly.GetManifestResourceStream("integration-protocol-lifecycle.json")!;
+        using var vectors = System.Text.Json.JsonDocument.Parse(stream);
+        byte[] Vector(string name) => Convert.FromHexString(vectors.RootElement.GetProperty(name).GetString()!);
+        var publicKey = Vector("identityPublicHex");
+        var peer = Vector("identityInitialPeerHex");
+        var local = PeerId.Parse(Convert.ToHexStringLower(peer));
+        var plugin = new ApprovedProtocolPlugin(local, () => publicKey);
+        var host = new PluginRuntimeHost([new(ApprovedProtocolPlugin.Declaration, () => plugin)]);
+        await host.InitializeAsync();
+        try
+        {
+            var scope = new OwnedResourceScope().CreateChild();
+            await using var invitationScope = scope;
+            var endpoint = new ProtocolInvitationEndpoint(TransportProviderId.Parse("transport.usb"),
+                TransportEndpoint.Parse("adb://fixture/tcp/12348"));
+            var expiresAt = DateTimeOffset.UtcNow.AddMinutes(2);
+            var issued = await plugin.CreateInvitationAsync(local, [endpoint], expiresAt, scope.Resources, default);
+            var issuedTarget = await plugin.ReadInvitationAsync(issued.Presentation, default);
+            Assert.Equal(local, issuedTarget.ExpectedPeer);
+            Assert.Equal(endpoint, Assert.Single(issuedTarget.Endpoints));
+            Assert.Equal(issued.ExpiresAt, issuedTarget.ExpiresAt);
+            await Assert.ThrowsAsync<ArgumentException>(() => plugin.CreateInvitationAsync(
+                PeerId.Parse("foreign"), [endpoint], expiresAt, scope.Resources, default));
+            var carrier = Vector("dynamicInvitationHex");
+            publicKey.CopyTo(carrier, 37);
+            peer.CopyTo(carrier, 1);
+            long expires = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 120;
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(carrier.AsSpan(117), expires);
+            string Presentation() => "modi://pair/1/" + Convert.ToBase64String(carrier).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+            var target = await plugin.ReadInvitationAsync(Presentation(), default);
+            Assert.Equal(Convert.ToHexStringLower(peer), target.ExpectedPeer.Value);
+            Assert.Equal("local-sample", Assert.Single(target.Endpoints).Endpoint.Value);
+            Assert.Equal(expires, target.ExpiresAt.ToUnixTimeSeconds());
+            Assert.False(plugin.IsCurrentAuthenticated(new(PeerId.Parse("local"), target.ExpectedPeer,
+                SessionId.Parse("session"), ConnectionId.New(), ExecutionGeneration.From(1))));
+            carrier[1] ^= 1;
+            await Assert.ThrowsAsync<FormatException>(() => plugin.ReadInvitationAsync(Presentation(), default));
+        }
+        finally { await host.ShutdownAsync(CancellationToken.None); }
+    }
+#endif
+
     private sealed class StatusReader : IPlugin
     {
         public IProtocolStatus? Status;
@@ -86,7 +133,8 @@ public sealed class ApprovedProtocolPluginTests
         Assert.Equal(40, status.SourceCommit.Length);
 #if MODI_PROTOCOL_INTEGRATION
         Assert.Equal("0.2.0-alpha.1", status.ArtifactVersion);
-        Assert.Equal("protocol.native-abi1", Assert.Single(status.SupportedFeatures).CapabilityId.Value);
+        Assert.Equal(new[] { "protocol.native-abi1", "protocol.invitation-preview" },
+            status.SupportedFeatures.Select(feature => feature.CapabilityId.Value));
 #else
         Assert.Equal("0.1.1", status.ArtifactVersion);
         Assert.Equal("310b3342525c97967da9b9d487c1d815601d30be9e00b24890d335b203383236", status.VectorSha256);

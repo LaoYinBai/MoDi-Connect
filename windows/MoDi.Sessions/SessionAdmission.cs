@@ -22,7 +22,7 @@ public sealed partial class SessionDirectoryPlugin
         IProtocolAdmissionLease? admission = null; ConnectionLeasePool.ConnectionOwner? registered = null;
         ProtocolSessionOwner? opened = null;
         try {
-            var profile = RequireAdmission(); token.ThrowIfCancellationRequested();
+            var profile = RequireAdmission(incoming || invitationPresentation is not null); token.ThrowIfCancellationRequested();
             var evidence = await profile.AdmitAsync(binding, usage, token).ConfigureAwait(false);
             if (evidence.Binding != binding) throw new InvalidDataException("Foreign admission handle grants no release authority");
             admission = evidence;
@@ -51,12 +51,14 @@ public sealed partial class SessionDirectoryPlugin
             throw;
         }
     }
-    public IProtocolAdmissionControl RequireAdmission()
+    public IProtocolAdmissionControl RequireAdmission(bool qr = false)
     {
         var status = protocol?.GetSnapshot();
-        if (protocol is not IProtocolAdmissionControl profile || status?.Failure != null || status == null ||
-            !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.admission" && item.ContractVersion == "0.1.0") ||
-            !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions" && item.ContractVersion == "0.1.0"))
+        bool Supports(string id) => status?.SupportedFeatures.Any(item =>
+            item.CapabilityId.Value == id && item.ContractVersion == "0.1.0") == true;
+        bool available = (qr && Supports("protocol.qr-admission")) ||
+            (Supports("protocol.admission") && Supports("protocol.sessions"));
+        if (protocol is not IProtocolAdmissionControl profile || status?.Failure != null || !available)
             throw new ProtocolCapabilityUnavailableException(status?.Failure?.Diagnostic ?? "APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION");
         return profile;
     }

@@ -54,8 +54,21 @@ internal sealed class PeerConnectionsPlugin(Func<NextCoreProductComposition> pro
             return session.GetSnapshot();
         } finally { core.Peers.ClearTarget(_caller, confirmation); }
     }, token);
-    public Task<ProtocolSessionSnapshot> ConnectInvitationAsync(string presentation, ProtocolInvitationEndpoint selected, CancellationToken token) => Owned(async owned => {
-        var core = product(); var confirmation = await core.ConnectionControl.ConfirmInvitationAsync(_caller, presentation, selected, owned).ConfigureAwait(false);
+    public Task<ProtocolSessionSnapshot> ConnectInvitationAsync(string presentation, ProtocolInvitationEndpoint selected, CancellationToken token) =>
+        ConnectInvitationAsync(presentation, selected, endpoint => endpoint, token);
+
+    internal Task<ProtocolSessionSnapshot> ConnectUsbInvitationAsync(string presentation, ProtocolInvitationEndpoint selected,
+        string selectedSerial, CancellationToken token)
+    {
+        if (selected.Provider.Value != "transport.usb") throw new ArgumentException("USB invitation required", nameof(selected));
+        return ConnectInvitationAsync(presentation, selected,
+            endpoint => MoDi.Transports.Usb.UsbAdbConnector.BindInvitationEndpoint(endpoint, selectedSerial), token);
+    }
+
+    private Task<ProtocolSessionSnapshot> ConnectInvitationAsync(string presentation, ProtocolInvitationEndpoint selected,
+        Func<TransportEndpoint, TransportEndpoint> bindLocalEndpoint, CancellationToken token) => Owned(async owned => {
+        var core = product(); var confirmation = await core.ConnectionControl.ConfirmInvitationAsync(
+            _caller, presentation, selected, bindLocalEndpoint, owned).ConfigureAwait(false);
         try {
             var session = await core.ConnectionControl.ConnectInvitationAsync(_caller, confirmation, presentation, owned).ConfigureAwait(false);
             if (session.GetLongTermPeer() is { } peer) core.Peers.RememberPeer(peer, null);

@@ -12,20 +12,39 @@ import kotlinx.coroutines.ensureActive
 
 /** Approved binary consumer, not an application-owned protocol. No old HELLO/anonymous fallback,
  * invented envelope, authentication or channel grant exists in this 0.1.1 profile. */
-class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl, IProtocolPairingControl, IProtocolAdmissionControl {
+class ApprovedProtocolPlugin(
+    private val localPeer: PeerId?,
+    readPublicKey: (() -> ByteArray)?,
+) : IPlugin, IServicePlugin, IProtocolStatus, IProtocolControl, IProtocolPairingControl, IProtocolAdmissionControl {
+    constructor() : this(null, null)
+    constructor(localPeer: PeerId, authority: IProtocolAdmissionAuthority, monotonicClock: () -> Long) :
+        this(localPeer, authority::readPublicKey) {
+        this.authority = authority
+        this.monotonicClock = monotonicClock
+    }
+
+    private var authority: IProtocolAdmissionAuthority? = null
+    private var monotonicClock: (() -> Long)? = null
+    private var admission: ProtocolIntegrationAdmission? = null
+
     private val gate = Any()
     private var active = false
     private var instance: PluginInstanceId? = null
+    private val invitationIssuer = readPublicKey?.let {
+        ProtocolInvitationIssuer(requireNotNull(localPeer), it, java.time.Instant::now)
+    }
     private var artifact = availability(emptyList(), PluginFailureCode.Unavailable, "PROTOCOL_PLUGIN_NOT_ACTIVE")
 
     override suspend fun initialize(context: IPluginContext) {
         currentCoroutineContext().ensureActive()
         val loaded = try {
-            val capability = if (ApprovedProtocolMetadata.verifyIntegration()) "protocol.native-abi1" else {
+            val capabilities = if (ApprovedProtocolMetadata.verifyIntegration()) {
+                listOf("protocol.native-abi1", "protocol.invitation-preview")
+            } else {
                 verifyCodec()
-                "protocol.legacy-codec"
+                listOf("protocol.legacy-codec")
             }
-            availability(listOf(ProvidedService(CapabilityId.parse(capability), "0.1.0")),
+            availability(capabilities.map { ProvidedService(CapabilityId.parse(it), "0.1.0") },
                 PluginFailureCode.Incompatible, "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
         } catch (_: LinkageError) {
             artifactLoadFailed()
@@ -33,7 +52,21 @@ class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtoc
             artifactLoadFailed()
         }
         currentCoroutineContext().ensureActive()
-        synchronized(gate) { artifact = loaded; instance = context.instanceId; active = true }
+        synchronized(gate) {
+            artifact = loaded
+            instance = context.instanceId
+            active = true
+            val policy = authority
+            if (policy != null && loaded.supportedFeatures.any { it.capabilityId.value == "protocol.native-abi1" }) {
+                admission = ApprovedProtocolMetadata.createAdmission(checkNotNull(localPeer), policy,
+                    checkNotNull(invitationIssuer), context.resources, checkNotNull(monotonicClock))
+                if (admission != null) {
+                    val features = loaded.supportedFeatures + listOf("protocol.invitations", "protocol.qr-admission")
+                        .map { ProvidedService(CapabilityId.parse(it), "0.1.0") }
+                    artifact = ProtocolAvailability(loaded.artifactVersion, loaded.sourceCommit, loaded.vectorSha256, features)
+                }
+            }
+        }
     }
 
     private fun verifyCodec() {
@@ -58,7 +91,9 @@ class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtoc
     override fun getSnapshot(): ProtocolAvailability = synchronized(gate) {
         if (active) artifact else availability(emptyList(), PluginFailureCode.Unavailable, "PROTOCOL_PLUGIN_NOT_ACTIVE")
     }
-    override fun isCurrentAuthenticated(binding: ProtocolSessionBinding) = false // No approved session/authentication API in this profile.
+    override fun isCurrentAuthenticated(binding: ProtocolSessionBinding): Boolean = synchronized(gate) {
+        active && admission?.isCurrent(binding) == true
+    }
     override suspend fun openSession(binding: ProtocolSessionBinding, usage: IProtocolConnectionUsage): IProtocolSessionLease {
         currentCoroutineContext().ensureActive()
         require(binding == usage.binding && usage.isActive && binding.localPeer != binding.expectedPeer &&
@@ -69,21 +104,59 @@ class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IProtocolStatus, IProtoc
         synchronized(gate) {
             if (!active) throw ProtocolCapabilityUnavailableException("PROTOCOL_PLUGIN_NOT_ACTIVE")
             require(usage.ownerId == instance) { "Byte usage belongs to another plugin load" }
-            throw ProtocolCapabilityUnavailableException(checkNotNull(artifact.failure).diagnostic)
+            throw ProtocolCapabilityUnavailableException(artifact.failure?.diagnostic ?: "APPROVED_PROTOCOL_MISSING_DIRECT_SESSION")
         }
     }
     override suspend fun createInvitation(localPeer: PeerId, endpoints: List<ProtocolInvitationEndpoint>, expiresAt: java.time.Instant,
         resources: IResourceScope): ProtocolInvitationDocument {
-        currentCoroutineContext().ensureActive(); throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
+        currentCoroutineContext().ensureActive()
+        return synchronized(gate) {
+            if (!active || invitationIssuer == null ||
+                artifact.supportedFeatures.none { it.capabilityId.value == "protocol.invitation-preview" }
+            ) throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
+            require(localPeer == this.localPeer) { "Invitation requires the owned local identity" }
+            invitationIssuer.issue(endpoints, expiresAt, resources)
+        }
     }
     override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
-        currentCoroutineContext().ensureActive(); throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION")
+        currentCoroutineContext().ensureActive()
+        val (profile, owner) = synchronized(gate) {
+            if (!active || admission == null) throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION")
+            checkNotNull(admission) to checkNotNull(instance)
+        }
+        return profile.admit(binding, usage, owner)
     }
     override suspend fun readInvitation(presentation: String): ProtocolInvitationTarget {
-        currentCoroutineContext().ensureActive(); throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
+        currentCoroutineContext().ensureActive()
+        return synchronized(gate) {
+            if (!active || artifact.supportedFeatures.none { it.capabilityId.value == "protocol.invitation-preview" })
+                throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS")
+            ApprovedProtocolMetadata.previewInvitation(presentation, java.time.Instant.now())
+        }
     }
-    override suspend fun release() { synchronized(gate) { active = false } }
+    override suspend fun release() {
+        val profile = synchronized(gate) {
+            active = false
+            invitationIssuer?.revokeAll()
+            admission
+        }
+        profile?.close()
+    }
+    class IdentityCrypto internal constructor(
+        val publicKey: (ByteArray) -> ByteArray,
+        val initialPeerId: (ByteArray) -> ByteArray,
+        val sign: (ByteArray, ByteArray) -> ByteArray,
+    )
+
     companion object {
+        fun getIntegrationIdentityCrypto(): IdentityCrypto {
+            val available = try { ApprovedProtocolMetadata.verifyIntegration() }
+            catch (_: LinkageError) { throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED") }
+            catch (_: IllegalStateException) { throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_ARTIFACT_LOAD_FAILED") }
+            if (!available) throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION")
+            return ApprovedProtocolMetadata.integrationIdentityCrypto()
+        }
+
         val declaration get() = PluginManifest(PluginId.parse("core.protocol"), "modi.core", "0.1.0", "^0.1.8",
             roles = listOf(PluginRole.CoreService), providedServices = listOf(ProvidedService(CapabilityId.parse("protocol.status"), "0.1.0")))
     }

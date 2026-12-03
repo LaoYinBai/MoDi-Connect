@@ -1,6 +1,8 @@
 package com.modi.connect.protocoladapter
 
 import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.plugins.CapabilityId
+import com.modi.connect.core.plugins.ProvidedService
 import com.modi.connect.core.protocols.ProtocolAuthorizationMode
 import com.modi.connect.core.protocols.ProtocolSessionPhase
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,8 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var nativeTemporaryDeadline: Long? = null
     private var longTermActive: (() -> Boolean)? = null
     private var lastEvent = 0L
+    private var peerCapabilityRevision = 0L
+    private var peerCatalog = emptyList<ProvidedService>()
     private val paths = mutableMapOf<Int, ByteArray>()
     private val states = MutableStateFlow(ProtocolSessionPhase.Authenticating)
     val phases: StateFlow<ProtocolSessionPhase> = states.asStateFlow()
@@ -72,6 +76,10 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
 
     @Synchronized
     fun verifiedPeer(): PeerId? = peer.takeIf { phase == ProtocolSessionPhase.Authenticated }
+
+    @Synchronized
+    fun peerCapabilities(): List<ProvidedService> =
+        if (phase == ProtocolSessionPhase.Authenticated) peerCatalog.toList() else emptyList()
 
     @Synchronized
     fun authorizationMode(): ProtocolAuthorizationMode? = mode.takeIf { phase == ProtocolSessionPhase.Authenticated }
@@ -234,6 +242,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
                 if (output.size != 65 || now == null) throw IOException("Invalid native recovery event")
                 if (nativePhase < 8 && policyAllowsUse()) completeRecovery(bytes, now)
             }
+            18 -> observePeerCapabilities(bytes)
             else -> throw IOException("Unexpected native state event")
         }
         lastEvent = sequence
@@ -254,6 +263,40 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
             }
         }
         states.value = phase
+    }
+
+    private fun observePeerCapabilities(bytes: ByteBuffer) {
+        bytes.position(32)
+        if (bytes.remaining() < 12) throw IOException("Truncated native peer capability snapshot")
+        val revision = bytes.long
+        val length = bytes.short.toInt() and 0xffff
+        val count = bytes.short.toInt() and 0xffff
+        if (java.lang.Long.compareUnsigned(revision, peerCapabilityRevision) <= 0 ||
+            length != bytes.remaining() + 2 || count > 64 || authorization == null || nativePhase !in 6..7
+        ) throw IOException("Invalid native peer capability snapshot")
+
+        val capabilities = ArrayList<ProvidedService>(count)
+        repeat(count) {
+            val service = readCapabilityField(bytes)
+            val version = readCapabilityField(bytes)
+            if (bytes.remaining() < 6 || bytes.get().toInt() !in 1..3 ||
+                bytes.get().toInt() !in 1..7 || bytes.int == 0
+            ) throw IOException("Invalid native peer capability flags")
+            if (service != ProtocolHostCapabilities.AUDIO_SERVICE)
+                CapabilityId.tryParse(service)?.let { capabilities.add(ProvidedService(it, version)) }
+        }
+        if (bytes.hasRemaining()) throw IOException("Trailing native peer capability data")
+        peerCapabilityRevision = revision
+        peerCatalog = capabilities
+    }
+
+    private fun readCapabilityField(bytes: ByteBuffer): String {
+        if (bytes.remaining() < 2) throw IOException("Truncated native peer capability field")
+        val size = bytes.short.toInt() and 0xffff
+        if (size !in 1..128 || size > bytes.remaining()) throw IOException("Invalid native peer capability field length")
+        val value = ByteArray(size).also { bytes.get(it) }.decodeToString(throwOnInvalidSequence = true)
+        if (value.any(Char::isISOControl)) throw IOException("Invalid native peer capability text")
+        return value
     }
 
     private fun completeRecovery(bytes: ByteBuffer, now: Long) {

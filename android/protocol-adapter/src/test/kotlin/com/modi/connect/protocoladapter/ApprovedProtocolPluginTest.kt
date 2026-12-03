@@ -75,7 +75,7 @@ class ApprovedProtocolPluginTest {
         if (ApprovedProtocolMetadata.version == "0.1.1") {
             assertEquals("310b3342525c97967da9b9d487c1d815601d30be9e00b24890d335b203383236", status.vectorSha256)
         } else {
-            assertEquals("protocol.native-abi1", status.supportedFeatures.single().capabilityId.value)
+            assertEquals(listOf("protocol.native-abi1", "protocol.invitation-preview"), status.supportedFeatures.map { it.capabilityId.value })
         }
         assertTrue(status.supportedFeatures.none { it.capabilityId.value == "protocol.peer-binding" })
         val usage = ByteUsage(host.snapshots.single().instanceId)

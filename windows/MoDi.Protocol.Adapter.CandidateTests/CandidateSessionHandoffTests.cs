@@ -13,8 +13,10 @@ namespace MoDi.Protocol.Adapter.Tests;
 
 public sealed partial class CandidateRecordReaderTests
 {
-    [Fact]
-    public async Task Windows_session_directory_binds_native_admission_and_scoped_channel()
+    [Theory]
+    [InlineData(TransportDeliveryMode.Message)]
+    [InlineData(TransportDeliveryMode.ByteStream)]
+    public async Task Windows_session_directory_binds_native_admission_and_scoped_channel(TransportDeliveryMode delivery)
     {
         Assert.True(Verified.Value);
         DirectoryInfo root = Directory.CreateTempSubdirectory("modi-candidate-session-");
@@ -26,15 +28,16 @@ public sealed partial class CandidateRecordReaderTests
             var rightIdentity = OpenIdentity(rightPath);
             using var left = OpenBound(leftPath, leftIdentity);
             using var right = OpenBound(rightPath, rightIdentity);
-            var wire = new HandoffWire();
-            var remote = new AdmissionPeer(92, 1, right, rightIdentity, temporary: false);
+            var wire = new HandoffWire(delivery);
+            var remotePeer = PeerId.Parse(right.GetSnapshot().LocalPeer);
+            AdmissionPeer? responder = null;
             var localPeer = PeerId.Parse(left.GetSnapshot().LocalPeer);
             var protocolOwner = PluginInstanceId.New();
             var registry = new SessionRegistry(localPeer);
             ulong now = 1;
             var channelId = ChannelId.Parse("community.example/test");
             var purpose = CapabilityId.Parse("community.example");
-            var request = new BusinessInstanceRequest(BusinessInstanceId.New(), BusinessScope.ForPeer(remote.Peer), ExecutionGeneration.From(1));
+            var request = new BusinessInstanceRequest(BusinessInstanceId.New(), BusinessScope.ForPeer(remotePeer), ExecutionGeneration.From(1));
             var businessOwner = PluginInstanceId.New();
             byte[] payload = "scoped payload"u8.ToArray();
             var profile = new HandoffProfile(async (usage, bound, token) =>
@@ -42,13 +45,21 @@ public sealed partial class CandidateRecordReaderTests
                 var use = new ProtocolUsageHandoff(usage.SendAsync);
                 var local = new AdmissionPeer(91, 0, left, leftIdentity, temporary: false, physicalUsage: use);
                 await local.StartAsync(now, wire);
+                var offer = await local.InspectPendingOfferAsync(now, wire.Outbound);
+                Assert.Equal(global::MoDi.Protocol.NativeStatus.Ok, offer.Status);
+                Assert.Equal((byte)2, offer.Entry);
+                Assert.Equal((byte)1, offer.Mode);
+                var remote = responder = new AdmissionPeer(92, 1, right, rightIdentity, temporary: false,
+                    logicalSession: offer.LogicalSession.ToArray());
                 await remote.StartAsync(now);
                 bool confirmed = false;
                 var localInput = new Queue<byte[]>();
+                var reader = new ProtocolRecordReader(delivery, wire.Descriptor.MaximumSendBytes, Inspect);
                 async Task TurnConnectedAsync(IAsyncEnumerable<ReadOnlyMemory<byte>> input)
                 {
                     remote.MoveOutboundTo(wire.Inbound);
-                    await foreach (var record in input) localInput.Enqueue(record.ToArray());
+                    await foreach (var record in reader.ReadAsync(input, token, endsConnection: false))
+                        localInput.Enqueue(record);
                     await local.TurnAsync(localInput, ++now);
                     await remote.TurnAsync(wire.Outbound, now);
                 }
@@ -119,12 +130,12 @@ public sealed partial class CandidateRecordReaderTests
             await host.InitializeAsync();
             try
             {
-                var session = await directory.AdmitConnectionAsync(wire, remote.Peer, ExecutionGeneration.From(1), false, default)
+                var session = await directory.AdmitConnectionAsync(wire, remotePeer, ExecutionGeneration.From(1), false, default)
                     .WaitAsync(TimeSpan.FromSeconds(10));
                 var snapshot = session.GetSnapshot();
                 Assert.Equal(ProtocolSessionPhase.Authenticated, snapshot.Phase);
-                Assert.Equal(remote.Peer, snapshot.Binding.ExpectedPeer);
-                Assert.Equal(remote.Peer, session.GetLongTermPeer());
+                Assert.Equal(remotePeer, snapshot.Binding.ExpectedPeer);
+                Assert.Equal(remotePeer, session.GetLongTermPeer());
                 Assert.Equal(0, wire.Closes);
                 var businessScope = new OwnedResourceScope();
                 try
@@ -137,7 +148,7 @@ public sealed partial class CandidateRecordReaderTests
                     Assert.Equal(ProtocolSessionPhase.Authenticated, session.GetSnapshot().Phase);
                 }
                 finally { await businessScope.StopAsync(default); }
-                left.Revoke(remote.Peer);
+                left.Revoke(remotePeer);
                 Assert.Equal(ProtocolSessionPhase.Revoked, session.GetSnapshot().Phase);
                 await session.CloseAsync(default).WaitAsync(TimeSpan.FromSeconds(10));
                 Assert.Equal(1, wire.Closes);
@@ -146,7 +157,7 @@ public sealed partial class CandidateRecordReaderTests
             finally
             {
                 await host.ShutdownAsync(default);
-                await remote.StopAsync(now);
+                if (responder is not null) await responder.StopAsync(now);
             }
         }
         finally { root.Delete(recursive: true); }
@@ -201,10 +212,21 @@ public sealed partial class CandidateRecordReaderTests
         public Task ReleaseAsync(CancellationToken token) => close(token);
     }
 
-    private sealed class HandoffWire : ITransportConnection
+    private static ProtocolRecordHint Inspect(ReadOnlyMemory<byte> record, bool stream)
+    {
+        var hint = MoDi.Protocol.ProtocolSession.InspectRecord(record.Span, stream);
+        return new(hint.Status switch
+        {
+            MoDi.Protocol.NativeStatus.Ok => ProtocolRecordStatus.Complete,
+            MoDi.Protocol.NativeStatus.WouldBlock => ProtocolRecordStatus.NeedMore,
+            _ => ProtocolRecordStatus.Invalid,
+        }, checked((int)hint.Bytes));
+    }
+
+    private sealed class HandoffWire(TransportDeliveryMode delivery) : ITransportConnection
     {
         public ConnectionId Id { get; } = ConnectionId.New();
-        public TransportProviderDescriptor Descriptor { get; } = new(TransportProviderId.Parse("community.test"), TransportDeliveryMode.Message, 1200);
+        public TransportProviderDescriptor Descriptor { get; } = new(TransportProviderId.Parse("community.test"), delivery, 1200);
         public TransportConnectionState State { get; private set; } = TransportConnectionState.Connected;
         internal Queue<byte[]> Inbound { get; } = new();
         internal Queue<byte[]> Outbound { get; } = new();
@@ -225,7 +247,13 @@ public sealed partial class CandidateRecordReaderTests
             {
                 token.ThrowIfCancellationRequested();
                 Reads++;
-                yield return record;
+                if (delivery == TransportDeliveryMode.Message)
+                    yield return record;
+                else
+                {
+                    yield return record.AsMemory(0, 19);
+                    yield return record.AsMemory(19);
+                }
             }
         }
         public Task CloseAsync(CancellationToken token)

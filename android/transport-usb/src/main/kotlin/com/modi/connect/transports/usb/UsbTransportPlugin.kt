@@ -1,5 +1,6 @@
 package com.modi.connect.transports.usb
 
+import com.modi.connect.core.connectivity.TransportEndpoint
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.transports.*
 import kotlinx.coroutines.currentCoroutineContext
@@ -9,7 +10,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
 
 /** Restart-only USB root; no ADB process or application handshake on Android. */
-class UsbTransportPlugin(private val localPort: Int) : IPlugin, ITransport, ITransportListener {
+class UsbTransportPlugin(private val localPort: Int) : IPlugin, ITransport, ITransportListener, ITransportPreparation {
     init { require(localPort in 0..65535) }
     private val gate = Any()
     private var initialized = false
@@ -28,6 +29,15 @@ class UsbTransportPlugin(private val localPort: Int) : IPlugin, ITransport, ITra
             context.resources.defer { stop() }; listener = UsbLoopbackListener(localPort); initialized = true
         }
     }
+    override suspend fun prepareLocalEndpoints(): List<TransportEndpoint> {
+        currentCoroutineContext().ensureActive()
+        return synchronized(gate) {
+            check(initialized && !stopping) { "USB provider unavailable" }
+            val port = checkNotNull(listener).port
+            listOf(TransportEndpoint.parse("usb://loopback/tcp/$port"))
+        }
+    }
+
     override fun accept(): Flow<ITransportConnection> = flow {
         val current = synchronized(gate) { check(initialized && !stopping) { "USB provider unavailable" }; checkNotNull(listener) }
         emitAll(current.accept())

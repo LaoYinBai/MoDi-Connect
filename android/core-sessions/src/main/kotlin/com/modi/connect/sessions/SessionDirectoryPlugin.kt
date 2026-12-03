@@ -27,7 +27,7 @@ class SessionDirectoryPlugin(private val sessions: SessionRegistry, private val 
     suspend fun openRegisteredConnection(connection: ConnectionLeasePool.ConnectionOwner, peer: PeerId): ProtocolSessionOwner =
         (lifecycle ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).open(connection, peer)
     val localPeer get() = sessions.localPeer
-    fun requireAdmission(): IProtocolAdmissionControl = requireAdmission(protocol)
+    fun requireAdmission(qr: Boolean = false): IProtocolAdmissionControl = requireAdmission(protocol, qr)
     suspend fun admitConnection(wire: com.modi.connect.core.transports.ITransportConnection, expectedPeer: PeerId?, generation: ExecutionGeneration, incoming: Boolean): ProtocolSessionOwner =
         admitConnection(localPeer, protocol, connections, lifecycle, wire, expectedPeer, generation, incoming)
 

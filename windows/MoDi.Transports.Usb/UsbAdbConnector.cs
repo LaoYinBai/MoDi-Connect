@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
@@ -30,6 +31,23 @@ public sealed class UsbAdbConnector : ITransport, ITransportConnector
         if (!match.Success || !int.TryParse(match.Groups[2].Value, out var port) || port > 65535) throw new ArgumentException("Exact confirmed adb://serial/tcp/port required");
         return (match.Groups[1].Value, port);
     }
+    public static TransportEndpoint BindInvitationEndpoint(TransportEndpoint hint, string selectedSerial)
+    {
+        const string prefix = "usb://loopback/tcp/";
+        var value = hint.Value;
+        if (value is null || !value.StartsWith(prefix, StringComparison.Ordinal) ||
+            !int.TryParse(value.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var port) ||
+            port is < 1 or > 65535 ||
+            !value.AsSpan(prefix.Length).SequenceEqual(port.ToString(CultureInfo.InvariantCulture)))
+            throw new ArgumentException("Invalid USB invitation endpoint", nameof(hint));
+
+        var endpoint = TransportEndpoint.Parse($"adb://{selectedSerial}/tcp/{port.ToString(CultureInfo.InvariantCulture)}");
+        var validated = ValidateTarget(new(null, endpoint, ConnectionIntent.ExplicitTarget, ExecutionGeneration.From(1)));
+        if (!string.Equals(validated.Serial, selectedSerial, StringComparison.Ordinal))
+            throw new ArgumentException("Invalid USB device selection", nameof(selectedSerial));
+        return endpoint;
+    }
+
     public static Task<int> QueryServerVersionAsync(int serverPort, CancellationToken token) => AdbSmartSocket.ReadVersionAsync(serverPort, token);
     public async Task<ITransportConnection> ConnectAsync(TransportConnectRequest request, CancellationToken cancellationToken)
     {

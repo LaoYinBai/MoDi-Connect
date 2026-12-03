@@ -1,6 +1,7 @@
 package com.modi.connect.protocoladapter
 
 import com.modi.connect.core.transports.TransportDeliveryMode
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -59,6 +60,21 @@ class ProtocolRecordReaderTest {
         assertArrayEquals(second, records[1])
         assertEquals(1, reads)
         assertTrue(runCatching { reader.read(source).toList() }.exceptionOrNull() is IllegalStateException)
+    }
+
+    @Test fun provisionalReaderHandsOffBufferedBytesToEstablishedReader() = runBlocking {
+        val proof = byteArrayOf(3, 7, 7)
+        val next = byteArrayOf(5, 9, 9, 9, 9)
+        val final = byteArrayOf(7, 11, 11, 11, 11, 11, 11)
+        val reader = ProtocolRecordReader(TransportDeliveryMode.ByteStream, 8, ::inspect)
+        val chunk = proof + next + final.copyOfRange(0, 2)
+        val first = reader.read(flowOf(chunk), endsConnection = false).first()
+        assertArrayEquals(proof, first)
+        val records = reader.read(flowOf(final.copyOfRange(2, final.size))).toList()
+        assertEquals(2, records.size)
+        assertArrayEquals(next, records[0])
+        assertArrayEquals(final, records[1])
+        assertTrue(runCatching { reader.read(flowOf(proof)).toList() }.exceptionOrNull() is IllegalStateException)
     }
 
     @Test fun invalidDatagramAndIncompleteStreamDoNotYieldPartialRecords() = runBlocking {

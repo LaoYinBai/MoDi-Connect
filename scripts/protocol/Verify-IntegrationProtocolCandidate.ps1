@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$CandidateRoot,
-    [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ManifestSha256
+    [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ManifestSha256,
+    [switch]$VerifyJvmTestHost
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +34,17 @@ foreach ($entry in $manifest.files) {
 $vector = Join-Path $CandidateRoot 'lifecycle.json'
 if ((Get-FileHash -LiteralPath $vector).Hash -ne $entries['lifecycle.json'].sha256) {
     throw 'Local lifecycle vector differs from its approved digest.'
+}
+
+if ($VerifyJvmTestHost) {
+    foreach ($name in 'modi_protocol.dll', 'modi_protocol_jni.dll') {
+        $entry = $entries[$name]
+        $path = Join-Path $CandidateRoot "jvm/$name"
+        if (!$entry -or (Get-Item -LiteralPath $path).Length -ne $entry.bytes -or
+            (Get-FileHash -LiteralPath $path).Hash -ne $entry.sha256) {
+            throw "Local JVM test host library differs from the approved artifact: $name."
+        }
+    }
 }
 
 $package = Join-Path $bundle "MoDi.Protocol.$($manifest.artifactVersion).nupkg"

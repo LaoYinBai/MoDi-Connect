@@ -12,6 +12,7 @@ import com.modi.connect.core.channels.IChannelLease
 import com.modi.connect.core.connectivity.ChannelId
 import com.modi.connect.core.connectivity.PeerId
 import com.modi.connect.core.connectivity.SessionId
+import com.modi.connect.core.connectivity.TransportEndpoint
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.transports.ITransportConnection
 import com.modi.connect.core.transports.TransportConnectionState
@@ -68,6 +69,47 @@ class CandidateRecordReaderTest {
     private fun vector(name: String): ByteArray =
         HexFormat.of().parseHex(checkNotNull(System.getProperty("modi.protocol.candidate.$name")))
 
+    @Test fun candidateIssuesAndPreviewsInvitationForOwnedIdentity() = runBlocking {
+        val peer = vector("identityInitialPeerHex")
+        val publicKey = vector("identityPublicHex")
+        val local = peer.toProtocolPeerId()
+        val plugin = ApprovedProtocolPlugin(local) { publicKey }
+        val host = PluginRuntimeHost(listOf(HostPluginDefinition(ApprovedProtocolPlugin.declaration, { plugin })))
+        host.initialize()
+        try {
+            val carrier = vector("dynamicInvitationHex")
+            peer.copyInto(carrier, 1)
+            publicKey.copyInto(carrier, 37)
+            val expires = java.time.Instant.now().epochSecond + 120
+            ByteBuffer.wrap(carrier).order(ByteOrder.LITTLE_ENDIAN).putLong(117, expires)
+            fun presentation() = "modi://pair/1/" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(carrier)
+            if (ApprovedProtocolMetadata.version == "0.2.0-alpha.1") {
+                val scope = OwnedResourceScope()
+                try {
+                    val endpoint = ProtocolInvitationEndpoint(TransportProviderId.parse("transport.usb"),
+                        TransportEndpoint.parse("adb://fixture/tcp/12348"))
+                    val expiry = java.time.Instant.ofEpochSecond(expires)
+                    val issued = plugin.createInvitation(local, listOf(endpoint), expiry, scope)
+                    val issuedTarget = plugin.readInvitation(issued.presentation)
+                    assertEquals(local, issuedTarget.expectedPeer)
+                    assertEquals(endpoint, issuedTarget.endpoints.single())
+                    assertEquals(issued.expiresAt, issuedTarget.expiresAt)
+                    assertTrue(runCatching {
+                        plugin.createInvitation(PeerId.parse("foreign"), listOf(endpoint), expiry, scope)
+                    }.exceptionOrNull() is IllegalArgumentException)
+                } finally { scope.stop() }
+                val target = plugin.readInvitation(presentation())
+                assertEquals(HexFormat.of().formatHex(peer), target.expectedPeer.value)
+                assertEquals("local-sample", target.endpoints.single().endpoint.value)
+                assertEquals(expires, target.expiresAt.epochSecond)
+                carrier[1] = (carrier[1].toInt() xor 1).toByte()
+                assertTrue(runCatching { plugin.readInvitation(presentation()) }.exceptionOrNull() is IllegalArgumentException)
+            } else {
+                assertTrue(runCatching { plugin.readInvitation(presentation()) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+            }
+        } finally { host.shutdown() }
+    }
+
     @Test fun twoNativeCandidatesUseHostSignaturesWithoutImplicitAdmission() = runBlocking {
         handshake(accept = false)
     }
@@ -85,8 +127,43 @@ class CandidateRecordReaderTest {
         }
     }
 
+    @Test fun nativeReadyAndScopedChannelUseFragmentedByteStream() = runBlocking {
+        handshake(accept = true, delivery = TransportDeliveryMode.ByteStream)
+    }
+
     @Test fun temporaryNativeAdmissionDoesNotExposeALongTermPeer() = runBlocking {
         handshake(accept = true, temporary = true)
+    }
+
+    @Test fun issuedInvitationIsRemovedByDurableUseExpiryOrScopeClose() = runBlocking {
+        val publicKey = HostIdentityCrypto.publicKey(ByteArray(32))
+        val peer = PeerId.parse(HexFormat.of().formatHex(HostIdentityCrypto.initialPeerId(publicKey)))
+        var now = java.time.Instant.ofEpochSecond(1900)
+        val issuer = ProtocolInvitationIssuer(peer, { publicKey }, { now })
+        val scope = OwnedResourceScope()
+        val endpoint = ProtocolInvitationEndpoint(TransportProviderId.parse("community.test"), TransportEndpoint.parse("fixture:qr"))
+        fun issue(): String {
+            val issued = issuer.issue(listOf(endpoint), now.plusSeconds(15), scope)
+            val preview = ProtocolSession.inspectInvitationPresentation(issued.presentation, now.epochSecond, 600)
+            assertEquals(peer.value, HexFormat.of().formatHex(preview.targetPeer()))
+            return HexFormat.of().formatHex(preview.invitationId())
+        }
+
+        val id = issue()
+        val request = ProtocolHostPairingRequest(1, PeerId.parse("fixture.peer"), id, "attempt", "binding", 10)
+        assertNotNull(issuer.borrowMaterial(id))
+        assertFalse(issuer.consume(request) { _, _, _ -> false })
+        assertNotNull(issuer.borrowMaterial(id))
+        assertTrue(issuer.consume(request) { _, expiry, acceptedAt -> expiry == 1915L && acceptedAt == 1900L })
+        assertNull(issuer.borrowMaterial(id))
+        assertFalse(issuer.consume(request) { _, _, _ -> error("Repeated consumption") })
+
+        val expired = issue()
+        now = now.plusSeconds(15)
+        assertNull(issuer.borrowMaterial(expired))
+        val revoked = issue()
+        scope.stop()
+        assertNull(issuer.borrowMaterial(revoked))
     }
 
     @Test fun nativeQrUsesTheDurableConsumeOwnerAndNoSasConfirmation() = runBlocking {
@@ -382,8 +459,9 @@ class CandidateRecordReaderTest {
 
     private suspend fun handshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>? = null,
         temporary: Boolean = false, recover: Boolean = false, revokeLocal: Boolean = false, qr: Boolean = false,
-        pake: Boolean = false) {
+        pake: Boolean = false, delivery: TransportDeliveryMode = TransportDeliveryMode.Message) {
         val root = Files.createTempDirectory("modi-candidate-admission-").toFile()
+        val invitationScope = if (qr) OwnedResourceScope() else null
         try {
             val left = File(root, "left")
             val right = File(root, "right")
@@ -396,7 +474,7 @@ class CandidateRecordReaderTest {
             NextCoreStateStore.openBound(left, leftIdentity, HostIdentityCrypto::initialPeerId, domainRoot, HostIdentityCrypto::verify).use { a ->
                 if (domainRoot != null) a.createFirstTrustDomain()
                 NextCoreStateStore.openBound(right, rightIdentity, HostIdentityCrypto::initialPeerId).use { b ->
-                    runHandshake(accept, sockets, temporary, recover, revokeLocal, a, b, leftIdentity, rightIdentity, domainRoot, qr, pake)
+                    runHandshake(accept, sockets, temporary, recover, revokeLocal, a, b, leftIdentity, rightIdentity, domainRoot, invitationScope, pake, delivery)
                     if (qr) {
                         assertFalse(File(left, "nextcore2/qr-consumption.bin").exists())
                         assertTrue(File(right, "nextcore2/qr-consumption.bin").exists())
@@ -433,7 +511,10 @@ class CandidateRecordReaderTest {
                 assertEquals(32, identity.readPublicKey().size)
                 assertTrue(runCatching { identity.initialize() }.isFailure)
             }
-        } finally { check(root.deleteRecursively()) }
+        } finally {
+            invitationScope?.stop()
+            check(root.deleteRecursively())
+        }
     }
 
     private fun protectedIdentity(root: File, trustDomainRoot: Boolean = false): ProtectedLocalIdentity {
@@ -462,16 +543,15 @@ class CandidateRecordReaderTest {
 
     private suspend fun runHandshake(accept: Boolean, sockets: Pair<DatagramSocket, DatagramSocket>?, temporary: Boolean,
         recover: Boolean, revokeLocal: Boolean, left: NextCoreStateStore, right: NextCoreStateStore,
-        leftIdentity: ProtectedLocalIdentity, rightIdentity: ProtectedLocalIdentity, leftDomainRoot: ProtectedLocalIdentity?, qr: Boolean,
-        pake: Boolean) {
-        val qrId = ByteArray(16) { 5 }
+        leftIdentity: ProtectedLocalIdentity, rightIdentity: ProtectedLocalIdentity, leftDomainRoot: ProtectedLocalIdentity?,
+        invitationScope: IResourceScope?, pake: Boolean, delivery: TransportDeliveryMode) {
+        val qr = invitationScope != null
         val qrWall = 1_900L
         val qrExpiry = 2_000L
         val hex = HexFormat.of()
         val entry = when { qr -> 1; pake -> 3; else -> 2 }
         val pakeParameters = if (pake) vector("parametersHex") else null
         val pakeRegistration = pakeParameters?.copyOfRange(0, 16)
-        val registration = if (qr) qrId else pakeRegistration
         val pakeProtector = if (pake) CandidateStorageProtector() else null
         val pakeWindow = if (pakeParameters != null && pakeRegistration != null && pakeProtector != null) {
             val record = vector("verifierHex")
@@ -480,25 +560,26 @@ class CandidateRecordReaderTest {
             finally { record.fill(0) }
             right.beginPakeVerification(hex.formatHex(pakeRegistration), qrWall, qrExpiry, 1)
         } else null
-        val qrMaterial = if (qr) packet(160) {
-            // Synthetic capability in the same canonical format as the Rust QR fixture.
-            val target = hex.parseHex(right.getSnapshot().localPeer)
-            val public = rightIdentity.readPublicKey()
-            putLong(qrWall); put(1); put(target)
-            putShort(1); putShort(public.size.toShort()); put(public)
-            put(qrId); put(ByteArray(32) { 6 }); putLong(qrExpiry); put(1); put(0)
-        } else null
-        if (qrMaterial != null) {
-            val carrier = qrMaterial.copyOfRange(Long.SIZE_BYTES, qrMaterial.size)
-            val presentation = "modi://pair/1/" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(carrier)
-            val preview = ProtocolSession.inspectInvitationPresentation(presentation, qrWall, qrExpiry - qrWall)
+        val issuer = invitationScope?.let {
+            ProtocolInvitationIssuer(PeerId.parse(right.getSnapshot().localPeer), rightIdentity::readPublicKey) {
+                java.time.Instant.ofEpochSecond(qrWall)
+            }
+        }
+        val issued = issuer?.issue(
+            listOf(ProtocolInvitationEndpoint(TransportProviderId.parse("community.test"), TransportEndpoint.parse("fixture:qr"))),
+            java.time.Instant.ofEpochSecond(qrExpiry), checkNotNull(invitationScope),
+        )
+        val qrId = issued?.let {
+            val preview = ProtocolSession.inspectInvitationPresentation(it.presentation, qrWall, qrExpiry - qrWall)
             assertEquals(right.getSnapshot().localPeer, hex.formatHex(preview.targetPeer()))
             assertArrayEquals(rightIdentity.readPublicKey(), preview.identityKey())
-            assertArrayEquals(qrId, preview.invitationId())
             assertEquals(qrExpiry, preview.expiresUnixSeconds)
+            preview.invitationId()
         }
+        val registration = qrId ?: pakeRegistration
         class Peer(val id: Byte, val role: Byte, private val socket: DatagramSocket?, private val store: NextCoreStateStore,
-            private val identityOwner: ProtectedLocalIdentity, private val domainRoot: ProtectedLocalIdentity? = null) {
+            private val identityOwner: ProtectedLocalIdentity, private val domainRoot: ProtectedLocalIdentity? = null,
+            private val logicalSession: ByteArray) {
             val keyReference = byteArrayOf(id, 1)
             val public = identityOwner.readPublicKey()
             val identity = HostIdentityCrypto.initialPeerId(public)
@@ -547,10 +628,30 @@ class CandidateRecordReaderTest {
             val admission = ProtocolHostAdmission(io, instance)
             val confirmation = ProtocolHostConfirmation(io)
             val projection = ProtocolHostSessionState(instance)
+            private val qrPairing = if (issuer != null && qrId != null && issued != null) {
+                ProtocolHostQrPairing(
+                    io, hex.formatHex(qrId), PeerId.parse(checkNotNull(expectedPairingPeer)),
+                    fetch = { request ->
+                        if (role == 1.toByte()) issuer.borrowMaterial(request.registrationId)
+                        else {
+                            val carrier = java.util.Base64.getUrlDecoder().decode(issued.presentation.removePrefix("modi://pair/1/"))
+                            try { packet(Long.SIZE_BYTES + carrier.size) { putLong(qrWall); put(carrier) } }
+                            finally { carrier.fill(0) }
+                        }
+                    },
+                    consume = if (role == 1.toByte()) { request ->
+                        issuer.consume(request) { use, expiry, now ->
+                            store.tryConsumeQrInvitation(QrInvitationUse(use.registrationId, use.peer.value,
+                                use.attempt, use.bindingDigest, 1, expiry), now)
+                        }
+                    } else null,
+                )
+            } else null
             val admissionFlow = ProtocolHostAdmissionFlow(admission, projection, evaluate = { request ->
                 val remote = request.remotePeer.toProtocolPeerId()
                 require(admitAllowed && (request.entry == 2 && confirmationRequest?.peer == remote ||
-                    entry != 2 && request.entry == entry && expectedPairingPeer == remote.value))
+                    qrPairing?.matchesAdmission(request) == true ||
+                    entry == 3 && request.entry == 3 && expectedPairingPeer == remote.value))
                 ProtocolHostGrant(instance, 2, -1, ByteArray(32) { 77 })
             }, stage = ::stageAdmission)
 
@@ -572,18 +673,13 @@ class CandidateRecordReaderTest {
                     projection.bindLongTermAuthority { store.isCurrentConfirmedAdmission(pending) }
                 }
             }
-            val native = ProtocolSession.create(ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).apply {
-                putShort(1); put(role); put(entry.toByte()); put(if (temporary) 2 else 1); put(identity)
-                put(if (expectedPairingPeer == null) 0 else 1)
-                expectedPairingPeer?.let { put(hex.parseHex(it)) }
-                put(ByteArray(16) { 9 }); put(instance)
-                putShort(keyReference.size.toShort()); put(keyReference)
-                putShort(32); put(public); putShort((registration?.size ?: 0).toShort())
-                registration?.let { put(it) }
-                put(instance); putLong(1); put(instance); putShort(0)
-            }.let { it.array().copyOf(it.position()) })
+            val native = ProtocolSession.create(ProtocolHostSessionConfiguration.encode(
+                role == 1.toByte(), entry.toByte(), if (temporary) 2 else 1, identity,
+                expectedPairingPeer?.let(hex::parseHex), logicalSession, instance, keyReference, public,
+                registration ?: byteArrayOf(), instance, instance,
+            ))
             val connectionId = ConnectionId.new()
-            val descriptor = TransportProviderDescriptor(TransportProviderId.parse("community.test"), TransportDeliveryMode.Message, 1200)
+            val descriptor = TransportProviderDescriptor(TransportProviderId.parse("community.test"), delivery, 1200)
             fun path(): ByteArray = io.addPath(instance, connectionId.value, descriptor, byteArrayOf(1), instance, 1)
 
             fun receive(bytes: ByteArray, now: Long): Int = native.drive((recoveryIo ?: io).receive(bytes), now, 1).status
@@ -614,11 +710,6 @@ class CandidateRecordReaderTest {
             private var clock = 0L
             private var pendingCommitReceipt: ByteArray? = null
             private var commitBackpressure = 0
-            private val qrConsumption = if (qr && role == 1.toByte()) ProtocolHostQrConsumption(io) { request ->
-                request.peer.value == expectedPairingPeer && request.registrationId == hex.formatHex(qrId) &&
-                    store.tryConsumeQrInvitation(QrInvitationUse(request.registrationId, request.peer.value,
-                        request.attempt, request.bindingDigest, 1, qrExpiry), qrWall)
-            } else null
             private val pakeVerifier = if (pakeParameters != null && pakeWindow != null && pakeProtector != null && role == 1.toByte())
                 ProtocolHostPakeVerifier(io, pakeParameters) { request, digest, use ->
                     request.peer.value == expectedPairingPeer && store.withPakeVerifierRecord(request.registrationId, digest,
@@ -638,7 +729,7 @@ class CandidateRecordReaderTest {
                 { clock },
                 { alias, generation -> recoveryIo.takeIf { alias == activeAlias && generation == alias + 1L } },
                 { projection.maintainAuthority(io, clock) },
-                qrConsumption,
+                qrPairing,
                 pakeVerifier,
             ) { opcode, output, now ->
                     when (opcode) {
@@ -662,16 +753,7 @@ class CandidateRecordReaderTest {
                                 }
                                 return@ProtocolHostDriver ProtocolHostReceipt(ProtocolHostPairingMaterial.reply(io, request.operation, 3, material))
                             }
-                            val material = checkNotNull(qrMaterial)
-                            assertEquals(146, output.size)
-                            assertEquals(1, output[40].toInt())
-                            assertEquals(1, output[41].toInt())
-                            assertEquals(expectedPairingPeer, hex.formatHex(output.copyOfRange(42, 74)))
-                            assertArrayEquals(qrId, output.copyOfRange(74, 90))
-                            val op = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getLong(32)
-                            ProtocolHostReceipt(io.command(19, packet(11 + material.size) {
-                                putLong(op); put(1); putShort(material.size.toShort()); put(material)
-                            }))
+                            error("Unexpected native pairing output")
                         }
                         3 -> {
                             check(admitAllowed) { "Unconfirmed pairing entered admission" }
@@ -698,7 +780,7 @@ class CandidateRecordReaderTest {
                                 }
                             }
                         }
-                        7, 10, 16, 17 -> {
+                        7, 10, 16, 17, 18 -> {
                             if (opcode == 16 && output[76] == 4.toByte() &&
                                 ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).getInt(32) == activeAlias
                             )
@@ -758,7 +840,7 @@ class CandidateRecordReaderTest {
 
             fun beginRecovery(remote: Peer, now: Long) {
                 val peer = remote.identity.toProtocolPeerId()
-                val logical = SessionId.parse(HexFormat.of().formatHex(ByteArray(16) { 9 }))
+                val logical = SessionId.parse(HexFormat.of().formatHex(logicalSession))
                 val authorization = window ?: TemporaryAuthorization(peer, logical) { clock }.also {
                     window = it
                     projection.bindTemporaryLifetime({ it.isActive }, { it.deadlineUs })
@@ -807,7 +889,8 @@ class CandidateRecordReaderTest {
                 native.close()
             }
         }
-        val a = Peer(41, 0, sockets?.first, left, leftIdentity, leftDomainRoot)
+        val logicalSession = ByteArray(16).also(java.security.SecureRandom()::nextBytes)
+        val a = Peer(41, 0, sockets?.first, left, leftIdentity, leftDomainRoot, logicalSession)
         assertEquals(ProtocolSession.OK, a.native.drive(a.path(), 0, 1).status)
         a.outputs(0)
         val incomingOffer = ProtocolSession.inspectIncomingOffer(a.outgoing.first())
@@ -815,7 +898,8 @@ class CandidateRecordReaderTest {
         assertEquals(entry, incomingOffer.entry)
         assertEquals(if (temporary) 2 else 1, incomingOffer.mode)
         assertArrayEquals(registration ?: ByteArray(16), incomingOffer.invitation())
-        val b = Peer(42, 1, sockets?.second, right, rightIdentity)
+        assertArrayEquals(logicalSession, incomingOffer.logicalSession())
+        val b = Peer(42, 1, sockets?.second, right, rightIdentity, logicalSession = incomingOffer.logicalSession())
         assertNull(b.projection.verifiedPeer())
         assertEquals(ProtocolSession.OK, b.native.drive(b.path(), 0, 1).status)
         suspend fun turn(now: Long) {
@@ -842,6 +926,7 @@ class CandidateRecordReaderTest {
                 assertEquals(ProtocolSessionPhase.Authenticated, peer.projection.phase)
                 peer.close()
             }
+            if (issuer != null && qrId != null) assertNull(issuer.borrowMaterial(hex.formatHex(qrId)))
             if (pakeRegistration != null && pakeWindow != null)
                 assertFalse(right.tryReservePakeAttempt(hex.formatHex(pakeRegistration), pakeWindow, "7".repeat(32), qrWall + 1))
             return
@@ -956,14 +1041,17 @@ class CandidateRecordReaderTest {
             val nativeInput = Channel<ByteArray>(1)
             val scope = CoroutineScope(currentCoroutineContext())
             var physicalReader: Job? = null
-            fun routeOwnedRecords(input: kotlinx.coroutines.flow.Flow<ByteArray>): Job {
-                val reader = ProtocolRecordReader(a.descriptor.deliveryMode, a.descriptor.maximumSendBytes, ::inspect)
+            val reader = ProtocolRecordReader(a.descriptor.deliveryMode, a.descriptor.maximumSendBytes, ::inspect)
+            fun routeOwnedRecords(input: kotlinx.coroutines.flow.Flow<ByteArray>, endsConnection: Boolean): Job {
                 a.managedIngress = {
-                    physicalInput.send(it)
+                    if (delivery == TransportDeliveryMode.ByteStream) {
+                        physicalInput.send(it.copyOfRange(0, 19))
+                        physicalInput.send(it.copyOfRange(19, it.size))
+                    } else physicalInput.send(it)
                     a.incoming.add(nativeInput.receive())
                 }
                 return scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    reader.read(input).collect { nativeInput.send(it) }
+                    reader.read(input, endsConnection).collect { nativeInput.send(it) }
                 }
             }
             val wire = object : ITransportConnection {
@@ -998,11 +1086,11 @@ class CandidateRecordReaderTest {
                     assertTrue(usage.isActive)
                     assertEquals(ProtocolSessionPhase.Authenticating, a.projection.phase)
                     a.provisionalWriter = usage::send
-                    val reader = routeOwnedRecords(usage.receive())
+                    val provisionalReader = routeOwnedRecords(usage.receive(), endsConnection = false)
                     try { finishAdmission() }
                     finally {
                         a.managedIngress = null
-                        reader.cancelAndJoin()
+                        provisionalReader.cancelAndJoin()
                     }
                     assertEquals(1, readerStarts)
                     assertEquals(1, readerStops)
@@ -1015,7 +1103,7 @@ class CandidateRecordReaderTest {
                             a.ownership.transfer(finalUsage::send, finalUsage::release)
                             a.provisionalWriter = null
                             assertEquals(readerStarts, readerStops)
-                            physicalReader = routeOwnedRecords(finalUsage.receive())
+                            physicalReader = routeOwnedRecords(finalUsage.receive(), endsConnection = true)
                             object : IProtocolSessionLease, IProtocolAuthorizationStatus {
                                 override fun getCurrentAuthorizationMode(binding: ProtocolSessionBinding) =
                                     if (binding == finalUsage.binding) a.projection.authorizationMode() else null

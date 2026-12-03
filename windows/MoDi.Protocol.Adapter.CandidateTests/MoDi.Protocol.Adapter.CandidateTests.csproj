@@ -10,6 +10,8 @@
     <ProjectReference Include="../MoDi.State/MoDi.State.csproj" />
     <ProjectReference Include="../MoDi.Sessions/MoDi.Sessions.csproj" />
     <ProjectReference Include="../MoDi.Runtime/MoDi.Runtime.csproj" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolInvitationIssuer.cs" Link="ProtocolInvitationIssuer.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolInvitationCarrier.cs" Link="ProtocolInvitationCarrier.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordReader.cs" Link="ProtocolRecordReader.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordRoutes.cs" Link="ProtocolRecordRoutes.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostIo.cs" Link="ProtocolHostIo.cs" />
@@ -18,10 +20,12 @@
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostAdmission.cs" Link="ProtocolHostAdmission.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostAdmissionFlow.cs" Link="ProtocolHostAdmissionFlow.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostConfirmation.cs" Link="ProtocolHostConfirmation.cs" />
-    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostQrConsumption.cs" Link="ProtocolHostQrConsumption.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostQrPairing.cs" Link="ProtocolHostQrPairing.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostPairingMaterial.cs" Link="ProtocolHostPairingMaterial.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostPakeVerifier.cs" Link="ProtocolHostPakeVerifier.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSessionConfiguration.cs" Link="ProtocolHostSessionConfiguration.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSessionState.cs" Link="ProtocolHostSessionState.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostCapabilities.cs" Link="ProtocolHostCapabilities.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostSignature.cs" Link="ProtocolHostSignature.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostDriver.cs" Link="ProtocolHostDriver.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolUsageHandoff.cs" Link="ProtocolUsageHandoff.cs" />

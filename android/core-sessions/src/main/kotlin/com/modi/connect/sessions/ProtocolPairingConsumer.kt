@@ -24,10 +24,15 @@ internal fun <T> useInvitationBytes(presentation: String, use: (ByteArray) -> T)
 /** Native consumer only. It never serializes a wire/QR format or authenticates a peer. */
 internal class ProtocolPairingConsumer(private val protocol: IProtocolControl, private val transports: TransportRuntime,
     private val resources: IResourceScope, private val currentCaller: (PluginInstanceId) -> Boolean) {
-    private fun require(caller: PluginInstanceId): IProtocolPairingControl {
+    private fun require(caller: PluginInstanceId, preview: Boolean = false): IProtocolPairingControl {
         if (!currentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
         val status = protocol.getSnapshot()
-        if (status.failure != null || status.supportedFeatures.none { it.capabilityId.value == "protocol.invitations" && it.contractVersion == "0.1.0" } || protocol !is IProtocolPairingControl)
+        fun supports(capability: String) = status.supportedFeatures.any {
+            it.capabilityId.value == capability && it.contractVersion == "0.1.0"
+        }
+        val available = (status.failure == null && supports("protocol.invitations")) ||
+            (preview && supports("protocol.invitation-preview"))
+        if (!available || protocol !is IProtocolPairingControl)
             throw ProtocolCapabilityUnavailableException(status.failure?.diagnostic ?: "APPROVED_PROTOCOL_MISSING_INVITATIONS")
         return protocol
     }
@@ -38,11 +43,11 @@ internal class ProtocolPairingConsumer(private val protocol: IProtocolControl, p
         require(endpoints.size in 1..8 && endpoints.distinct().size == endpoints.size && endpoints.all { it.provider in providers && it.endpoint.value.isNotBlank() }) { "Unsupported invitation endpoints" }
     }
     suspend fun read(caller: PluginInstanceId, presentation: String): ProtocolInvitationTarget {
-        val pairing = require(caller); useInvitationBytes(presentation) {}; val call = resources.createChild()
+        val pairing = require(caller, preview = true); useInvitationBytes(presentation) {}; val call = resources.createChild()
         var result: ProtocolInvitationTarget? = null; var failure: Throwable? = null
         try {
             val work = call.resources.launch { try { result = pairing.readInvitation(presentation) } catch (error: Throwable) { failure = error } }
-            work.awaitCompletion(); currentCoroutineContext().ensureActive(); require(caller); failure?.let { throw it }
+            work.awaitCompletion(); currentCoroutineContext().ensureActive(); require(caller, preview = true); failure?.let { throw it }
             val target = checkNotNull(result); validateExpiry(target.expiresAt); validateEndpoints(target.endpoints)
             require(PeerId.tryParse(target.expectedPeer.value) != null)
             return ProtocolInvitationTarget(target.expectedPeer, target.endpoints, target.expiresAt)

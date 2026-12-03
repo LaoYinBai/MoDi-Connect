@@ -21,12 +21,16 @@ public sealed partial class ConfirmedConnectionDispatcher
         catch (EncoderFallbackException) { return false; }
     }
 
-    private IProtocolPairingControl RequirePairing(PluginInstanceId caller)
+    private IProtocolPairingControl RequirePairing(PluginInstanceId caller, bool preview = false)
     {
         lock (_gate) if (_closing || _resources == null) throw new ServiceAccessException(PluginFailureCode.Unavailable);
         if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         var status = protocol.GetSnapshot();
-        if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.invitations" && item.ContractVersion == "0.1.0") || protocol is not IProtocolPairingControl pairing)
+        bool Supports(string capability) => status.SupportedFeatures.Any(item =>
+            item.CapabilityId.Value == capability && item.ContractVersion == "0.1.0");
+        bool available = (status.Failure == null && Supports("protocol.invitations")) ||
+            (preview && Supports("protocol.invitation-preview"));
+        if (!available || protocol is not IProtocolPairingControl pairing)
             throw new ProtocolCapabilityUnavailableException(status.Failure?.Diagnostic ?? "APPROVED_PROTOCOL_MISSING_INVITATIONS");
         return pairing;
     }
@@ -40,7 +44,7 @@ public sealed partial class ConfirmedConnectionDispatcher
     }
     public async Task<ProtocolInvitationTarget> ReadInvitationAsync(PluginInstanceId caller, string presentation, CancellationToken token)
     {
-        var pairing = RequirePairing(caller);
+        var pairing = RequirePairing(caller, preview: true);
         if (!IsValidInvitationPresentation(presentation)) throw new ArgumentException("Invalid invitation presentation");
         await using var call = _resources!.CreateChild(); ProtocolInvitationTarget? result = null; Exception? failure = null;
         var work = call.Resources.Run(async owned => {
@@ -48,7 +52,7 @@ public sealed partial class ConfirmedConnectionDispatcher
             try { result = await pairing.ReadInvitationAsync(presentation, linked.Token).ConfigureAwait(false); }
             catch (Exception error) { failure = error; }
         });
-        await work.Completion.ConfigureAwait(false); token.ThrowIfCancellationRequested(); RequirePairing(caller);
+        await work.Completion.ConfigureAwait(false); token.ThrowIfCancellationRequested(); RequirePairing(caller, preview: true);
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         var target = result ?? throw new InvalidDataException("Missing parsed invitation"); ValidateExpiry(target.ExpiresAt); ValidateEndpoints(target.Endpoints);
         if (!PeerId.TryParse(target.ExpectedPeer.Value, out _)) throw new InvalidDataException("Invalid expected Peer");
@@ -63,11 +67,17 @@ public sealed partial class ConfirmedConnectionDispatcher
             foreach (var endpoint in await transports.PrepareLocalEndpointsAsync(provider, token).ConfigureAwait(false)) endpoints.Add(new(provider, endpoint));
         return await CreateInvitationAsync(caller, localPeer, endpoints, token).ConfigureAwait(false);
     }
-    public async Task<Guid> ConfirmInvitationAsync(PluginInstanceId caller, string presentation, ProtocolInvitationEndpoint selected, CancellationToken token)
+    public Task<Guid> ConfirmInvitationAsync(PluginInstanceId caller, string presentation, ProtocolInvitationEndpoint selected, CancellationToken token) =>
+        ConfirmInvitationAsync(caller, presentation, selected, endpoint => endpoint, token);
+
+    public async Task<Guid> ConfirmInvitationAsync(PluginInstanceId caller, string presentation, ProtocolInvitationEndpoint selected,
+        Func<TransportEndpoint, TransportEndpoint> bindLocalEndpoint, CancellationToken token)
     {
+        RequirePairing(caller);
         var target = await ReadInvitationAsync(caller, presentation, token).ConfigureAwait(false);
         if (!target.Endpoints.Contains(selected)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         RequirePairing(caller); token.ThrowIfCancellationRequested();
+        var bound = new ProtocolInvitationEndpoint(selected.Provider, bindLocalEndpoint(selected.Endpoint));
         var digest = InvitationDigest(presentation);
         lock (_gate)
         {
@@ -75,7 +85,7 @@ public sealed partial class ConfirmedConnectionDispatcher
             var current = peers.GetSnapshot().Targets.Select(item => item.ConfirmationId).ToHashSet();
             foreach (var stale in _confirmedInvitations.Keys.Where(id => !current.Contains(id)).ToArray()) _confirmedInvitations.Remove(stale);
             if (_confirmedInvitations.Count >= 128) throw new ServiceAccessException(PluginFailureCode.Unavailable);
-            Guid id = (confirmInvitation ?? throw new ServiceAccessException(PluginFailureCode.Unavailable))(caller, target.ExpectedPeer, selected, target.ExpiresAt);
+            Guid id = (confirmInvitation ?? throw new ServiceAccessException(PluginFailureCode.Unavailable))(caller, target.ExpectedPeer, bound, target.ExpiresAt);
             _confirmedInvitations.Add(id, digest);
             return id;
         }

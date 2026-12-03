@@ -3,7 +3,10 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using MoDi.App.Contracts.Connectivity;
+using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
 
 namespace MoDi.Protocol.Adapter;
@@ -11,6 +14,34 @@ namespace MoDi.Protocol.Adapter;
 public sealed partial class ApprovedProtocolPlugin
 {
     private static readonly Lazy<bool> IntegrationResolver = new(ResolveIntegrationNative);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IdentityCrypto CreateIdentityCrypto() => new(
+        seed => HostIdentityCrypto.PublicKey(seed),
+        key => HostIdentityCrypto.InitialPeerId(key),
+        (seed, message) => HostIdentityCrypto.Sign(seed, message.Span));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ProtocolInvitationTarget PreviewIntegrationInvitation(string presentation, DateTimeOffset now)
+    {
+        var preview = ProtocolSession.InspectInvitationPresentation(presentation, checked((ulong)now.ToUnixTimeSeconds()), 600);
+        if (preview.IdentityAlgorithm != 1 || preview.IdentityKey.Length != 32 ||
+            !HostIdentityCrypto.InitialPeerId(preview.IdentityKey.Span).AsSpan().SequenceEqual(preview.TargetPeer.Span))
+            throw new FormatException("Invitation target does not match its initial identity");
+
+        var utf8 = new UTF8Encoding(false, true);
+        var endpoints = preview.Hints.Select(hint =>
+        {
+            var endpoint = utf8.GetString(hint.Endpoint.Span);
+            if (endpoint.Any(char.IsControl)) throw new FormatException("Invalid invitation endpoint");
+            return new ProtocolInvitationEndpoint(TransportProviderId.Parse(utf8.GetString(hint.Provider.Span)),
+                TransportEndpoint.Parse(endpoint));
+        }).ToArray();
+        if (endpoints.Length == 0 || endpoints.Distinct().Count() != endpoints.Length)
+            throw new FormatException("Invitation requires unique endpoints");
+        return new(PeerId.Parse(Convert.ToHexStringLower(preview.TargetPeer.Span)), Array.AsReadOnly(endpoints),
+            DateTimeOffset.FromUnixTimeSeconds(checked((long)preview.ExpiresUnixSeconds)));
+    }
 
     private static string CandidateDigest(JsonElement root, string file) =>
         root.GetProperty("files").EnumerateArray().Single(entry => entry.GetProperty("file").GetString() == file)

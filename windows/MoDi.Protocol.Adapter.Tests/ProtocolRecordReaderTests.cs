@@ -65,6 +65,38 @@ public sealed class ProtocolRecordReaderTests
     }
 
     [Fact]
+    public async Task Provisional_reader_hands_off_buffered_bytes_after_its_source_is_disposed()
+    {
+        var proof = Record(3, 7);
+        var next = Record(5, 9);
+        var final = Record(7, 11);
+        byte[] chunk = [.. proof, .. next, .. final[..2]];
+        var reader = new ProtocolRecordReader(TransportDeliveryMode.ByteStream, 8, Inspect);
+        async IAsyncEnumerable<ReadOnlyMemory<byte>> Provisional()
+        {
+            await Task.Yield();
+            try { yield return chunk; }
+            finally { Array.Fill(chunk, (byte)0); }
+        }
+        async IAsyncEnumerable<ReadOnlyMemory<byte>> Established()
+        {
+            await Task.Yield();
+            yield return final.AsMemory(2);
+        }
+
+        await foreach (var record in reader.ReadAsync(Provisional(), default, endsConnection: false))
+        {
+            Assert.Equal(proof, record);
+            break;
+        }
+
+        var records = new List<byte[]>();
+        await foreach (var record in reader.ReadAsync(Established(), default)) records.Add(record);
+        Assert.Collection(records, record => Assert.Equal(next, record), record => Assert.Equal(final, record));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Collect(reader, proof));
+    }
+
+    [Fact]
     public async Task Invalid_datagram_and_oversized_or_truncated_stream_do_not_yield_partial_records()
     {
         var datagram = new ProtocolRecordReader(TransportDeliveryMode.Message, 8, Inspect);

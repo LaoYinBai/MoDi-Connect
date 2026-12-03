@@ -15,7 +15,7 @@ public sealed partial class ConfirmedConnectionDispatcher
     {
         ArgumentNullException.ThrowIfNull(onSession); token.ThrowIfCancellationRequested();
         if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
-        sessions.RequireAdmission(); // Before opening radio/listener or accepting any physical connection.
+        sessions.RequireAdmission(qr: true); // Before opening radio/listener or accepting any physical connection.
         var id = Guid.NewGuid(); IChildResourceScope call;
         lock (_gate) {
             if (_closing || _resources == null || _pending.Count >= 128 || !_listeners.Add(provider)) throw new ServiceAccessException(PluginFailureCode.Unavailable);

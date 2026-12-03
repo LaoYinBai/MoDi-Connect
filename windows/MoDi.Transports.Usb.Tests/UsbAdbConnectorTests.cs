@@ -127,7 +127,9 @@ public sealed class UsbAdbConnectorTests
     {
         await using var server = new AdbStub(); var connector = new UsbAdbConnector(server.Port, 41);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)); var token = deadline.Token;
-        var wire = await connector.ConnectAsync(Request(), token);
+        var endpoint = UsbAdbConnector.BindInvitationEndpoint(
+            TransportEndpoint.Parse("usb://loopback/tcp/12348"), "CaseSensitivePhone");
+        var wire = await connector.ConnectAsync(Request() with { Endpoint = endpoint }, token);
         try
         {
             Assert.Equal(TransportDeliveryMode.ByteStream, wire.Descriptor.DeliveryMode);
@@ -157,6 +159,17 @@ public sealed class UsbAdbConnectorTests
         await using var server = new AdbStub(); var connector = new UsbAdbConnector(server.Port, 41);
         await Assert.ThrowsAsync<ArgumentException>(() => connector.ConnectAsync(Request(endpoint), default)); Assert.Empty(server.Requests);
     }
+    [Theory]
+    [InlineData("usb://other/tcp/12348", "CaseSensitivePhone")]
+    [InlineData("usb://loopback/tcp/01234", "CaseSensitivePhone")]
+    [InlineData("usb://loopback/tcp/65536", "CaseSensitivePhone")]
+    [InlineData("usb://loopback/tcp/12348", "host:5555")]
+    [InlineData("usb://loopback/tcp/12348", "phone/tcp/5")]
+    public void Invitation_requires_a_canonical_port_and_a_local_usb_serial(string hint, string serial)
+    {
+        Assert.Throws<ArgumentException>(() => UsbAdbConnector.BindInvitationEndpoint(TransportEndpoint.Parse(hint), serial));
+    }
+
     internal sealed class AdbStub : IAsyncDisposable
     {
         private readonly TcpListener _listener;

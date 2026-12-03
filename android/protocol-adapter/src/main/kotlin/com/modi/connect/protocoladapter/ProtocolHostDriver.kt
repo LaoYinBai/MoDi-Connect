@@ -28,7 +28,7 @@ internal class ProtocolHostDriver(
     private val now: () -> Long,
     private val resolveUsage: (Int, Long) -> ProtocolHostIo? = { _, _ -> null },
     private val beforePoll: () -> ProtocolHostReceipt? = { null },
-    private val qrConsumption: ProtocolHostQrConsumption? = null,
+    private val qrPairing: ProtocolHostQrPairing? = null,
     private val pakeVerifier: ProtocolHostPakeVerifier? = null,
     private val host: suspend (Int, ByteArray, Long) -> ProtocolHostReceipt?,
 ) {
@@ -65,7 +65,7 @@ internal class ProtocolHostDriver(
                     2 -> ProtocolHostReceipt(signer.complete(output, now))
                     13 -> ProtocolHostReceipt(entropy.complete(output, now()), sensitive = true)
                     14 -> when {
-                        qrConsumption != null && ProtocolHostQrConsumption.isConsume(output) -> qrConsumption.complete(output, now())
+                        qrPairing != null && ProtocolHostQrPairing.isQr(output) -> qrPairing.complete(output, now())
                         pakeVerifier != null && ProtocolHostPakeVerifier.isSetup(output) -> pakeVerifier.complete(output, now())
                         else -> host(opcode, output, now())
                     }

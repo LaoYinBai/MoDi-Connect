@@ -146,11 +146,15 @@ tasks.matching { it.name == "preBuild" }.configureEach {
 }
 
 android {
+    if (protocolIntegrationRoot != null) {
+        sourceSets.getByName("androidTest").java.setSrcDirs(listOf("src/integrationAndroidTest/java"))
+    }
     namespace = "com.modi.connect"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "com.modi.connect"
+        if (protocolIntegrationRoot != null) testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 29
         targetSdk = 36
         versionCode = modiBuild
@@ -163,6 +167,7 @@ android {
         buildConfigField("boolean", "P2P_TARGET_ARCHITECTURE", modiP2pTarget.toString())
         buildConfigField("boolean", "BLUETOOTH_TARGET_ARCHITECTURE", modiBluetoothTarget.toString())
         buildConfigField("boolean", "USB_TARGET_ARCHITECTURE", modiUsbTarget.toString())
+        buildConfigField("boolean", "PROTOCOL_INTEGRATION", (protocolIntegrationRoot != null).toString())
     }
 
     // 发布签名：keystore 与密码均在 gitignore 内（keystore.properties / keystore/*.jks），绝不入库。
@@ -180,6 +185,9 @@ android {
     }
 
     buildTypes {
+        if (protocolIntegrationRoot != null) {
+            getByName("debug") { applicationIdSuffix = ".protocolintegration" }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -288,15 +296,38 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation(project(":plugin-fixtures:alternate-ui"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-    androidTestImplementation(composeBom)
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    if (protocolIntegrationRoot != null) {
+        androidTestImplementation("androidx.test:runner:1.6.2")
+        androidTestImplementation("junit:junit:4.13.2")
+    } else {
+        androidTestImplementation(composeBom)
+        androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    }
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+val verifyProtocolIntegrationTestHost = protocolIntegrationRoot?.let { root ->
+    tasks.register<Exec>("verifyProtocolIntegrationTestHost") {
+        commandLine(
+            "pwsh", "-NoProfile", "-File", applicationRepositoryRoot.resolve("scripts/protocol/Verify-IntegrationProtocolCandidate.ps1"),
+            "-CandidateRoot", root.absolutePath,
+            "-ManifestSha256", providers.gradleProperty("modiProtocolIntegrationManifestSha256").get(),
+            "-VerifyJvmTestHost",
+        )
+    }
 }
 
 // Candidate contract evidence is external test input, not production resources.
 // A changed vector/API snapshot must rerun tests rather than reuse an UP-TO-DATE result.
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    if (protocolIntegrationRoot != null) {
+        val jvm = protocolIntegrationRoot.resolve("jvm")
+        dependsOn(verifyProtocolIntegrationTestHost)
+        inputs.files(jvm.resolve("modi_protocol.dll"), jvm.resolve("modi_protocol_jni.dll"))
+        systemProperty("java.library.path", jvm.absolutePath)
+    }
+    systemProperty("modi.protocol.integration", protocolIntegrationRoot != null)
     dependsOn(":core-contracts:jar", ":plugin-fixtures:local-probe:jar", ":plugin-fixtures:private-probe:jar")
     inputs.files(
         applicationRepositoryRoot.resolve("scripts/architecture/nextcore2-plugin-vectors.tsv"),

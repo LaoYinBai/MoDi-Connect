@@ -15,12 +15,21 @@ import java.io.File
 /** Trusted native composition, outside the generic kernel. C01 owns real Peer/Session roots;
  * remaining plugins are assembled in subsequent takeover slices before production adoption.
  * open performs profile I/O; the native startup owner must call it off the UI dispatcher. */
-internal class NextCoreProductComposition private constructor(val state: NextCoreStateStore, profile: File, context: Context?, productDefinitions: List<HostPluginDefinition> = emptyList()) {
+internal class NextCoreProductComposition private constructor(
+    val state: NextCoreStateStore,
+    profile: File,
+    context: Context?,
+    productDefinitions: List<HostPluginDefinition>,
+    identity: ProtectedLocalIdentity?,
+) {
     val localPeer = PeerId.parse(state.getSnapshot().localPeer)
     val peers = PeerDirectory(StatePeerMemoryStore(state))
     val sessions = SessionRegistry(localPeer)
     val connections = ConnectionLeasePool(sessions)
-    val protocol = ApprovedProtocolPlugin()
+    val protocol = if (identity == null) ApprovedProtocolPlugin() else
+        ApprovedProtocolPlugin(localPeer, ProductProtocolAdmissionAuthority(state, identity)) {
+            android.os.SystemClock.elapsedRealtimeNanos() / 1_000
+        }
     val transports: TransportRuntime = TransportRuntime { host.isCurrentPlugin(it) }
     val sessionControl: SessionDirectoryPlugin = SessionDirectoryPlugin(sessions, connections, protocol,
         { host.snapshots.single { it.id.value == "core.protocol" && it.state == PluginRuntimeState.Initialized }.instanceId },
@@ -132,8 +141,19 @@ internal class NextCoreProductComposition private constructor(val state: NextCor
             return openCore(ownedProfileRoot.canonicalFile, context.applicationContext, productDefinitions)
         }
         private fun openCore(ownedProfileRoot: File, context: Context?, productDefinitions: List<HostPluginDefinition>): NextCoreProductComposition {
-            val state = NextCoreStateStore.open(ownedProfileRoot)
-            return try { NextCoreProductComposition(state, ownedProfileRoot, context, productDefinitions) } catch (error: Throwable) { state.close(); throw error }
+            val identity: ProtectedLocalIdentity?
+            val state = if (context != null && com.modi.connect.BuildConfig.PROTOCOL_INTEGRATION) {
+                val crypto = ApprovedProtocolPlugin.getIntegrationIdentityCrypto()
+                val protection = com.modi.connect.platform.storage.AndroidIdentityProtection()
+                identity = ProtectedLocalIdentity(ownedProfileRoot, protection::protect, protection::unprotect,
+                    crypto.publicKey, crypto.sign)
+                NextCoreStateStore.openBound(ownedProfileRoot, identity, crypto.initialPeerId)
+            } else {
+                identity = null
+                NextCoreStateStore.open(ownedProfileRoot)
+            }
+            return try { NextCoreProductComposition(state, ownedProfileRoot, context, productDefinitions, identity) }
+            catch (error: Throwable) { state.close(); throw error }
         }
     }
 }

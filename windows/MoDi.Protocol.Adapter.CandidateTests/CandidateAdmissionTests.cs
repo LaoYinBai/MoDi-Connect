@@ -58,8 +58,10 @@ public sealed partial class CandidateRecordReaderTests
             var rightIdentity = OpenIdentity(right);
             using var a = OpenBound(left, leftIdentity);
             using var b = OpenBound(right, rightIdentity);
+            var invitationScope = new global::MoDi.Runtime.OwnedResourceScope();
+            await using var invitation = invitationScope.CreateChild();
             var material = new CandidateQrMaterial(a.GetSnapshot().LocalPeer, b.GetSnapshot().LocalPeer,
-                rightIdentity.ReadPublicKey());
+                rightIdentity.ReadPublicKey, invitation.Resources);
             var preview = Candidate.ProtocolSession.InspectInvitationPresentation(
                 material.EncodePresentation(), CandidateQrMaterial.Now, 100);
             Assert.Equal(b.GetSnapshot().LocalPeer, Convert.ToHexStringLower(preview.TargetPeer.Span));
@@ -67,6 +69,7 @@ public sealed partial class CandidateRecordReaderTests
             Assert.Equal(material.InvitationId, preview.InvitationId.ToArray());
             Assert.Equal((ulong)CandidateQrMaterial.Expires, preview.ExpiresUnixSeconds);
             await DriveAdmissionAsync(a, b, leftIdentity, rightIdentity, qr: material);
+            Assert.Null(material.Issuer.BorrowMaterial(Convert.ToHexStringLower(material.InvitationId)));
             Assert.False(File.Exists(Path.Combine(left, "nextcore2", "qr-consumption.bin")));
             Assert.True(File.Exists(Path.Combine(right, "nextcore2", "qr-consumption.bin")));
         }
@@ -169,7 +172,7 @@ public sealed partial class CandidateRecordReaderTests
         Assert.Equal(qr is not null ? (byte)1 : pake is not null ? (byte)3 : (byte)2, incoming.Entry);
         Assert.Equal(temporary ? (byte)2 : (byte)1, incoming.Mode);
         Assert.Equal(qr?.InvitationId ?? pake?.Registration ?? new byte[16], incoming.Invitation.ToArray());
-        var b = new AdmissionPeer(82, 1, right, rightIdentity, temporary, qr: qr, pake: pake);
+        var b = new AdmissionPeer(82, 1, right, rightIdentity, temporary, qr: qr, pake: pake, logicalSession: incoming.LogicalSession.ToArray());
         Assert.Null(b.State.VerifiedPeer);
         await b.StartAsync(now);
         now++;
@@ -263,30 +266,80 @@ public sealed partial class CandidateRecordReaderTests
         });
     }
 
-    private sealed class CandidateQrMaterial(string initiator, string responder, byte[] publicKey)
+    [Fact]
+    public async Task Issued_invitation_is_removed_by_durable_use_expiry_or_scope_close()
+    {
+        byte[] publicKey = Candidate.HostIdentityCrypto.PublicKey(new byte[32]);
+        var peer = PeerId.Parse(Convert.ToHexStringLower(Candidate.HostIdentityCrypto.InitialPeerId(publicKey)));
+        var now = DateTimeOffset.FromUnixTimeSeconds(1900);
+        var issuer = new ProtocolInvitationIssuer(peer, () => publicKey, () => now);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var scope = new global::MoDi.Runtime.OwnedResourceScope();
+        var endpoint = new ProtocolInvitationEndpoint(TransportProviderId.Parse("community.test"), TransportEndpoint.Parse("fixture:qr"));
+        string Issue()
+        {
+            var issued = issuer.Issue([endpoint], now.AddSeconds(15), scope);
+            var preview = Candidate.ProtocolSession.InspectInvitationPresentation(issued.Presentation,
+                checked((ulong)now.ToUnixTimeSeconds()), 600);
+            Assert.Equal(peer.Value, Convert.ToHexStringLower(preview.TargetPeer.Span));
+            return Convert.ToHexStringLower(preview.InvitationId.Span);
+        }
+
+        string id = Issue();
+        var request = new ProtocolHostPairingRequest(1, PeerId.Parse("fixture.peer"), id, "attempt", "binding", 10);
+        Assert.NotNull(issuer.BorrowMaterial(id));
+        Assert.False(issuer.Consume(request, (_, _, _) => false));
+        Assert.NotNull(issuer.BorrowMaterial(id));
+        Assert.True(issuer.Consume(request, (_, expiry, acceptedAt) => expiry == 1915 && acceptedAt == 1900));
+        Assert.Null(issuer.BorrowMaterial(id));
+        Assert.False(issuer.Consume(request, (_, _, _) => throw new InvalidOperationException()));
+
+        string expired = Issue();
+        now = now.AddSeconds(15);
+        Assert.Null(issuer.BorrowMaterial(expired));
+        string revoked = Issue();
+        await scope.StopAsync(deadline.Token);
+        Assert.Null(issuer.BorrowMaterial(revoked));
+    }
+
+    private sealed class CandidateQrMaterial
     {
         internal const long Now = 1_900, Expires = 2_000;
-        internal byte[] InvitationId { get; } = Enumerable.Repeat((byte)5, 16).ToArray();
-        internal string ExpectedPeer(byte role) => role == 0 ? responder : initiator;
+        internal ProtocolInvitationIssuer Issuer { get; }
+        internal byte[] InvitationId { get; }
+        private readonly string _initiator, _responder, _presentation;
 
-        internal string EncodePresentation() => "modi://pair/1/" +
-            Convert.ToBase64String(EncodeMaterial().AsSpan(sizeof(long))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-        internal byte[] EncodeMaterial() => AdmissionPeer.Encode(writer =>
+        internal CandidateQrMaterial(string initiator, string responder, Func<byte[]> readPublicKey, IResourceScope scope)
         {
-            // Synthetic capability in the same canonical format as the Rust QR fixture.
-            writer.Write(Now);
-            writer.Write((byte)1);
-            writer.Write(Convert.FromHexString(responder));
-            writer.Write((ushort)1);
-            writer.Write((ushort)publicKey.Length);
-            writer.Write(publicKey);
-            writer.Write(InvitationId);
-            writer.Write(Enumerable.Repeat((byte)6, 32).ToArray());
-            writer.Write(Expires);
-            writer.Write((byte)1);
-            writer.Write((byte)0);
-        });
+            _initiator = initiator;
+            _responder = responder;
+            Issuer = new ProtocolInvitationIssuer(PeerId.Parse(responder), readPublicKey, () => DateTimeOffset.FromUnixTimeSeconds(Now));
+            var issued = Issuer.Issue(
+                [new(TransportProviderId.Parse("community.test"), TransportEndpoint.Parse("fixture:qr"))],
+                DateTimeOffset.FromUnixTimeSeconds(Expires), scope);
+            _presentation = issued.Presentation;
+            InvitationId = Candidate.ProtocolSession.InspectInvitationPresentation(_presentation, (ulong)Now, 100)
+                .InvitationId.ToArray();
+        }
+
+        internal string ExpectedPeer(byte role) => role == 0 ? _responder : _initiator;
+        internal string EncodePresentation() => _presentation;
+
+        internal byte[] EncodeMaterial(byte role)
+        {
+            if (role == 1)
+                return Issuer.BorrowMaterial(Convert.ToHexStringLower(InvitationId)) ?? throw new InvalidOperationException("Invitation is unavailable");
+            string base64 = _presentation[ProtocolInvitationCarrier.Prefix.Length..].Replace('-', '+').Replace('_', '/');
+            byte[] carrier = Convert.FromBase64String(base64.PadRight((base64.Length + 3) / 4 * 4, '='));
+            try
+            {
+                byte[] material = new byte[sizeof(long) + carrier.Length];
+                BinaryPrimitives.WriteInt64LittleEndian(material, Now);
+                carrier.CopyTo(material, sizeof(long));
+                return material;
+            }
+            finally { CryptographicOperations.ZeroMemory(carrier); }
+        }
     }
 
     private sealed partial class AdmissionPeer
@@ -299,8 +352,8 @@ public sealed partial class CandidateRecordReaderTests
         private readonly ProtocolHostAdmissionFlow _admission;
         private readonly Candidate.ProtocolSession _native;
         private readonly byte[] _instance;
+        private readonly byte[] _logicalSession;
         private readonly byte _id;
-        private readonly CandidateQrMaterial? _qr;
         private readonly CandidatePakeMaterial? _pake;
         private readonly string? _expectedPairingPeer;
         private readonly byte _entry;
@@ -318,11 +371,13 @@ public sealed partial class CandidateRecordReaderTests
 
         internal AdmissionPeer(byte id, byte role, NextCoreStateStore store, ProtectedLocalIdentity identity, bool temporary,
             ProtectedLocalIdentity? domainRoot = null, CandidateQrMaterial? qr = null, CandidatePakeMaterial? pake = null,
-            ProtocolUsageHandoff? physicalUsage = null)
+            ProtocolUsageHandoff? physicalUsage = null, byte[]? logicalSession = null)
         {
             _id = id;
             _role = role;
-            _qr = qr;
+            _logicalSession = role == 0 ? Guid.NewGuid().ToByteArray(bigEndian: true) :
+                logicalSession ?? throw new ArgumentNullException(nameof(logicalSession));
+            Assert.Equal(16, _logicalSession.Length);
             _pake = role == 0 ? pake : null;
             _expectedPairingPeer = qr?.ExpectedPeer(role) ?? pake?.ExpectedPeer(role);
             _entry = qr is not null ? (byte)1 : pake is not null ? (byte)3 : (byte)2;
@@ -333,20 +388,10 @@ public sealed partial class CandidateRecordReaderTests
             byte[] peer = Candidate.HostIdentityCrypto.InitialPeerId(publicKey);
             Peer = PeerId.Parse(Convert.ToHexStringLower(peer));
             Assert.Equal(store.GetSnapshot().LocalPeer, Peer.Value);
-            _native = Candidate.ProtocolSession.Create(Encode(writer =>
-            {
-                writer.Write((ushort)1); writer.Write(role); writer.Write(_entry);
-                writer.Write(temporary ? (byte)2 : (byte)1);
-                writer.Write(peer); writer.Write(_expectedPairingPeer is null ? (byte)0 : (byte)1);
-                if (_expectedPairingPeer is not null) writer.Write(Convert.FromHexString(_expectedPairingPeer));
-                writer.Write(Enumerable.Repeat((byte)9, 16).ToArray());
-                writer.Write(_instance);
-                writer.Write((ushort)1); writer.Write(id);
-                writer.Write((ushort)publicKey.Length); writer.Write(publicKey);
-                writer.Write((ushort)(registration?.Length ?? 0));
-                if (registration is not null) writer.Write(registration);
-                writer.Write(_instance); writer.Write(1UL); writer.Write(_instance); writer.Write((ushort)0);
-            }));
+            _native = Candidate.ProtocolSession.Create(ProtocolHostSessionConfiguration.Encode(
+                role == 1, _entry, temporary ? (byte)2 : (byte)1, peer,
+                _expectedPairingPeer is null ? [] : Convert.FromHexString(_expectedPairingPeer),
+                _logicalSession, _instance, [id], publicKey, registration ?? [], _instance, _instance));
             _io = new(_instance, 1, 1, physicalUsage is not null ? physicalUsage.SendAsync : (bytes, _) =>
             {
                 _outbound.Enqueue(bytes.ToArray());
@@ -357,9 +402,16 @@ public sealed partial class CandidateRecordReaderTests
                 if (physicalUsage is not null) await physicalUsage.ReleaseAsync();
             });
             State = new(_instance);
+            var qrPairing = qr is null ? null : new ProtocolHostQrPairing(_io,
+                Convert.ToHexStringLower(qr.InvitationId), PeerId.Parse(qr.ExpectedPeer(role)),
+                _ => qr.EncodeMaterial(role),
+                role == 1 ? request => qr.Issuer.Consume(request, (use, expiry, now) =>
+                    store.TryConsumeQrInvitation(new(use.RegistrationId, use.Peer.Value,
+                        use.Attempt, use.BindingDigest, 1, expiry), now)) : null);
             _admission = new(new(_io, _instance), State, request =>
                 (request.Entry == 2 && _consented && Consent?.Peer.Value == Convert.ToHexStringLower(request.RemotePeer.Span) ||
-                    _entry is 1 or 3 && request.Entry == _entry && _expectedPairingPeer == Convert.ToHexStringLower(request.RemotePeer.Span))
+                    qrPairing?.MatchesAdmission(request) == true ||
+                    _entry == 3 && request.Entry == 3 && _expectedPairingPeer == Convert.ToHexStringLower(request.RemotePeer.Span))
                     ? new(_instance, 2, ulong.MaxValue, new byte[32])
                     : null,
                 request =>
@@ -384,10 +436,6 @@ public sealed partial class CandidateRecordReaderTests
                     };
                 });
             _confirmation = new(_io);
-            var qrConsumption = qr is null || role != 1 ? null : new ProtocolHostQrConsumption(_io, (request, _) =>
-                Task.FromResult(request.Peer.Value == _expectedPairingPeer && request.RegistrationId == Convert.ToHexStringLower(qr.InvitationId) &&
-                    store.TryConsumeQrInvitation(new(request.RegistrationId, request.Peer.Value, request.Attempt,
-                        request.BindingDigest, 1, CandidateQrMaterial.Expires), CandidateQrMaterial.Now)));
             var pakeVerifier = pake is null || role != 1 ? null : new ProtocolHostPakeVerifier(_io, pake.Parameters,
                 (request, digest, use) => request.Peer.Value == _expectedPairingPeer &&
                     store.WithPakeVerifierRecord(request.RegistrationId, digest, pake.Window, request.Attempt,
@@ -395,34 +443,20 @@ public sealed partial class CandidateRecordReaderTests
             var signer = new ProtocolHostSignature(_io, _instance, [id], (bytes, _) => Task.FromResult(identity.Sign(publicKey, bytes)));
             _driver = new(_io, signer, _native.TryPoll, (bytes, now) => (int)_native.DriveAsync(bytes, now, 1).Result.Status,
                 () => _now, CompleteHostAsync, (alias, generation) => alias == _activeAlias && generation == alias ? _recoveryIo : null,
-                () => State.MaintainAuthority(_io, _now), qrConsumption, pakeVerifier);
+                () => State.MaintainAuthority(_io, _now), qrPairing, pakeVerifier);
         }
 
         private Task<ProtocolHostReceipt?> CompleteHostAsync(ushort opcode, byte[] output, ulong now, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (opcode == 4) Consent = _confirmation.Read(output);
-            else if (opcode is 7 or 10 or 16 or 17)
+            else if (opcode is 7 or 10 or 16 or 17 or 18)
             {
                 if (opcode == 16 && BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(32)) == _activeAlias && output[76] == 4)
                     _primaryPath = output[32..52];
                 State.Observe(output, now);
             }
             else if (opcode == 3) return Task.FromResult<ProtocolHostReceipt?>(_admission.Complete(output, now));
-            else if (opcode == 14 && _qr is not null && output is { Length: 146 } && output[40] == 1 && output[41] == 1)
-            {
-                Assert.Equal(_expectedPairingPeer, Convert.ToHexStringLower(output.AsSpan(42, 32)));
-                Assert.Equal(_qr.InvitationId, output[74..90]);
-                ulong operation = BinaryPrimitives.ReadUInt64LittleEndian(output.AsSpan(32));
-                byte[] material = _qr.EncodeMaterial();
-                return Task.FromResult<ProtocolHostReceipt?>(new(_io.Command(19, Encode(writer =>
-                {
-                    writer.Write(operation);
-                    writer.Write((byte)1);
-                    writer.Write((ushort)material.Length);
-                    writer.Write(material);
-                }))));
-            }
             else if (opcode == 14 && _pake is not null)
             {
                 bool setup = ProtocolHostPairingMaterial.Matches(output, 3, 1);
@@ -442,11 +476,11 @@ public sealed partial class CandidateRecordReaderTests
             _io.AddPath(_instance, wire?.Id.Value ?? Guid.NewGuid(), wire?.Descriptor ?? new(TransportProviderId.Parse("community.test"), TransportDeliveryMode.Message, 1200),
                 [1], _instance, 1), now, 1)).Status);
 
-        internal async Task<Candidate.IncomingOfferHint> InspectPendingOfferAsync(ulong now)
+        internal async Task<Candidate.IncomingOfferHint> InspectPendingOfferAsync(ulong now, Queue<byte[]>? physicalOutput = null)
         {
             _now = now;
             Assert.False(await _driver.DrainAsync(32, default));
-            return Candidate.ProtocolSession.InspectIncomingOffer(_outbound.Peek());
+            return Candidate.ProtocolSession.InspectIncomingOffer((physicalOutput ?? _outbound).Peek());
         }
 
         internal async Task TurnAsync(AdmissionPeer other, ulong now) => await TurnAsync(other._outbound, now);
@@ -520,7 +554,7 @@ public sealed partial class CandidateRecordReaderTests
         internal async Task BeginRecoveryAsync(AdmissionPeer remote, ulong now)
         {
             _now = now;
-            var logical = SessionId.Parse(Convert.ToHexStringLower(Enumerable.Repeat((byte)9, 16).ToArray()));
+            var logical = SessionId.Parse(Convert.ToHexStringLower(_logicalSession));
             if (_temporary is null)
             {
                 _temporary = new(remote.Peer, logical, () => checked((long)_now));

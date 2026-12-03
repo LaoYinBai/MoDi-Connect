@@ -144,9 +144,20 @@ class ConfirmedConnectionTest {
         f.protocol.expired = true; assertTrue(runCatching { f.control.readInvitation(f.caller, "opaque") }.isFailure); f.host.shutdown()
     } }
     @Test fun `confirmed invitation reaches only its provisional protocol owner`() = runBlocking { withTimeout(5000) {
+        exerciseConfirmedInvitation(qrOnly = false)
+        exerciseConfirmedInvitation(qrOnly = true)
+    } }
+
+    private suspend fun exerciseConfirmedInvitation(qrOnly: Boolean) {
         val f = Fixture()
         f.host.initialize()
         f.protocol.invitations = true
+        f.protocol.qrOnly = qrOnly
+        if (qrOnly) {
+            val direct = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
+            assertTrue(runCatching { f.control.connect(f.caller, direct) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
+            f.directory.clearTarget(f.caller, direct)
+        }
         val parsed = f.control.readInvitation(f.caller, "opaque")
         val id = f.control.confirmInvitation(f.caller, "opaque", parsed.endpoints.single())
         assertTrue(runCatching { f.control.connect(f.caller, id) }.exceptionOrNull() is ServiceAccessException)
@@ -161,13 +172,30 @@ class ConfirmedConnectionTest {
         assertEquals(1, f.probe.connects)
         assertNull(checkNotNull(owner).getInvitationPresentation())
         f.host.shutdown()
-    } }
+    }
     @Test fun `incompatible protocol feature contract cannot parse or connect`() = runBlocking { withTimeout(5000) {
         val f = Fixture(); f.host.initialize(); f.protocol.invitations = true; f.protocol.contractVersion = "2.0.0"
         val target = f.directory.confirmTarget(f.caller, f.directory.getSnapshot().observations.single().id)
         assertTrue(runCatching { f.control.readInvitation(f.caller, "opaque") }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
         assertTrue(runCatching { f.control.connect(f.caller, target) }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
         assertEquals(0, f.protocol.reads); assertEquals(0, f.probe.connects); f.host.shutdown()
+    } }
+    @Test fun `invitation preview works while session capability is unavailable`() = runBlocking { withTimeout(5000) {
+        val f = Fixture(); f.host.initialize()
+        try {
+            val provider = f.probe.descriptor.id
+            f.protocol.invitationPreview = true
+            f.protocol.failure = PluginFailure(PluginFailureCode.Incompatible, "TEST_NO_SESSIONS")
+            val parsed = f.control.readInvitation(f.caller, "opaque")
+            assertEquals("remote", parsed.expectedPeer.value)
+            assertTrue(runCatching { f.control.confirmInvitation(f.caller, "opaque", parsed.endpoints.single()) }
+                .exceptionOrNull() is ProtocolCapabilityUnavailableException)
+            assertTrue(runCatching { f.control.prepareInvitation(f.caller, PeerId.parse("local"), listOf(provider)) }
+                .exceptionOrNull() is ProtocolCapabilityUnavailableException)
+            assertEquals(1, f.protocol.reads)
+            assertEquals(0, f.probe.preparations + f.probe.connects)
+            assertTrue(f.directory.getSnapshot().targets.isEmpty())
+        } finally { f.host.shutdown() }
     } }
     @Test fun `invitation capability gate precedes local Group or listener preparation`() = runBlocking { withTimeout(5000) {
         val f = Fixture(); f.host.initialize(); val provider = f.probe.descriptor.id
@@ -254,9 +282,14 @@ class ConfirmedConnectionTest {
         var admittedPeer = PeerId.parse("remote")
         var runAdmission: (suspend (IProtocolAdmissionUsage) -> Unit)? = null
         var contractVersion = "0.1.0"; var available = true; var admissionAvailable = true; var foreignAdmission = false; var admissionCloses = 0; var invitations = false; var expired = false; var reads = 0; var issuerReleases = 0
+        var invitationPreview = false
+        var qrOnly = false
         var failure: PluginFailure? = null
         var afterOpen: (suspend () -> Unit)? = null
-        override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion), ProvidedService(CapabilityId.parse("protocol.admission"), contractVersion)).filter { admissionAvailable || it.capabilityId.value != "protocol.admission" } + (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) else emptyList(), failure)
+        override fun getSnapshot() = ProtocolAvailability("test", "test", "test", if (available) listOf(ProvidedService(CapabilityId.parse("protocol.sessions"), contractVersion), ProvidedService(CapabilityId.parse("protocol.admission"), contractVersion)).filter { !qrOnly && (admissionAvailable || it.capabilityId.value != "protocol.admission") } +
+            (if (qrOnly) listOf(ProvidedService(CapabilityId.parse("protocol.qr-admission"), contractVersion)) else emptyList()) +
+            (if (invitations) listOf(ProvidedService(CapabilityId.parse("protocol.invitations"), contractVersion)) else emptyList()) +
+            (if (invitationPreview) listOf(ProvidedService(CapabilityId.parse("protocol.invitation-preview"), contractVersion)) else emptyList()) else emptyList(), failure)
         override suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease {
             beforeAdmission?.invoke()
             lastAdmission = binding

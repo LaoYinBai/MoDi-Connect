@@ -17,8 +17,21 @@ internal sealed partial class NextCoreProductComposition
     // Explicit native composition; Open(profile) remains a platform-free SDK/test composition, not a fallback.
     internal static NextCoreProductComposition OpenNative(string ownedProfileRoot, IEnumerable<HostPluginDefinition>? productDefinitions = null)
     {
-        var state = MoDi.State.NextCoreStateStore.Open(ownedProfileRoot);
-        try { return new(state, ownedProfileRoot, nativePlatform: true, productDefinitions: productDefinitions); } catch { state.Dispose(); throw; }
+        var state = OpenNativeState(ownedProfileRoot, out var identity);
+        try { return new(state, ownedProfileRoot, nativePlatform: true, productDefinitions: productDefinitions, identity: identity); }
+        catch { state.Dispose(); throw; }
+    }
+
+    private static MoDi.State.NextCoreStateStore OpenNativeState(string profile, out MoDi.State.ProtectedLocalIdentity? identity)
+    {
+        identity = null;
+        if (!MoDi.Protocol.Adapter.ApprovedProtocolPlugin.IsIntegrationBuild) return MoDi.State.NextCoreStateStore.Open(profile);
+
+        var crypto = MoDi.Protocol.Adapter.ApprovedProtocolPlugin.GetIntegrationIdentityCrypto();
+        identity = new MoDi.State.ProtectedLocalIdentity(profile,
+            Platform.Storage.WindowsIdentityProtection.Protect, Platform.Storage.WindowsIdentityProtection.Unprotect,
+            crypto.PublicKey, crypto.Sign);
+        return MoDi.State.NextCoreStateStore.OpenBound(profile, identity, crypto.InitialPeerId);
     }
     private IEnumerable<HostPluginDefinition> CreatePlatformTransportDefinitions(string profile)
     {

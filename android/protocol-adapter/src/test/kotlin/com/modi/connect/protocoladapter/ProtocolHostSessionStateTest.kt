@@ -140,7 +140,7 @@ class ProtocolHostSessionStateTest {
             .put(ByteArray(32) { 2 }).put(ByteArray(16) { 3 }).put(ByteArray(32) { 4 }).put(ByteArray(16) { 5 })
             .putLong(30).array())
         var calls = 0
-        val consent = ProtocolHostQrConsumption(io) { proposal ->
+        val consent = ProtocolHostQrPairing(io, "03".repeat(16), null, { ByteArray(135) }) { proposal ->
             calls++
             assertEquals("02".repeat(32), proposal.peer.value)
             assertEquals("03".repeat(16), proposal.registrationId)
@@ -149,9 +149,21 @@ class ProtocolHostSessionStateTest {
             true
         }
         assertEquals(0, consent.complete(output, 30).command[43].toInt())
+        assertEquals(0, consent.complete(output, 29).command[43].toInt())
         assertEquals(0, calls)
         val foreign = output.copyOf().apply { this[12] = 99 }
         assertTrue(runCatching { consent.complete(foreign, 29) }.exceptionOrNull() is IOException)
+        val fetch = output.copyOf().apply {
+            this[41] = 1
+            ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).putLong(32, 10)
+        }
+        val fetchReceipt = consent.complete(fetch, 29)
+        assertTrue(fetchReceipt.sensitive)
+        assertEquals(0, consent.complete(output, 29).command[43].toInt())
+        fetchReceipt.accepted!!.invoke()
+        fetchReceipt.clearSensitiveCommand()
+        val foreignAttempt = output.copyOf().apply { this[122] = 99 }
+        assertEquals(0, consent.complete(foreignAttempt, 29).command[43].toInt())
         val queue = ArrayDeque(listOf(output))
         val signer = ProtocolHostSignature(io, instance, byteArrayOf(1)) { error("Unexpected sign") }
         val driver = ProtocolHostDriver(io, signer, { queue.removeFirstOrNull() }, { command, _ ->
@@ -160,8 +172,9 @@ class ProtocolHostSessionStateTest {
             assertEquals(11L, input.getLong(32))
             assertArrayEquals(byteArrayOf(1, 1, 0, 1), command.copyOfRange(40, command.size))
             0
-        }, { 29 }, qrConsumption = consent) { _, _, _ -> error("Unexpected host callback") }
+        }, { 29 }, qrPairing = consent) { _, _, _ -> error("Unexpected host callback") }
         assertEquals(false, driver.drain(4))
+        assertEquals(0, consent.complete(output, 29).command[43].toInt())
         assertEquals(1, calls)
     }
 

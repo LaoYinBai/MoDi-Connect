@@ -126,7 +126,11 @@ class NextCoreProductCompositionTest {
             assertTrue(product.host.snapshots.single { it.id.value == "core.peers" }.protectedCore)
             assertTrue(product.host.snapshots.single { it.id.value == "core.sessions" }.protectedCore)
             assertTrue(product.host.snapshots.single { it.id.value == "core.protocol" }.protectedCore)
-            assertEquals("0.1.1", product.protocol.getSnapshot().artifactVersion)
+            val integration = java.lang.Boolean.getBoolean("modi.protocol.integration")
+            val protocol = product.protocol.getSnapshot()
+            assertEquals(if (integration) "0.2.0-alpha.1" else "0.1.1", protocol.artifactVersion)
+            assertEquals(if (integration) listOf("protocol.native-abi1", "protocol.invitation-preview") else listOf("protocol.legacy-codec"),
+                protocol.supportedFeatures.map { it.capabilityId.value })
             assertTrue(product.sessions.getSnapshot().sessions.isEmpty())
         } finally { product.shutdown(); removeOwned(directory) }
     }

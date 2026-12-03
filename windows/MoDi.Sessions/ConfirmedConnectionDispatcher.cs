@@ -33,10 +33,13 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
     {
         token.ThrowIfCancellationRequested(); var target = authorize(); var confirmation = target.ConfirmationId;
         var status = protocol.GetSnapshot();
-        if (status.Failure != null || !status.SupportedFeatures.Any(item => item.CapabilityId.Value == "protocol.sessions" && item.ContractVersion == "0.1.0"))
+        bool qr = invitationPresentation is not null;
+        bool Supports(string id) => status.SupportedFeatures.Any(item =>
+            item.CapabilityId.Value == id && item.ContractVersion == "0.1.0");
+        if (status.Failure != null || !(Supports("protocol.sessions") || qr && Supports("protocol.qr-admission")))
             throw new ProtocolCapabilityUnavailableException(status.Failure?.Diagnostic ?? "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION");
         bool needsAdmission = intent != ConnectionIntent.TrustedReconnect || target.ExpectedPeer == null;
-        if (needsAdmission) sessions.RequireAdmission();
+        if (needsAdmission) sessions.RequireAdmission(qr);
         IChildResourceScope call;
         lock (_gate)
         {

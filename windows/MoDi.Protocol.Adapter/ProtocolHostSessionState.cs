@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Text;
+using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Protocols;
 
@@ -21,6 +23,8 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     private ulong _revision;
     private ulong _grantDeadline;
     private ulong _lastEvent;
+    private ulong _peerCapabilityRevision;
+    private IReadOnlyList<ProvidedService> _peerCapabilities = [];
     private int _nativePhase;
     private bool _recovering;
     private bool _withdrawn;
@@ -75,6 +79,11 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     internal PeerId? VerifiedPeer
     {
         get { lock (_gate) return Phase == ProtocolSessionPhase.Authenticated ? _peer : null; }
+    }
+
+    internal IReadOnlyList<ProvidedService> PeerCapabilities
+    {
+        get { lock (_gate) return Phase == ProtocolSessionPhase.Authenticated ? _peerCapabilities : []; }
     }
 
     internal ProtocolAuthorizationMode? AuthorizationMode
@@ -284,6 +293,9 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                     if (_nativePhase < 8 && PolicyAllowsUse())
                         CompleteRecovery(output[32..], observedAt);
                     break;
+                case 18 when output.Length >= 44:
+                    ObservePeerCapabilities(output[32..]);
+                    break;
                 default:
                     throw new InvalidDataException("Unexpected native state output");
             }
@@ -307,6 +319,51 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                 finally { _confirmAdmission = null; }
             }
         }
+    }
+
+    private void ObservePeerCapabilities(ReadOnlySpan<byte> body)
+    {
+        ulong revision = BinaryPrimitives.ReadUInt64LittleEndian(body);
+        int length = BinaryPrimitives.ReadUInt16LittleEndian(body[8..]);
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(body[10..]);
+        if (revision <= _peerCapabilityRevision || length != body.Length - 10 || count > 64 ||
+            _authorization is null || _nativePhase is not (6 or 7))
+            throw new InvalidDataException("Invalid native peer capability snapshot");
+
+        var capabilities = new List<ProvidedService>(count);
+        var remaining = body[12..];
+        for (int i = 0; i < count; i++)
+        {
+            string service = ReadCapabilityField(ref remaining);
+            string version = ReadCapabilityField(ref remaining);
+            if (remaining.Length < 6 || remaining[0] is < 1 or > 3 || remaining[1] is < 1 or > 7 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(remaining[2..]) == 0)
+                throw new InvalidDataException("Invalid native peer capability flags");
+            remaining = remaining[6..];
+            if (service != ProtocolHostCapabilities.AudioService && CapabilityId.TryParse(service, out var id))
+                capabilities.Add(new(id, version));
+        }
+        if (!remaining.IsEmpty) throw new InvalidDataException("Trailing native peer capability data");
+        _peerCapabilityRevision = revision;
+        _peerCapabilities = capabilities.AsReadOnly();
+    }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    private static string ReadCapabilityField(ref ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 2) throw new InvalidDataException("Truncated native peer capability field");
+        int length = BinaryPrimitives.ReadUInt16LittleEndian(bytes);
+        if (length is < 1 or > 128 || bytes.Length - 2 < length)
+            throw new InvalidDataException("Invalid native peer capability field length");
+        try
+        {
+            string value = StrictUtf8.GetString(bytes.Slice(2, length));
+            if (value.Any(char.IsControl)) throw new InvalidDataException("Invalid native peer capability text");
+            bytes = bytes[(2 + length)..];
+            return value;
+        }
+        catch (DecoderFallbackException error) { throw new InvalidDataException("Invalid native peer capability text", error); }
     }
 
     private void CompleteRecovery(ReadOnlySpan<byte> body, ulong now)

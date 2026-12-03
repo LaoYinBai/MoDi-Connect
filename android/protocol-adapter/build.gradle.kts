@@ -57,7 +57,15 @@ val generateApprovedMetadata = tasks.register("generateApprovedMetadata") {
         } else {
             (manifest["files"] as List<*>).map { it as Map<*, *> }.single { it["file"] == lifecycle.name }["sha256"]
         } as String).lowercase()
-        val probe = if (lifecycle == null) "fun verifyIntegration(): Boolean = false" else {
+        val probe = if (lifecycle == null) """
+    fun verifyIntegration(): Boolean = false
+    fun integrationIdentityCrypto(): ApprovedProtocolPlugin.IdentityCrypto = error("Integration identity unavailable")
+    @Suppress("UNUSED_PARAMETER")
+    fun createAdmission(peer: PeerId, authority: IProtocolAdmissionAuthority, issuer: ProtocolInvitationIssuer,
+        resources: IResourceScope, now: () -> Long): ProtocolIntegrationAdmission? = null
+    @Suppress("UNUSED_PARAMETER")
+    fun previewInvitation(presentation: String, now: java.time.Instant): ProtocolInvitationTarget = error("Integration invitation unavailable")
+""" else {
             val record = (groovy.json.JsonSlurper().parse(lifecycle) as Map<*, *>)["framingRecordHex"] as String
             check(record.length in 80..8192 && record.length % 2 == 0 && Regex("[0-9a-f]+").matches(record))
             val bytes = record.chunked(2).joinToString(", ") { it.toInt(16).toByte().toString() }
@@ -69,12 +77,44 @@ val generateApprovedMetadata = tasks.register("generateApprovedMetadata") {
         }
         check(hint.status == 0 && hint.bytes == record.size.toLong())
         return true
+    }
+    fun createAdmission(peer: PeerId, authority: IProtocolAdmissionAuthority, issuer: ProtocolInvitationIssuer,
+        resources: IResourceScope, now: () -> Long): ProtocolIntegrationAdmission = NativeAdmission(peer, authority, issuer, resources, now)
+    fun integrationIdentityCrypto() = ApprovedProtocolPlugin.IdentityCrypto(
+        cn.modiconnect.protocol.HostIdentityCrypto::publicKey,
+        cn.modiconnect.protocol.HostIdentityCrypto::initialPeerId,
+        cn.modiconnect.protocol.HostIdentityCrypto::sign,
+    )
+    fun previewInvitation(presentation: String, now: java.time.Instant): ProtocolInvitationTarget {
+        val preview = cn.modiconnect.protocol.ProtocolSession.inspectInvitationPresentation(presentation, now.epochSecond, 600)
+        val key = preview.identityKey()
+        val peer = preview.targetPeer()
+        require(preview.identityAlgorithm == 1 && key.size == 32 &&
+            cn.modiconnect.protocol.HostIdentityCrypto.initialPeerId(key).contentEquals(peer)) {
+            "Invitation target does not match its initial identity"
+        }
+        val endpoints = preview.hints.map { hint ->
+            val endpoint = hint.endpoint().decodeToString(throwOnInvalidSequence = true)
+            require(endpoint.none(Char::isISOControl)) { "Invalid invitation endpoint" }
+            ProtocolInvitationEndpoint(TransportProviderId.parse(hint.provider().decodeToString(throwOnInvalidSequence = true)),
+                TransportEndpoint.parse(endpoint))
+        }
+        require(endpoints.isNotEmpty() && endpoints.toSet().size == endpoints.size) { "Invitation requires unique endpoints" }
+        return ProtocolInvitationTarget(peer.toProtocolPeerId(), endpoints, java.time.Instant.ofEpochSecond(preview.expiresUnixSeconds))
     }"""
         }
         check(Regex("[0-9A-Za-z.+-]{1,128}").matches(version) && Regex("[0-9a-f]{40}").matches(commit) && Regex("[0-9a-f]{64}").matches(vectors))
         val output = generated.get().file("com/modi/connect/protocoladapter/ApprovedProtocolMetadata.kt").asFile
         output.parentFile.mkdirs()
         output.writeText("""package com.modi.connect.protocoladapter
+
+import com.modi.connect.core.connectivity.PeerId
+import com.modi.connect.core.connectivity.TransportEndpoint
+import com.modi.connect.core.plugins.IResourceScope
+import com.modi.connect.core.plugins.TransportProviderId
+import com.modi.connect.core.protocols.ProtocolInvitationEndpoint
+import com.modi.connect.core.protocols.ProtocolInvitationTarget
+
 internal object ApprovedProtocolMetadata {
     const val version = "$version"
     const val commit = "$commit"
@@ -84,7 +124,10 @@ internal object ApprovedProtocolMetadata {
 """)
     }
 }
-kotlin.sourceSets.main { kotlin.srcDir(generated) }
+kotlin.sourceSets.main {
+    kotlin.srcDir(generated)
+    if (integrationRoot != null) kotlin.srcDir("src/integration/kotlin")
+}
 tasks.named("compileKotlin") { dependsOn(generateApprovedMetadata) }
 
 // Private local consumer verification. These dependencies never enter an APK or a main source set.
@@ -131,7 +174,8 @@ providers.gradleProperty("modiProtocolCandidateRoot").orNull?.let { path ->
         systemProperty("java.library.path", jvm.absolutePath)
         doFirst {
             val vectors = groovy.json.JsonSlurper().parse(vector) as Map<*, *>
-            listOf("framingRecordHex", "createHex", "stopHex").forEach {
+            listOf("framingRecordHex", "createHex", "stopHex", "dynamicInvitationHex", "identityPublicHex",
+                "identityInitialPeerHex").forEach {
                 systemProperty("modi.protocol.candidate.$it", vectors[it] as String)
             }
             val pake = groovy.json.JsonSlurper().parse(pakeVector) as Map<*, *>

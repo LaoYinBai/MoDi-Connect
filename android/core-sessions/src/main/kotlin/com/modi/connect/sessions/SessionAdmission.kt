@@ -6,11 +6,14 @@ import com.modi.connect.core.protocols.*
 import com.modi.connect.core.transports.*
 import kotlinx.coroutines.*
 
-internal fun requireAdmission(protocol: IProtocolControl?): IProtocolAdmissionControl {
+internal fun requireAdmission(protocol: IProtocolControl?, qr: Boolean = false): IProtocolAdmissionControl {
     val status = protocol?.getSnapshot()
-    if (protocol !is IProtocolAdmissionControl || status?.failure != null || status == null ||
-        status.supportedFeatures.none { it.capabilityId.value == "protocol.admission" && it.contractVersion == "0.1.0" } ||
-        status.supportedFeatures.none { it.capabilityId.value == "protocol.sessions" && it.contractVersion == "0.1.0" })
+    fun supports(id: String) = status?.supportedFeatures?.any {
+        it.capabilityId.value == id && it.contractVersion == "0.1.0"
+    } == true
+    val available = qr && supports("protocol.qr-admission") ||
+        supports("protocol.admission") && supports("protocol.sessions")
+    if (protocol !is IProtocolAdmissionControl || status?.failure != null || !available)
         throw ProtocolCapabilityUnavailableException(status?.failure?.diagnostic ?: "APPROVED_PROTOCOL_MISSING_IDENTITY_ADMISSION")
     return protocol
 }
@@ -24,7 +27,7 @@ internal suspend fun admitConnection(localPeer: PeerId, protocol: IProtocolContr
     var admission: IProtocolAdmissionLease? = null; var registered: ConnectionLeasePool.ConnectionOwner? = null
     var opened: ProtocolSessionOwner? = null
     try {
-        val profile = requireAdmission(protocol); currentCoroutineContext().ensureActive()
+        val profile = requireAdmission(protocol, incoming || invitationPresentation != null); currentCoroutineContext().ensureActive()
         val owner = lifecycle ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
         val evidence = profile.admit(binding, usage)
         require(evidence.binding == binding) { "Foreign admission handle grants no release authority" }; admission = evidence

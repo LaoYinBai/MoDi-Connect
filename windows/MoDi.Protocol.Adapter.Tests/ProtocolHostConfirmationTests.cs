@@ -140,20 +140,33 @@ public sealed class ProtocolHostConfirmationTests
         BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(106), 30);
         byte[] request = io.Command(14, body);
         int calls = 0;
-        var consent = new ProtocolHostQrConsumption(io, (proposal, _) =>
+        var consent = new ProtocolHostQrPairing(io, string.Concat(Enumerable.Repeat("03", 16)), null,
+            _ => new byte[135], proposal =>
         {
             calls++;
             Assert.Equal(string.Concat(Enumerable.Repeat("02", 32)), proposal.Peer.Value);
             Assert.Equal(string.Concat(Enumerable.Repeat("03", 16)), proposal.RegistrationId);
             Assert.Equal(string.Concat(Enumerable.Repeat("04", 32)), proposal.BindingDigest);
             Assert.Equal(string.Concat(Enumerable.Repeat("05", 16)), proposal.Attempt);
-            return Task.FromResult(true);
+            return true;
         });
-        Assert.Equal(0, (await consent.CompleteAsync(request, 30, default)).Command[43]);
+        Assert.Equal(0, consent.Complete(request, 30).Command[43]);
+        Assert.Equal(0, consent.Complete(request, 29).Command[43]);
         Assert.Equal(0, calls);
         var foreign = request.ToArray();
         foreign[12] ^= 1;
-        await Assert.ThrowsAsync<InvalidDataException>(() => consent.CompleteAsync(foreign, 29, default));
+        Assert.Throws<InvalidDataException>(() => consent.Complete(foreign, 29));
+        var fetch = request.ToArray();
+        fetch[41] = 1;
+        BinaryPrimitives.WriteUInt64LittleEndian(fetch.AsSpan(32), 10);
+        var fetchReceipt = consent.Complete(fetch, 29);
+        Assert.True(fetchReceipt.Sensitive);
+        Assert.Equal(0, consent.Complete(request, 29).Command[43]);
+        fetchReceipt.Accepted!();
+        fetchReceipt.ClearSensitiveCommand();
+        var foreignAttempt = request.ToArray();
+        foreignAttempt[122] ^= 1;
+        Assert.Equal(0, consent.Complete(foreignAttempt, 29).Command[43]);
         var output = new Queue<byte[]>([request]);
         var signer = new ProtocolHostSignature(io, instance, [1], (_, _) => throw new InvalidOperationException());
         var driver = new ProtocolHostDriver(io, signer, () => output.TryDequeue(out var item) ? item : null, (command, _) =>
@@ -162,10 +175,10 @@ public sealed class ProtocolHostConfirmationTests
             Assert.Equal(11UL, BinaryPrimitives.ReadUInt64LittleEndian(command.AsSpan(32)));
             Assert.Equal(new byte[] { 1, 1, 0, 1 }, command[40..]);
             return 0;
-        }, () => 29, (_, _, _, _) => throw new InvalidOperationException(), qrConsumption: consent);
+        }, () => 29, (_, _, _, _) => throw new InvalidOperationException(), qrPairing: consent);
         Assert.False(await driver.DrainAsync(4, default));
+        Assert.Equal(0, consent.Complete(request, 29).Command[43]);
         Assert.Equal(1, calls);
-
     }
 
     [Fact]

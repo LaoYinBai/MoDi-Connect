@@ -47,12 +47,16 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     internal PluginCompanionCoordinator PluginCompanionControl => _plugins.Companions;
     internal PluginCompanionExchange PluginCompanionExchange => _plugins.CompanionExchange;
 
-    private NextCoreProductComposition(NextCoreStateStore state, string profile, bool nativePlatform = false, System.Collections.Generic.IEnumerable<HostPluginDefinition>? productDefinitions = null)
+    private NextCoreProductComposition(NextCoreStateStore state, string profile, bool nativePlatform = false,
+        System.Collections.Generic.IEnumerable<HostPluginDefinition>? productDefinitions = null, ProtectedLocalIdentity? identity = null)
     {
         State = state; LocalPeer = PeerId.Parse(state.GetSnapshot().LocalPeer);
         Peers = new PeerDirectory(memory: new StatePeerMemoryStore(state));
         Sessions = new(LocalPeer); Connections = new(Sessions);
-        var protocol = new ApprovedProtocolPlugin(); Protocol = protocol;
+        var protocol = identity is null ? new ApprovedProtocolPlugin() :
+            new ApprovedProtocolPlugin(LocalPeer, new ProductProtocolAdmissionAuthority(state, identity),
+                () => checked((ulong)Platform.Runtime.WindowsProtocolClock.NowUs()));
+        Protocol = protocol;
         Transports = new(IsCurrentPlugin);
         SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync, AttachCompanionSessionAsync);
         ConnectionControl = new(Peers, Transports, Connections, SessionControl, protocol, IsCurrentPlugin, Peers.ConfirmInvitationTarget);

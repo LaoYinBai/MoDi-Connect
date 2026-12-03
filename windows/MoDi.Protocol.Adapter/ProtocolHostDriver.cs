@@ -23,7 +23,7 @@ internal sealed class ProtocolHostDriver(
     Func<ushort, byte[], ulong, CancellationToken, Task<ProtocolHostReceipt?>> host,
     Func<uint, ulong, ProtocolHostIo?>? resolveUsage = null,
     Func<ProtocolHostReceipt?>? beforePoll = null,
-    ProtocolHostQrConsumption? qrConsumption = null,
+    ProtocolHostQrPairing? qrPairing = null,
     ProtocolHostPakeVerifier? pakeVerifier = null) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _reader = new(1, 1);
@@ -72,8 +72,8 @@ internal sealed class ProtocolHostDriver(
                         1 or 9 => new(await CompleteIoAsync(output, token).ConfigureAwait(false)),
                         2 => new(await signer.CompleteAsync(output, now, token).ConfigureAwait(false)),
                         13 => new(_entropy.Complete(output, now()), Sensitive: true),
-                        14 when qrConsumption is not null && ProtocolHostQrConsumption.IsConsume(output) =>
-                            await qrConsumption.CompleteAsync(output, now(), token).ConfigureAwait(false),
+                        14 when qrPairing is not null && ProtocolHostQrPairing.IsQr(output) =>
+                            qrPairing.Complete(output, now()),
                         14 when pakeVerifier is not null && ProtocolHostPakeVerifier.IsSetup(output) =>
                             pakeVerifier.Complete(output, now(), token),
                         _ => await host(opcode, output, now(), token).ConfigureAwait(false)

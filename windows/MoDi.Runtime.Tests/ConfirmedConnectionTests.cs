@@ -250,12 +250,22 @@ public sealed class ConfirmedConnectionTests
         f.Protocol.Expired = true; await Assert.ThrowsAsync<InvalidDataException>(() => f.Control.ReadInvitationAsync(f.Caller, "opaque", default));
         await f.Host.ShutdownAsync(default);
     }
-    [Fact]
-    public async Task Confirmed_invitation_reaches_only_its_provisional_protocol_owner()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confirmed_invitation_reaches_only_its_provisional_protocol_owner(bool qrOnly)
     {
         var f = new Fixture();
         await f.Host.InitializeAsync();
         f.Protocol.Invitations = true;
+        f.Protocol.QrOnly = qrOnly;
+        if (qrOnly)
+        {
+            var observation = Assert.Single(f.Directory.GetSnapshot().Observations);
+            var direct = f.Directory.ConfirmTarget(f.Caller, observation.Id);
+            await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => f.Control.ConnectAsync(f.Caller, direct, default));
+            f.Directory.ClearTarget(f.Caller, direct);
+        }
         var parsed = await f.Control.ReadInvitationAsync(f.Caller, "opaque", default);
         var id = await f.Control.ConfirmInvitationAsync(f.Caller, "opaque", parsed.Endpoints.Single(), default);
         await Assert.ThrowsAsync<ServiceAccessException>(() => f.Control.ConnectAsync(f.Caller, id, default));
@@ -281,6 +291,29 @@ public sealed class ConfirmedConnectionTests
         await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() => f.Control.ConnectAsync(f.Caller, target, default));
         Assert.Equal(0, f.Protocol.Reads); Assert.Equal(0, f.Probe.Connects); await f.Host.ShutdownAsync(default);
     }
+    [Fact]
+    public async Task Invitation_preview_works_while_session_capability_is_unavailable()
+    {
+        var f = new Fixture();
+        await f.Host.InitializeAsync();
+        try
+        {
+            var provider = f.Probe.Descriptor.Id;
+            f.Protocol.InvitationPreview = true;
+            f.Protocol.Failure = new(PluginFailureCode.Incompatible, "TEST_NO_SESSIONS");
+            var parsed = await f.Control.ReadInvitationAsync(f.Caller, "opaque", default);
+            Assert.Equal("remote", parsed.ExpectedPeer.Value);
+            await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() =>
+                f.Control.ConfirmInvitationAsync(f.Caller, "opaque", parsed.Endpoints.Single(), default));
+            await Assert.ThrowsAsync<ProtocolCapabilityUnavailableException>(() =>
+                f.Control.PrepareInvitationAsync(f.Caller, PeerId.Parse("local"), [provider], default));
+            Assert.Equal(1, f.Protocol.Reads);
+            Assert.Equal(0, f.Probe.Preparations + f.Probe.Connects);
+            Assert.Empty(f.Directory.GetSnapshot().Targets);
+        }
+        finally { await f.Host.ShutdownAsync(default); }
+    }
+
     [Fact]
     public async Task Local_group_or_listener_preparation_requires_approved_invitation_capability_before_native_effects()
     {
@@ -312,8 +345,11 @@ public sealed class ConfirmedConnectionTests
     private sealed class Protocol : IProtocolControl, IProtocolPairingControl, IProtocolAdmissionControl
     {
         internal string ContractVersion = "0.1.0"; internal bool Available = true, AdmissionAvailable = true; internal bool Invitations, Expired, ForeignAdmission; internal int Reads, IssuerReleases, AdmissionCloses; private readonly ProtocolSessionOwnerTests.Protocol _inner = new();
+        internal bool InvitationPreview, QrOnly;
         internal PluginFailure? Failure;
-        public ProtocolAvailability GetSnapshot() => new("test", "test", "test", Available ? new[] { new ProvidedService(CapabilityId.Parse("protocol.sessions"), ContractVersion), new ProvidedService(CapabilityId.Parse("protocol.admission"), ContractVersion) }.Where(item => AdmissionAvailable || item.CapabilityId.Value != "protocol.admission").Concat(Invitations ? [new ProvidedService(CapabilityId.Parse("protocol.invitations"), ContractVersion)] : []).ToArray() : [], Failure);
+        public ProtocolAvailability GetSnapshot() => new("test", "test", "test", Available ? new[] { new ProvidedService(CapabilityId.Parse("protocol.sessions"), ContractVersion), new ProvidedService(CapabilityId.Parse("protocol.admission"), ContractVersion) }.Where(item => !QrOnly && (AdmissionAvailable || item.CapabilityId.Value != "protocol.admission"))
+            .Concat(QrOnly ? [new ProvidedService(CapabilityId.Parse("protocol.qr-admission"), ContractVersion)] : []).Concat(Invitations ? [new ProvidedService(CapabilityId.Parse("protocol.invitations"), ContractVersion)] : [])
+            .Concat(InvitationPreview ? [new ProvidedService(CapabilityId.Parse("protocol.invitation-preview"), ContractVersion)] : []).ToArray() : [], Failure);
         public Task<ProtocolInvitationTarget> ReadInvitationAsync(string presentation, CancellationToken token)
         { Reads++; return Task.FromResult(new ProtocolInvitationTarget(PeerId.Parse("remote"), [new(TransportProviderId.Parse("test.wan"), TransportEndpoint.Parse("opaque:target"))], DateTimeOffset.UtcNow.AddMinutes(Expired ? -1 : 1))); }
         public Task<ProtocolInvitationDocument> CreateInvitationAsync(PeerId localPeer, IReadOnlyList<ProtocolInvitationEndpoint> endpoints, DateTimeOffset expiresAt, IResourceScope resources, CancellationToken token)
