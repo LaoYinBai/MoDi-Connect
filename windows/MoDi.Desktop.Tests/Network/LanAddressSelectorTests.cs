@@ -37,4 +37,25 @@ public sealed class LanAddressSelectorTests
 
         Assert.Equal([IPAddress.Parse("10.0.0.25")], selected);
     }
+
+    [Fact]
+    public void Excludes_prop_virtual_tunnel_and_benchmarking_route_in_favor_of_physical_lan_gateway()
+    {
+        Assert.False(LanAddressSelector.IsLanInterfaceType((System.Net.NetworkInformation.NetworkInterfaceType)53));
+        Assert.True(LanAddressSelector.IsLanInterfaceType(System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211));
+        Assert.True(LanAddressSelector.IsLanInterfaceType(System.Net.NetworkInformation.NetworkInterfaceType.Ethernet));
+
+        var addresses = new[]
+        {
+            new LanAddressCandidate(IPAddress.Parse("198.18.0.1"), IsUsable: true, HasDefaultGateway: true),
+            new LanAddressCandidate(IPAddress.Parse("192.168.56.1"), IsUsable: true, HasDefaultGateway: false),
+            new LanAddressCandidate(IPAddress.Parse("192.168.31.90"), IsUsable: true, HasDefaultGateway: true),
+        };
+
+        var selected = LanAddressSelector.SelectAdvertisedAddresses(
+            addresses,
+            defaultRouteAddress: IPAddress.Parse("198.18.0.1"));
+
+        Assert.Equal([IPAddress.Parse("192.168.31.90")], selected);
+    }
 }

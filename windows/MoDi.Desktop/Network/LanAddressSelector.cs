@@ -52,13 +52,20 @@ internal static class LanAddressSelector
             !gateway.Address.Equals(IPAddress.Any));
         var usable = networkInterface.OperationalStatus == OperationalStatus.Up &&
                      networkInterface.SupportsMulticast &&
-                     networkInterface.NetworkInterfaceType is not NetworkInterfaceType.Loopback and
-                         not NetworkInterfaceType.Tunnel;
+                     IsLanInterfaceType(networkInterface.NetworkInterfaceType);
 
         return properties.UnicastAddresses
             .Where(address => address.Address.AddressFamily == AddressFamily.InterNetwork)
             .Select(address => new LanAddressCandidate(address.Address, usable, hasDefaultGateway));
     }
+
+    internal static bool IsLanInterfaceType(NetworkInterfaceType type) =>
+        type is NetworkInterfaceType.Ethernet
+            or NetworkInterfaceType.Wireless80211
+            or NetworkInterfaceType.GigabitEthernet
+            or NetworkInterfaceType.FastEthernetT
+            or NetworkInterfaceType.FastEthernetFx
+            or NetworkInterfaceType.Ethernet3Megabit;
 
     private static IPAddress? ProbeDefaultRouteAddress()
     {
@@ -81,6 +88,7 @@ internal static class LanAddressSelector
                !IPAddress.IsLoopback(address) &&
                !address.Equals(IPAddress.Any) &&
                !address.Equals(IPAddress.Broadcast) &&
-               !(bytes[0] == 169 && bytes[1] == 254);
+               !(bytes[0] == 169 && bytes[1] == 254) &&
+               !(bytes[0] == 198 && (bytes[1] & 0xFE) == 18);
     }
 }
