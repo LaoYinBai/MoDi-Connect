@@ -32,6 +32,7 @@ class UsbProductAdmissionTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val workspace = File(context.cacheDir, "usb-product-admission")
         check(workspace.mkdir())
+        var profileReleased = false
         try {
             val core = NextCoreProductComposition.open(context, File(workspace, "profile"))
             try {
@@ -102,12 +103,14 @@ class UsbProductAdmissionTest {
                         trace("LAN shutdown pending: discovery=${lan.discoveryState}, advertisement=${lan.advertisementState}")
                     }
                 }
-                try { withTimeout(20_000) { core.shutdown() } }
-                finally { diagnosis.cancelAndJoin() }
+                try {
+                    withTimeout(20_000) { core.shutdown() }
+                    profileReleased = true
+                } finally { diagnosis.cancelAndJoin() }
                 trace("Android product host stopped")
             }
         } finally {
-            check(workspace.deleteRecursively())
+            if (profileReleased) check(workspace.deleteRecursively())
         }
     }
 }
