@@ -55,7 +55,7 @@ internal static class TemplatePackageExercise
             await host.DeactivateExternalAsync(consumerId, CancellationToken.None);
             var peer = host.CreateBusiness(PluginId.Parse("sample.peer"), BusinessScope.ForPeer(PeerId.Parse("sample-remote")));
             try { await peer.StartAsync(); throw new InvalidDataException("Peer template must not pretend wire support"); }
-            catch (NotSupportedException) { }
+            catch (Exception error) when (error is NotSupportedException or ServiceAccessException or MoDi.App.Contracts.Protocols.ProtocolCapabilityUnavailableException) { }
             await peer.StopAsync(CancellationToken.None);
             foreach (var name in new[] { "local", "peer", "provider" })
                 await manager.UninstallAsync(PluginId.Parse("sample." + name), CancellationToken.None);

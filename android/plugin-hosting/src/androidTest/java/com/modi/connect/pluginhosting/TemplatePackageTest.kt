@@ -63,7 +63,11 @@ class TemplatePackageTest {
             host.activateExternal(consumer.id); assertTrue(called); host.deactivateExternal(consumer.id)
             val peer = host.createBusiness(PluginId.parse("sample.peer"), BusinessScope.forPeer(PeerId.parse("sample-remote")))
             val failure = runCatching { peer.start() }.exceptionOrNull()
-            assertTrue(failure is UnsupportedOperationException)
+            assertTrue(
+                failure is UnsupportedOperationException ||
+                    failure is ServiceAccessException ||
+                    failure is com.modi.connect.core.protocols.ProtocolCapabilityUnavailableException
+            )
             peer.stop()
             for (name in listOf("local", "peer", "provider")) manager.uninstall(PluginId.parse("sample.$name"))
             assertEquals(BusinessInstanceState.Stopped, second.snapshot.state)

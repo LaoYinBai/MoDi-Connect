@@ -54,24 +54,143 @@ public sealed class ProviderPlugin : IPlugin, IServicePlugin
     private sealed class Sink : IProgress<string> { public void Report(string value) { } }
 }
 
-public sealed class PeerPlugin : IPlugin, IBusinessPlugin
+public sealed class PeerPlugin : IPlugin, IBusinessPlugin, IServicePlugin, IBusinessCapability
 {
+    private static readonly CapabilityId PeerCapability = CapabilityId.Parse("sample.peer");
+    private static readonly CapabilityId FactoryCapability = CapabilityId.Parse("channel.factory");
+    private static readonly MoDi.App.Contracts.Connectivity.ChannelId PrimaryChannel =
+        MoDi.App.Contracts.Connectivity.ChannelId.Parse("sample/primary");
+    private static readonly byte[] GreetingPayload = "modi.sample.peer:v1"u8.ToArray();
+
+    private int _receivedMessages;
+    private string? _verifiedPeerState;
+
+    public int ReceivedMessages => Volatile.Read(ref _receivedMessages);
+    public string? VerifiedPeerState => Volatile.Read(ref _verifiedPeerState);
+
+    public ProvidedService GetContract() => new(PeerCapability, "0.1.0");
+    public void RegisterServices(IServicePublisher publisher) =>
+        publisher.Publish<IBusinessCapability>(PeerCapability, _ => this);
     public Task InitializeAsync(IPluginContext context, CancellationToken cancellationToken) => Task.CompletedTask;
     public Task ReleaseAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     public IBusinessInstance CreateInstance(IBusinessContext context)
     {
         if (context.Request.Scope == BusinessScope.Local) throw new ArgumentException("Confirmed peer scope required");
-        return new PeerInstance(context.Request);
+        return new PeerInstance(this, context);
     }
-    private sealed class PeerInstance(BusinessInstanceRequest request) : IBusinessInstance
+
+    private void RecordVerifiedMessage()
     {
-        public BusinessInstanceSnapshot Snapshot { get; private set; } = new(request.Id, request.Scope,
-            request.Generation, BusinessInstanceState.Created);
-        // Do not fabricate channels, authentication or an application-private wire envelope.
-        public Task StartAsync(CancellationToken cancellationToken) =>
-            Task.FromException(new NotSupportedException("Peer messaging awaits an approved protocol adapter; no connection was attempted."));
-        public Task StopAsync(CancellationToken cancellationToken)
-        { Snapshot = Snapshot with { State = BusinessInstanceState.Stopped }; return Task.CompletedTask; }
+        Interlocked.Increment(ref _receivedMessages);
+        Volatile.Write(ref _verifiedPeerState, "verified");
+    }
+
+    private void RecordPeerState(string state)
+    {
+        if (state == "verified") Volatile.Write(ref _verifiedPeerState, "verified");
+        else Interlocked.CompareExchange(ref _verifiedPeerState, state, null);
+    }
+
+    private sealed class PeerInstance(PeerPlugin parent, IBusinessContext context) : IBusinessInstance
+    {
+        private IServiceLease<MoDi.App.Contracts.Channels.IChannelFactory>? _factory;
+        private MoDi.App.Contracts.Channels.IChannelMessageLease? _channel;
+        private IOwnedWork? _receiving;
+        private IOwnedWork? _properties;
+
+        public BusinessInstanceSnapshot Snapshot { get; private set; } = new(
+            context.Request.Id, context.Request.Scope, context.Request.Generation, BusinessInstanceState.Created);
+
+        // Uses only public SDK IChannelFactory over an already-authenticated Session; never fabricates wire framing.
+        public async Task StartAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_channel != null || _factory != null) throw new InvalidOperationException("Prior peer channel must stop first");
+
+            var factory = await context.Services.AcquireAsync<MoDi.App.Contracts.Channels.IChannelFactory>(
+                FactoryCapability, cancellationToken).ConfigureAwait(false);
+            MoDi.App.Contracts.Channels.IChannelMessageLease? channel = null;
+            try
+            {
+                channel = await factory.Service.OpenMessagesAsync(
+                    PrimaryChannel, PeerCapability, MoDi.App.Contracts.Channels.ChannelFlowDirection.Duplex, cancellationToken).ConfigureAwait(false);
+                await channel.UpdateLocalPropertiesAsync(
+                    new([new("sample.state", "ready")]), cancellationToken).ConfigureAwait(false);
+                await channel.SendAsync(GreetingPayload, cancellationToken).ConfigureAwait(false);
+
+                _properties = context.Resources.Run(async token =>
+                {
+                    await foreach (var snapshot in channel.WatchPeerPropertiesAsync(token).WithCancellation(token).ConfigureAwait(false))
+                    {
+                        var value = snapshot.Values.SingleOrDefault(item => item.Name == "sample.state")?.Value;
+                        if (value is { Length: > 0 and <= 64 }) parent.RecordPeerState(value);
+                    }
+                });
+
+                _receiving = context.Resources.Run(async token =>
+                {
+                    bool acknowledged = false;
+                    await foreach (var message in channel.ReceiveMessagesAsync(token).WithCancellation(token).ConfigureAwait(false))
+                    {
+                        if (message.Sequence is not { BitWidth: 32 or 64 })
+                            throw new NotSupportedException("Sample peer requires approved sequence metadata");
+                        if (message.Payload.Length is <= 0 or > 4096)
+                            throw new InvalidDataException("Sample peer payload exceeded bounded frame limit");
+                        if (message.Payload.Span.SequenceEqual(GreetingPayload))
+                        {
+                            parent.RecordVerifiedMessage();
+                            if (!acknowledged)
+                            {
+                                acknowledged = true;
+                                await channel.UpdateLocalPropertiesAsync(
+                                    new([new("sample.state", "verified")]), token).ConfigureAwait(false);
+                            }
+                        }
+                    }
+                });
+
+                _factory = factory;
+                _channel = channel;
+                Snapshot = Snapshot with { State = BusinessInstanceState.Running };
+            }
+            catch
+            {
+                if (channel != null) try { await channel.ReleaseAsync(CancellationToken.None).ConfigureAwait(false); } catch { }
+                await factory.DisposeAsync().ConfigureAwait(false);
+                Snapshot = Snapshot with { State = BusinessInstanceState.StartFailed };
+                throw;
+            }
+        }
+
+        public async Task StopAsync(CancellationToken cancellationToken)
+        {
+            _receiving?.RequestCancel();
+            _properties?.RequestCancel();
+
+            if (_channel != null)
+            {
+                try { await _channel.ReleaseAsync(CancellationToken.None).ConfigureAwait(false); }
+                finally { _channel = null; }
+            }
+
+            foreach (var work in new[] { _receiving, _properties })
+            {
+                if (work == null) continue;
+                try { await work.Completion.WaitAsync(cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (work.Completion.IsCanceled) { }
+            }
+            _receiving = null;
+            _properties = null;
+
+            if (_factory != null)
+            {
+                try { await _factory.DisposeAsync().ConfigureAwait(false); }
+                finally { _factory = null; }
+            }
+
+            Snapshot = Snapshot with { State = BusinessInstanceState.Stopped };
+        }
     }
 }
 

@@ -104,7 +104,7 @@ public sealed class AudioReceiverPluginTests
         await Assert.ThrowsAnyAsync<Exception>(() => fixture.DisposeAsync().AsTask());
     }
     [Theory]
-    [InlineData(0)] [InlineData(64)]
+    [InlineData(0)] [InlineData(16)]
     public async Task Missing_or_unsupported_sequence_metadata_fails_only_that_business(int bits)
     {
         await using var fixture = new Fixture(); await fixture.Load(); var owner = fixture.Owner(); await owner.StartAsync();
@@ -113,6 +113,19 @@ public sealed class AudioReceiverPluginTests
         while (owner.Snapshot.State == BusinessInstanceState.Running) await Task.Delay(1, deadline.Token);
         await owner.StopAsync(CancellationToken.None); Assert.NotNull(owner.Snapshot.Failure);
         Assert.True(fixture.Speakers[owner.Snapshot.Id].Released); Assert.Equal(1, fixture.Lanes[owner.Snapshot.Id].Releases);
+    }
+    [Fact]
+    public async Task Sixty_four_bit_sequence_metadata_decodes_cleanly()
+    {
+        await using var fixture = new Fixture(); await fixture.Load(); var owner = fixture.Owner(); await owner.StartAsync();
+        var lane = fixture.Lanes[owner.Snapshot.Id];
+        for (ulong seq = 0; seq < 6; seq++) await lane.Input.Writer.WriteAsync(new(Packet(), ChannelSequence.From(seq, 64)));
+        await fixture.Speakers[owner.Snapshot.Id].First.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var metrics = fixture.Plugin.GetMetrics(new(owner.Snapshot.Id, owner.Snapshot.Scope, owner.Snapshot.Generation))!;
+        Assert.Equal(6, metrics.ReceivedPackets);
+        Assert.True(metrics.DecodedFrames > 0);
+        Assert.Equal(BusinessInstanceState.Running, owner.Snapshot.State);
+        await owner.StopAsync(CancellationToken.None);
     }
     private static async Task Feed(Lane lane) { for (uint seq = 0; seq < 6; seq++) await lane.Input.Writer.WriteAsync(new(Packet(), ChannelSequence.From(seq, 32))); }
     private static byte[] Packet()

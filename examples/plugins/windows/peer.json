@@ -3,11 +3,14 @@
   "id": "sample.peer",
   "publisher": "sample.publisher",
   "version": "0.1.0",
-  "apiRange": "^0.1.0",
+  "apiRange": "^0.1.21",
   "platform": "windows-managed",
   "entry": { "assembly": "MoDi.Sample.Plugins", "type": "MoDi.Samples.PeerPlugin" },
   "roles": ["business"],
   "deployment": "coordinated",
+  "providedCapabilities": ["sample.peer"],
+  "providedServices": [{"capabilityId": "sample.peer", "contractVersion": "0.1.0"}],
+  "serviceDependencies": [{"capabilityId": "channel.factory", "contractRange": "^0.1.0", "optional": true}],
   "remoteRequirements": [{"capabilityId": "sample.peer", "contractRange": "^0.1.0", "companionPlugin": "sample.peer"}],
   "files": [{"path": "MoDi.Sample.Plugins.dll"}]
 }

@@ -56,7 +56,7 @@ authenticated identity or adds an application-private header/envelope to fake mu
 
 Current tests prove rejection, target/generation/owner checks, bootstrap and failure ownership. They
 do not prove a new wire handshake, cryptography, cross-device channels, ART/R8 or real streaming.
-The native pairing/invitation consumer and session/channel broker now use these profiles; full UI mounting and peer-control exchange remain takeover consumers. All remain behind explicit capability gates.
+The native pairing/invitation consumer, confirmed-target/listener dispatcher, and session/channel broker now use these profiles inside `NextCoreProductComposition`; SAS/PAKE UI entry commands and default-build `0.2.0` promotion remain behind explicit capability and approval gates.
 
 ### Native authentication consumer
 
@@ -78,10 +78,11 @@ companion revocation hook, closes the protocol lease, releases its byte usage an
 topology only after convergence. The state reader signals a retained close task without joining
 itself. Caller cancellation does not abandon owned cleanup.
 
-These native consumers are being integrated in C04; confirmed target/listener dispatch,
-full product wiring and peer-control exchange are still subsequent
-parts. Controlled test leases prove the application contract, not the existence of a new approved
-binary, a new handshake or real cross-device authentication.
+`NextCoreProductComposition` integrates these native consumers alongside `ConfirmedConnectionDispatcher`,
+`BusinessChannelServicesPlugin` and `PluginCompanionExchange`. Controlled test leases prove the
+application contract, while isolated `0.2.0-alpha.1` (`wire 2.0` / `API 1` / `ABI 1`) candidate builds
+verify real native QR admission (`entry = 1`), durable authorized reconnect (`entry = 4`), generalized
+multi-channel (`SendOnly` / `ReceiveOnly` / `Duplex`), and `IProtocolCompanionSession` exchange.
 
 ### Business Channel binding
 
@@ -124,8 +125,8 @@ while core bootstrap remains available; controlled test protocol leases prove co
 pending-auth shutdown and repeated lifetimes. None of these tests claims a new approved handshake.
 
 The companion revocation cleanup remains idempotent even after its management port has shut down;
-new install requests stay rejected. Confirmed-target dispatch, recovery/notification policy and full
-transport/Audio/UI/main-entry takeover are still subsequent parts of the frozen plan.
+new install requests stay rejected. Default builds remain locked to `0.1.1` (`protocol.legacy-codec`
+only) until explicit owner promotion of `0.2.0` (`releaseApproved = true`).
 
 ## Next approved delivery
 
@@ -137,10 +138,12 @@ No key, credential, private source or guessed wire algorithm belongs in this SDK
 
 Map those APIs inside the protocol plugin and update artifact references/approval metadata and
 vectors. Kernel, transport implementations, Audio and UI must not begin decoding protocol messages.
-Local 0.2.0 development candidates provide native admission, framing and Session APIs for isolated
-test consumers. The approved production profile remains 0.1.1 and lacks a NextCore Session. Activation
-of a new profile requires the approved artifact, its explicit adapter, and product validation against
-the live application consumers. Candidate API signatures can still change before that approval.
+Local `0.2.0-alpha.1` (`wire 2.0`, API `1`, ABI `1`) development candidates provide native admission,
+framing, multi-channel (`SendOnly`/`ReceiveOnly`/`Duplex` + normalized channel properties) and
+`IProtocolCompanionSession` APIs for isolated candidate/integration consumers, while the default
+production profile remains `0.1.1` (`releaseApproved = false` on `0.2.0-alpha.1`) and lacks a NextCore
+Session. Activation as the default shipping profile requires owner promotion of the reproducible
+artifact, its explicit adapter, and live device validation.
 
 ## Invitation / pairing consumer profile (SDK 0.1.13)
 
@@ -152,8 +155,7 @@ The actual protected connection dispatcher consumes the profile: current caller,
 
 After a successful Android invitation connection, the audio screen releases its selected presentation.
 Any later trusted reconnect is governed by the retained target and current authorization.
-
-Full UI mounting remains a takeover consumer; the companion Session control profile is described below.
+The companion Session control profile and `0.1.27` authorization/recovery facets are described below.
 
 ## Authenticated companion Session profile (SDK 0.1.14)
 
@@ -180,3 +182,23 @@ Successful bind transfers approved internal state to the returned Session. Closi
 Native `PluginRuntimeHost.GetPublishedCapabilities` / `getPublishedCapabilities` reads the actual current, initialized, active service publications, including actual withdrawal while a plugin root remains initialized. Static `ProvidedCapabilities`, an installed package, and the package's Version do not provide a contract version. Ambiguous multiple providers of the same capability are omitted, matching the resolver's refusal to select one implicitly. The local companion coordinator consumes this same source. Business plugins publish their declared versioned business capability through the normal typed service mechanism. The protected Audio roots now publish `IBusinessCapability.GetContract` with business contract 0.1.0, independently of plugin/App version. This metadata states implemented contract support, not current capture permission, device readiness or a Channel grant. Native business command/permission orchestration remains a separate actual consumer gate.
 
 Initial publication is cancellable and joined by Session close. Later publication failures revoke/close only that Session and are observable; there is no hidden retry or permanently cached Ready. Snapshot size is bounded and identifiers/duplicates are checked before passing it to the approved profile. The current 0.1.1 artifact cannot create a NextCore Session and never implements fake negotiation. This interface defines no wire format or protocol algorithm. The source contract, actual production callback, controlled test provider, and real future protocol/device evidence are distinct.
+
+## Authorization mode, invitation admission usage and recovery phase (candidate SDK 0.1.27)
+
+- `ProtocolAuthorizationMode` (`LongTerm`, `Temporary`) and `IProtocolAuthorizationStatus`
+  (`GetCurrentAuthorizationMode(ProtocolSessionBinding)` / `getCurrentAuthorizationMode`, defined in
+  [C#](IProtocolControl.cs) and
+  [Kotlin](../../../android/core-contracts/src/main/kotlin/com/modi/connect/core/protocols/IProtocolControl.kt))
+  expose host-only `IHostControl` inspection of the live Session lease's verified authorization mode
+  on an exact `ProtocolSessionBinding`. `ProtocolSessionOwner` records long-term reconnect eligibility
+  only when `GetCurrentAuthorizationMode` returns `ProtocolAuthorizationMode.LongTerm` on an
+  authenticated binding; discovery observations and caller-supplied Peer IDs never elevate mode.
+- `IProtocolInvitationAdmissionUsage` (`GetInvitationPresentation()` / `getInvitationPresentation()`,
+  defined in [C#](IProtocolAdmissionControl.cs) and
+  [Kotlin](../../../android/core-contracts/src/main/kotlin/com/modi/connect/core/protocols/IProtocolAdmissionControl.kt))
+  narrows invitation presentation access to the provisional `IProtocolAdmissionUsage` lifetime during
+  `IProtocolAdmissionControl.AdmitAsync` / `admit`, dropping presentation access once provisional I/O
+  drains prior to `BindSessionAsync` / `bindSession`.
+- `ProtocolSessionPhase.Recovering` distinguishes in-progress Session recovery from `Authenticated`,
+  `Closing`, `Closed`, `Revoked` and `Failed` without claiming active channel readiness or revoking
+  independent Sessions sharing a physical transport.

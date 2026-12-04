@@ -1,11 +1,19 @@
 # MoDi experimental plugin SDK
 
 This is a local NextCore candidate, not a stable public SDK or a production plugin loader announcement.
-Package/API identity comes from `plugin-api.props`, independently of the application version.
-Assembly name and ABI epoch are retained for compatible binary consumption.
+Package/API identity comes from `plugin-api.props` (`0.1.27` / ABI epoch `1`), independently of the
+application version (`1.0.8` / Build `26` in `version.json`), capability contract versions (such as
+`channel.factory` `0.1.0` or `plugin.install-coordination` `0.1.0`), and protocol profile versions
+(shipped default `0.1.1` vs local candidate `0.2.0-alpha.1`, wire `2.0`, API `1`, ABI `1`).
+Assembly name (`MoDi.App.Contracts`, `1.0.0.0`) and ABI epoch `1` are retained so compatible binary
+packages (including pre-compiled `0.1.26` packages) load without recompilation; ordinary application
+updates do not invalidate compatible NextCore plugins, and legacy Core 1.0 has no plugin compatibility contract.
 
 Supported candidate contracts are the reviewed Plugins, Channels, Transports, Peers, Sessions and
-protocol-consumer API baseline. Candidate 0.1.8 adds generic `IHostControl` profiles and an approved
+protocol-consumer API baseline. Candidate 0.1.27 documents `ProtocolAuthorizationMode`,
+`IProtocolAuthorizationStatus`, `IProtocolInvitationAdmissionUsage` and `ProtocolSessionPhase.Recovering`
+alongside generalized multi-channel `IChannelFactory` (`SendOnly`, `ReceiveOnly`, `Duplex`) and
+`IProtocolCompanionSession`; candidate 0.1.8 adds generic `IHostControl` profiles and an approved
 binary consumer boundary; see [protocol ownership and delivery contract](Protocols/README.md).
 Native control profiles are denied by ordinary service publication/acquisition using that generic
 marker, including derived types, rather than feature-specific names in the kernel.
@@ -30,7 +38,7 @@ These are candidate interfaces, not promises that every implementation is produc
 | Every plugin | `IPlugin`, `IPluginContext`, `PluginManifest` | Initialize/release; declare roles, dependencies, permissions and compatibility; use only the supplied scoped services/resources |
 | Business | `IBusinessPlugin`, `IBusinessContext`, `IBusinessInstance` | Each business owns its generation, work and usages; see the Audio business roots |
 | Transport | `ITransport`, `ITransportConnection` plus `IPlugin` root | Restart-only implementation; own only that connection's I/O; LAN and P2P maintain independent UDP implementations |
-| Logical channel | `IChannelLease`, optional `IChannelMessageLease` | Approved adapter grants owner/generation-bound usage; releasing it must not close another business's physical connection |
+| Logical channel | `IChannelFactory`, `IChannelLease`, optional `IChannelMessageLease` | Approved adapter grants owner/generation-bound `SendOnly`/`ReceiveOnly`/`Duplex` usage and normalized properties; releasing one channel never closes another channel or the shared Session |
 | Shared control service | `IServicePlugin`, `IServicePublisher`, `IServiceBindingContext` | Declared scoped calls; supported async/stream shapes and ownership limits are defined below |
 | Windows UI | [Avalonia integration profile](../MoDi.Ui.Avalonia.Contracts/README.md) | Platform types stay out of common SDK; borrowed backend façades never grant application shutdown authority |
 | Client UI data | [Independent Kotlin client UI contracts](../../android/ui-client-contracts/README.md) | Read-only StateFlow and explicit commands; no Activity/backend lifetime/wire authority |
@@ -96,8 +104,9 @@ Android's native `open(Context, profile)` supplies `IPluginImportCommands` and
 `IPluginManagementCommands`, including a borrowed StateFlow. Android's context-free headless core
 composition cannot load DEX. These are trusted UI/platform management profiles, denied by ordinary
 plugin service registration even if a package claims a core/UI role. General plugins use scoped SDK
-services, not mutable inventories or administrative commands. UI attachment is finalized in C07;
-these candidate product compositions have not yet replaced both old App entrypoints.
+services, not mutable inventories or administrative commands. Both Windows and Android product
+entrypoints compose `NextCoreProductComposition` and expose borrowed `IAvaloniaUiBackend` /
+`IClientUiBackend` profiles to the selected UI without granting mutable registry access.
 
 A local decision receipt persists the exact package/review fingerprint and desired enabled state.
 On restart, inventories and current risk/admission are rechecked; changed rules, missing approval,
@@ -120,8 +129,8 @@ or `npm:package-name` (including scoped names). The dedicated public source clie
 metadata and downloads with a fixed byte/HTTPS redirect/timeout budget, then reuses the same exact
 review/confirmation transaction. It does not invoke npm, Git, scripts, updater credentials or cookies.
 The source identity, declared version and SHA-256 stay bound to the package. A hash supplied by source
-metadata is integrity evidence, not a publisher certificate or proof of safety. Actual UI mounting and
-file/source chooser presentation remain C07; a download does not activate a package by itself.
+metadata is integrity evidence, not a publisher certificate or proof of safety. UI file/source chooser
+presentation delegates to these review/confirmation commands; a download never activates a package by itself.
 
 GitHub source packages use exactly one `modi-plugin-windows-managed.zip` or
 `modi-plugin-android-dex.zip` asset on the latest published Release. The Release tag (optional `v`)
@@ -267,11 +276,13 @@ to roll back a completed lifecycle transition: the inventory/catalog remain auth
 The host retains at most 32 request IDs, including terminal ones, until restart to prevent delayed
 retransmissions from recycling consent. IDs cannot be rebound to different peers/sources/requirements.
 
-These are application contracts, **not a new packet format**. The approved 0.1.1 binary has no
-NextCore authenticated-session/companion exchange support, so the native production receiver rejects
-requests before any download. The following session-consumer slice must feed validated incoming
-requests and capability changes through the approved protocol port; real cross-device exchange and
-Android ART execution remain unverified. No app-defined wire envelope or legacy HELLO fallback is used.
+These are application contracts, **not a new packet format**. The default shipped 0.1.1 binary has no
+NextCore authenticated-session/companion exchange support, so the default production receiver rejects
+requests before any download. In isolated 0.2.0-alpha.1 (`wire 2.0` / `API 1` / `ABI 1`) candidate
+integration builds, `ProtocolIntegrationSession` and `NativeIntegrationSession` implement
+`IProtocolCompanionSession` over negotiated `plugin.install-coordination` `0.1.0` channels; default
+production promotion still requires explicit `releaseApproved` sign-off and target ART/device gates.
+No app-defined wire envelope or legacy HELLO fallback is used.
 
 ## Recovery notification platform preparation
 
@@ -374,3 +385,26 @@ close another business. Ordinary Audio Stop keeps its Session; explicit target r
 releases an idle Session and leaves a busy one core-owned. Session loss retires only associated
 peer instances; unrelated local instances survive. Cancellation ends the caller wait, never proves
 cleanup complete; the core retains the close operation and exposes failures.
+
+## Protocol authorization status, invitation admission and recovery phase (candidate 0.1.27)
+
+- `ProtocolAuthorizationMode` (`LongTerm`, `Temporary`) and `IProtocolAuthorizationStatus`
+  (`GetCurrentAuthorizationMode(ProtocolSessionBinding)` / `getCurrentAuthorizationMode`) let the
+  protected `ProtocolSessionOwner` query the live approved Session lease for whether the exact binding
+  carries durable long-term authorization (eligible for remembered reconnect) or bounded temporary
+  authorization. Both remain `IHostControl` profiles, denied to ordinary service publication/acquisition.
+- `IProtocolInvitationAdmissionUsage` (`GetInvitationPresentation()` / `getInvitationPresentation()`)
+  extends provisional `IProtocolAdmissionUsage` so `ConfirmedConnectionDispatcher` supplies a confirmed
+  invitation presentation only during provisional `AdmitAsync` / `admit`, clearing it before `BindSession`.
+  Presentation bodies are never logged or retained as standing credentials after admission completes.
+- `ProtocolSessionPhase.Recovering` represents an in-progress Session recovery transition distinct from
+  `Authenticated`, `Closing`, `Closed`, `Revoked` and `Failed`; consumers must not treat `Recovering`
+  as `Authenticated` readiness or silently tear down unrelated Sessions.
+- Independent version axes:
+  - Application: `1.0.8` / Build `26` (`version.json` single source of truth).
+  - Plugin SDK / Runtime API: `0.1.27` / ABI epoch `1` (`plugin-api.props`).
+  - Capability contracts: explicit per-service SemVer (`channel.factory` `0.1.0`, `plugin.data` `0.1.0`,
+    `plugin.install-coordination` `0.1.0`, `protocol.status` `0.1.0`, `business.audio.*` `0.1.0`).
+  - Protocol profile: shipped default `0.1.1` (`protocol.legacy-codec` only) vs candidate
+    `0.2.0-alpha.1` (`wire 2.0`, API `1`, ABI `1`; `releaseApproved = false` until owner promotion;
+    adaptive strategy Lab training and vendor-specific P2P group stability remain separate post-gate tracks).
