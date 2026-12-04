@@ -68,4 +68,24 @@ public sealed class ProtocolHostAdmissionTests
         var denied = admission.Decline(request, 1);
         Assert.All(denied[41..], value => Assert.Equal(0, value));
     }
+
+    [Fact]
+    public void Session_configuration_encodes_explicit_grant_version_and_rejects_zero()
+    {
+        byte[] peer = Enumerable.Repeat((byte)1, 32).ToArray();
+        byte[] remote = Enumerable.Repeat((byte)2, 32).ToArray();
+        byte[] id = Enumerable.Repeat((byte)3, 16).ToArray();
+        byte[] key = Enumerable.Repeat((byte)4, 32).ToArray();
+        byte[] grant = Enumerable.Repeat((byte)5, 16).ToArray();
+
+        Assert.Throws<ArgumentException>(() => ProtocolHostSessionConfiguration.Encode(
+            false, 4, 1, peer, remote, id, id, id, key, key, grant, id, grantVersion: 0));
+
+        byte[] encodedDefault = ProtocolHostSessionConfiguration.Encode(
+            false, 4, 1, peer, remote, id, id, id, key, key, grant, id);
+        byte[] encodedRevision = ProtocolHostSessionConfiguration.Encode(
+            false, 4, 1, peer, remote, id, id, id, key, key, grant, id, grantVersion: 7UL);
+        Assert.Equal(1UL, System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(encodedDefault.AsSpan(encodedDefault.Length - 26, 8)));
+        Assert.Equal(7UL, System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(encodedRevision.AsSpan(encodedRevision.Length - 26, 8)));
+    }
 }

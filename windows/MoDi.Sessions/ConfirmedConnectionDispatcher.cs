@@ -38,7 +38,7 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
             item.CapabilityId.Value == id && item.ContractVersion == "0.1.0");
         if (status.Failure != null || !(Supports("protocol.sessions") || qr && Supports("protocol.qr-admission")))
             throw new ProtocolCapabilityUnavailableException(status.Failure?.Diagnostic ?? "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION");
-        bool needsAdmission = intent != ConnectionIntent.TrustedReconnect || target.ExpectedPeer == null;
+        bool needsAdmission = Supports("protocol.admission") || intent != ConnectionIntent.TrustedReconnect || target.ExpectedPeer == null;
         if (needsAdmission) sessions.RequireAdmission(qr);
         IChildResourceScope call;
         lock (_gate)

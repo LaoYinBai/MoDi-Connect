@@ -101,6 +101,20 @@ class ApprovedProtocolPluginTest {
         assertTrue(runCatching { plugin.readInvitation("old-or-untrusted-presentation") }.exceptionOrNull() is ProtocolCapabilityUnavailableException)
         scope.stop()
     }
+    @Test fun `session configuration encodes explicit grant version and rejects zero`() {
+        val peer = ByteArray(32) { 1 }
+        val remote = ByteArray(32) { 2 }
+        val id = ByteArray(16) { 3 }
+        val key = ByteArray(32) { 4 }
+        val grant = ByteArray(16) { 5 }
+        assertTrue(runCatching {
+            ProtocolHostSessionConfiguration.encode(false, 4, 1, peer, remote, id, id, id, key, key, grant, id, grantVersion = 0)
+        }.exceptionOrNull() is IllegalArgumentException)
+        val encodedDefault = ProtocolHostSessionConfiguration.encode(false, 4, 1, peer, remote, id, id, id, key, key, grant, id)
+        val encodedRevision = ProtocolHostSessionConfiguration.encode(false, 4, 1, peer, remote, id, id, id, key, key, grant, id, grantVersion = 7L)
+        assertEquals(1L, java.nio.ByteBuffer.wrap(encodedDefault, encodedDefault.size - 26, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).long)
+        assertEquals(7L, java.nio.ByteBuffer.wrap(encodedRevision, encodedRevision.size - 26, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).long)
+    }
     private class ByteUsage(override val ownerId: PluginInstanceId) : IProtocolConnectionUsage {
         override val binding = ProtocolSessionBinding(PeerId.parse("local"), PeerId.parse("remote"), SessionId.parse("session"), ConnectionId.new(), ExecutionGeneration.from(1))
         override val descriptor = TransportProviderDescriptor(TransportProviderId.parse("community.test"), TransportDeliveryMode.Message, 4096)

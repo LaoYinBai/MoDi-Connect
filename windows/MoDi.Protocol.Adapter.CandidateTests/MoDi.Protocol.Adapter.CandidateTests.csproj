@@ -30,6 +30,8 @@
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostDriver.cs" Link="ProtocolHostDriver.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolUsageHandoff.cs" Link="ProtocolUsageHandoff.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolAdmissionHandoff.cs" Link="ProtocolAdmissionHandoff.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolAdmissionAuthority.cs" Link="ProtocolAdmissionAuthority.cs" />
+    <Compile Include="../MoDi.Desktop/Composition/ProductProtocolAdmissionAuthority.cs" Link="ProductProtocolAdmissionAuthority.cs" />
     <Reference Include="MoDi.Protocol" HintPath="$(MoDiProtocolCandidateRoot)/nuget-extracted/lib/net10.0/MoDi.Protocol.dll" />
     <!-- Reproducible NuGet timestamps are independent of the selection order. -->
     <None Include="$(MoDiProtocolCandidateRoot)/nuget-extracted/lib/net10.0/MoDi.Protocol.dll"

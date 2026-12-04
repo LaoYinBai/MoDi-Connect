@@ -160,6 +160,107 @@ public sealed partial class CandidateRecordReaderTests
         finally { root.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task Candidate_authorized_recovery_reconnects_reopened_durable_identities_opens_channel_and_rejects_revocation()
+    {
+        Assert.True(Verified.Value);
+        DirectoryInfo root = Directory.CreateTempSubdirectory("modi-candidate-authorized-recovery-");
+        try
+        {
+            string left = Path.Combine(root.FullName, "left");
+            string right = Path.Combine(root.FullName, "right");
+            var leftIdentity = OpenIdentity(left);
+            var rightIdentity = OpenIdentity(right);
+
+            // Step 1: Initial QR pairing (entry=1, GrantRevision=2) persisted to NextCoreStateStore.
+            using (var a = OpenBound(left, leftIdentity))
+            using (var b = OpenBound(right, rightIdentity))
+            {
+                var invitationScope = new global::MoDi.Runtime.OwnedResourceScope();
+                await using var invitation = invitationScope.CreateChild();
+                var material = new CandidateQrMaterial(a.GetSnapshot().LocalPeer, b.GetSnapshot().LocalPeer,
+                    rightIdentity.ReadPublicKey, invitation.Resources);
+                await DriveAdmissionAsync(a, b, leftIdentity, rightIdentity, qr: material);
+                Assert.Equal(2, Assert.Single(a.GetSnapshot().Admissions!).GrantRevision);
+                Assert.Equal(2, Assert.Single(b.GetSnapshot().Admissions!).GrantRevision);
+            }
+
+            // Step 2: Reopen NextCoreStateStore + ProtectedLocalIdentity -> reconnect via entry=4 WITHOUT QR + channel I/O + revocation.
+            var reopenedLeftIdentity = OpenIdentity(left);
+            var reopenedRightIdentity = OpenIdentity(right);
+            using var reopenedLeft = OpenBound(left, reopenedLeftIdentity);
+            using var reopenedRight = OpenBound(right, reopenedRightIdentity);
+            var leftSaved = Assert.Single(reopenedLeft.GetSnapshot().Admissions!);
+            var rightSaved = Assert.Single(reopenedRight.GetSnapshot().Admissions!);
+            // Verify ProductProtocolAdmissionAuthority resolves confirmed durable admissions on both hosts.
+            var leftAuthority = new global::MoDi.Desktop.Composition.ProductProtocolAdmissionAuthority(reopenedLeft, reopenedLeftIdentity);
+            var rightAuthority = new global::MoDi.Desktop.Composition.ProductProtocolAdmissionAuthority(reopenedRight, reopenedRightIdentity);
+            Assert.NotNull(leftAuthority.ResolveReconnect(PeerId.Parse(rightSaved.LocalPeer)));
+            Assert.NotNull(rightAuthority.ResolveReconnect(null, rightSaved.LogicalSession));
+
+            ulong now = checked((ulong)WindowsProtocolClock.NowUs());
+            var initiator = new AdmissionPeer(101, 0, reopenedLeft, reopenedLeftIdentity, temporary: false, recovery: leftSaved);
+            await initiator.StartAsync(now);
+            var incoming = await initiator.InspectPendingOfferAsync(now);
+            Assert.Equal(Candidate.NativeStatus.Ok, incoming.Status);
+            Assert.Equal((byte)4, incoming.Entry);
+            Assert.Equal((byte)1, incoming.Mode);
+            Assert.Equal(Convert.FromHexString(rightSaved.LogicalSession), incoming.LogicalSession.ToArray());
+            Assert.Equal(new byte[16], incoming.Invitation.ToArray());
+
+            var responder = new AdmissionPeer(102, 1, reopenedRight, reopenedRightIdentity, temporary: false,
+                logicalSession: incoming.LogicalSession.ToArray(), recovery: rightSaved);
+            await responder.StartAsync(now);
+            now++;
+            async Task UntilAsync(Func<bool> condition)
+            {
+                for (int turn = 0; turn < 64 && !condition(); turn++, now++)
+                {
+                    await initiator.TurnAsync(responder, now);
+                    await responder.TurnAsync(initiator, now);
+                }
+                Assert.True(condition());
+            }
+
+            await UntilAsync(() => initiator.State.VerifiedPeer is not null && responder.State.VerifiedPeer is not null);
+            Assert.Null(initiator.Consent);
+            Assert.Null(responder.Consent);
+            Assert.Equal(responder.Peer, initiator.State.VerifiedPeer);
+            Assert.Equal(initiator.Peer, responder.State.VerifiedPeer);
+            Assert.Equal(ProtocolAuthorizationMode.LongTerm, initiator.State.AuthorizationMode);
+            Assert.Single(reopenedLeft.GetSnapshot().Admissions!);
+            Assert.Single(reopenedRight.GetSnapshot().Admissions!);
+
+            // Publish capabilities, open business channel, and verify payload over the entry=4 session.
+            byte[] payload = "authorized-recovery-audio-frame"u8.ToArray();
+            await initiator.PublishCapabilityAsync(++now);
+            await responder.PublishCapabilityAsync(now);
+            await UntilAsync(() => initiator.State.PeerCapabilities.Count == 1 && responder.State.PeerCapabilities.Count == 1);
+            await initiator.OpenBusinessChannelAsync(++now);
+            await UntilAsync(() => initiator.ChannelAlias > 0 && responder.ChannelAlias == initiator.ChannelAlias);
+            await initiator.SendBusinessMessageAsync(payload, ++now);
+            await UntilAsync(() => responder.Delivery is not null);
+            Assert.Equal(payload, responder.Delivery!.Message.Payload.ToArray());
+            await initiator.CloseBusinessChannelAsync(++now);
+            await UntilAsync(() => initiator.ChannelClosing && responder.ChannelClosing);
+            await responder.ReleaseDeliveredMessageAsync(++now);
+            await UntilAsync(() => initiator.ChannelClosed && responder.ChannelClosed);
+
+            // Live revocation withdraws authority on the entry=4 session and blocks future reconnect.
+            reopenedRight.Revoke(initiator.Peer);
+            Assert.Equal(ProtocolSessionPhase.Revoked, responder.State.Phase);
+            await responder.DrainRevocationAsync(++now);
+            await initiator.StopAsync(++now);
+            await responder.StopAsync(now);
+
+            var rightAuthorityAfterRevoke = new global::MoDi.Desktop.Composition.ProductProtocolAdmissionAuthority(reopenedRight, reopenedRightIdentity);
+            Assert.Null(rightAuthorityAfterRevoke.Evaluate(initiator.Peer));
+            Assert.Null(rightAuthorityAfterRevoke.ResolveReconnect(initiator.Peer));
+            Assert.Null(rightAuthorityAfterRevoke.ResolveReconnect(null, rightSaved.LogicalSession));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static async Task DriveAdmissionAsync(NextCoreStateStore left, NextCoreStateStore right,
         ProtectedLocalIdentity leftIdentity, ProtectedLocalIdentity rightIdentity, bool temporary = false, bool revoke = false,
         ProtectedLocalIdentity? leftRoot = null, CandidateQrMaterial? qr = null, CandidatePakeMaterial? pake = null)
@@ -371,17 +472,19 @@ public sealed partial class CandidateRecordReaderTests
 
         internal AdmissionPeer(byte id, byte role, NextCoreStateStore store, ProtectedLocalIdentity identity, bool temporary,
             ProtectedLocalIdentity? domainRoot = null, CandidateQrMaterial? qr = null, CandidatePakeMaterial? pake = null,
-            ProtocolUsageHandoff? physicalUsage = null, byte[]? logicalSession = null)
+            ProtocolUsageHandoff? physicalUsage = null, byte[]? logicalSession = null, StoredAdmission? recovery = null)
         {
             _id = id;
             _role = role;
-            _logicalSession = role == 0 ? Guid.NewGuid().ToByteArray(bigEndian: true) :
-                logicalSession ?? throw new ArgumentNullException(nameof(logicalSession));
+            _logicalSession = role == 0
+                ? (recovery is not null ? Convert.FromHexString(recovery.LogicalSession) : Guid.NewGuid().ToByteArray(bigEndian: true))
+                : logicalSession ?? throw new ArgumentNullException(nameof(logicalSession));
             Assert.Equal(16, _logicalSession.Length);
             _pake = role == 0 ? pake : null;
-            _expectedPairingPeer = qr?.ExpectedPeer(role) ?? pake?.ExpectedPeer(role);
-            _entry = qr is not null ? (byte)1 : pake is not null ? (byte)3 : (byte)2;
-            byte[]? registration = qr?.InvitationId ?? pake?.Registration;
+            _expectedPairingPeer = recovery?.RemotePeer ?? qr?.ExpectedPeer(role) ?? pake?.ExpectedPeer(role);
+            _entry = recovery is not null ? (byte)4 : qr is not null ? (byte)1 : pake is not null ? (byte)3 : (byte)2;
+            byte[]? registration = recovery is not null ? Convert.FromHexString(recovery.PublicKey) : qr?.InvitationId ?? pake?.Registration;
+            byte[] sessionGrant = recovery is not null ? Convert.FromHexString(recovery.Authorization) : Enumerable.Repeat(id, 16).ToArray();
             _instance = Enumerable.Repeat(id, 16).ToArray();
             byte[] publicKey = identity.ReadPublicKey();
             Assert.Equal(32, publicKey.Length);
@@ -391,7 +494,8 @@ public sealed partial class CandidateRecordReaderTests
             _native = Candidate.ProtocolSession.Create(ProtocolHostSessionConfiguration.Encode(
                 role == 1, _entry, temporary ? (byte)2 : (byte)1, peer,
                 _expectedPairingPeer is null ? [] : Convert.FromHexString(_expectedPairingPeer),
-                _logicalSession, _instance, [id], publicKey, registration ?? [], _instance, _instance));
+                _logicalSession, _instance, [id], publicKey, registration ?? [], sessionGrant, _instance,
+                recovery is not null ? checked((ulong)recovery.GrantRevision) : 1UL));
             _io = new(_instance, 1, 1, physicalUsage is not null ? physicalUsage.SendAsync : (bytes, _) =>
             {
                 _outbound.Enqueue(bytes.ToArray());
@@ -409,13 +513,21 @@ public sealed partial class CandidateRecordReaderTests
                     store.TryConsumeQrInvitation(new(use.RegistrationId, use.Peer.Value,
                         use.Attempt, use.BindingDigest, 1, expiry), now)) : null);
             _admission = new(new(_io, _instance), State, request =>
-                (request.Entry == 2 && _consented && Consent?.Peer.Value == Convert.ToHexStringLower(request.RemotePeer.Span) ||
-                    qrPairing?.MatchesAdmission(request) == true ||
-                    _entry == 3 && request.Entry == 3 && _expectedPairingPeer == Convert.ToHexStringLower(request.RemotePeer.Span))
-                    ? new(_instance, 2, ulong.MaxValue, new byte[32])
-                    : null,
+                recovery is not null && request.Entry == 4 && request.Mode == 1
+                    ? new(Convert.FromHexString(recovery.Authorization), checked((ulong)recovery.GrantRevision),
+                        Convert.ToUInt64(recovery.GrantDeadline, 16), Convert.FromHexString(recovery.PermissionDigest))
+                    : (request.Entry == 2 && _consented && Consent?.Peer.Value == Convert.ToHexStringLower(request.RemotePeer.Span) ||
+                        qrPairing?.MatchesAdmission(request) == true ||
+                        _entry == 3 && request.Entry == 3 && _expectedPairingPeer == Convert.ToHexStringLower(request.RemotePeer.Span))
+                        ? new(_instance, 2, ulong.MaxValue, new byte[32])
+                        : null,
                 request =>
                 {
+                    if (recovery is not null && request.Entry == 4)
+                    {
+                        return () => State.BindLongTermAuthority(() =>
+                            store.GetSnapshot().Admissions?.Any(a => a.Confirmed && a.Authorization == recovery.Authorization) == true);
+                    }
                     var prepared = request.Prepared!;
                     var record = new StoredAdmission(
                         Convert.ToHexStringLower(_instance), Convert.ToHexStringLower(request.LogicalSession.Span),

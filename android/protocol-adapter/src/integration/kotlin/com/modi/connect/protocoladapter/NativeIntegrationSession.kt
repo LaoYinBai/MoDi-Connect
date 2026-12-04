@@ -116,12 +116,14 @@ internal class NativeIntegrationSession(
     internal class RecordCursor(reader: ProtocolRecordReader, source: Flow<ByteArray>,
         scope: CoroutineScope, provisional: Boolean) {
         private val ready = Channel<ByteArray>(1)
-        private val advance = Channel<Unit>(1)
+        private val requestNext = Channel<Unit>(1)
+        private var requested = false
         private val work = scope.launch {
             try {
+                requestNext.receive()
                 reader.read(source, endsConnection = !provisional).collect { bytes ->
                     check(ready.trySend(bytes).isSuccess)
-                    advance.receive()
+                    requestNext.receive()
                 }
                 ready.close()
             } catch (cancelled: CancellationException) {
@@ -130,18 +132,30 @@ internal class NativeIntegrationSession(
             } catch (error: Exception) { ready.close(error) }
         }
 
-        suspend fun take(): ByteArray = takeRecord(ready.receiveCatching())
+        private fun ensureRequested() {
+            if (!requested) {
+                requested = true
+                check(requestNext.trySend(Unit).isSuccess)
+            }
+        }
 
-        suspend fun takeBefore(timeout: Long): ByteArray? = kotlinx.coroutines.selects.select {
-            ready.onReceiveCatching { takeRecord(it) }
-            @OptIn(ExperimentalCoroutinesApi::class)
-            onTimeout(timeout) { null }
+        suspend fun take(): ByteArray {
+            ensureRequested()
+            return takeRecord(ready.receiveCatching())
+        }
+
+        suspend fun takeBefore(timeout: Long): ByteArray? {
+            ensureRequested()
+            return kotlinx.coroutines.selects.select {
+                ready.onReceiveCatching { takeRecord(it) }
+                @OptIn(ExperimentalCoroutinesApi::class)
+                onTimeout(timeout) { null }
+            }
         }
 
         private fun takeRecord(result: kotlinx.coroutines.channels.ChannelResult<ByteArray>): ByteArray {
-            val bytes = result.getOrElse { throw it ?: EOFException("Physical protocol input ended") }
-            check(advance.trySend(Unit).isSuccess)
-            return bytes
+            requested = false
+            return result.getOrElse { throw it ?: EOFException("Physical protocol input ended") }
         }
 
         suspend fun stop(): ByteArray? = withContext(NonCancellable) {

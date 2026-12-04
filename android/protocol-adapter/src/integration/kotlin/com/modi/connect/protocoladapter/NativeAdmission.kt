@@ -60,47 +60,95 @@ internal class NativeAdmission(
         var presentation: String? = null
         try {
             val firstOffer = if (binding.incoming) cursor.take() else null
+            val entry: Byte
             val logical: ByteArray
             val pin: ByteArray
-            val registration: String
-            val expiresAt: Long
+            val expected: ByteArray?
+            val sessionGrant: ByteArray
+            val grantVersion: Long
+            var registration: String? = null
+            var expiresAt = 0L
+            var recovery: ProtocolConfirmedAdmission? = null
             if (firstOffer != null) {
                 val offer = ProtocolSession.inspectIncomingOffer(firstOffer)
-                require(offer.status == ProtocolSession.OK && offer.entry == 1 && offer.mode == 1) { "A live local QR invitation is required" }
-                logical = offer.logicalSession()
-                pin = offer.invitation()
-                registration = ProtocolHostPairingMaterial.hex(pin)
-                checkNotNull(issuer.borrowMaterial(registration)) { "Invitation is no longer available" }.fill(0)
-                expiresAt = 0
+                require(offer.status == ProtocolSession.OK && offer.mode == 1) {
+                    "A live local QR invitation or confirmed authorization is required"
+                }
+                when (offer.entry) {
+                    1 -> {
+                        entry = 1
+                        logical = offer.logicalSession()
+                        pin = offer.invitation()
+                        val invitationHex = ProtocolHostPairingMaterial.hex(pin)
+                        registration = invitationHex
+                        checkNotNull(issuer.borrowMaterial(invitationHex)) { "Invitation is no longer available" }.fill(0)
+                        expected = binding.expectedPeer?.let(::decodePeer)
+                        sessionGrant = newId()
+                        grantVersion = 1
+                    }
+                    4 -> {
+                        require(offer.invitation().all { it == 0.toByte() }) { "Authorized recovery cannot carry an invitation" }
+                        logical = offer.logicalSession()
+                        val logicalHex = ProtocolHostPairingMaterial.hex(logical)
+                        val resolved = checkNotNull(authority.resolveReconnect(binding.expectedPeer, logicalHex)) {
+                            "No confirmed durable authorization for incoming recovery"
+                        }
+                        validateConfirmedAdmission(resolved, binding.localPeer, binding.expectedPeer, logicalHex)
+                        recovery = resolved
+                        entry = 4
+                        expected = decodePeer(resolved.verifiedPeer)
+                        pin = decodeHex(resolved.publicKey, 32)
+                        sessionGrant = decodeHex(resolved.authorization, 16)
+                        grantVersion = resolved.revision
+                    }
+                    else -> throw IllegalArgumentException("A live local QR invitation or confirmed authorization is required")
+                }
             } else {
-                val scan = checkNotNull((usage as? IProtocolInvitationAdmissionUsage)?.getInvitationPresentation()) {
-                    "The selected target requires a confirmed invitation"
+                val scan = (usage as? IProtocolInvitationAdmissionUsage)?.getInvitationPresentation()
+                if (scan != null) {
+                    presentation = scan
+                    val wall = Instant.now()
+                    val target = ApprovedProtocolMetadata.previewInvitation(scan, wall)
+                    require(target.expectedPeer == binding.expectedPeer && target.endpoints.any { it.provider == usage.descriptor.id }) {
+                        "Invitation does not match the confirmed target"
+                    }
+                    val preview = ProtocolSession.inspectInvitationPresentation(scan, wall.epochSecond, 600)
+                    require(preview.mode == 1)
+                    entry = 1
+                    expiresAt = preview.expiresUnixSeconds
+                    logical = newId()
+                    pin = preview.invitationId() + preview.identityKey()
+                    registration = ProtocolHostPairingMaterial.hex(preview.invitationId())
+                    expected = binding.expectedPeer?.let(::decodePeer)
+                    sessionGrant = newId()
+                    grantVersion = 1
+                } else {
+                    val targetPeer = checkNotNull(binding.expectedPeer) { "The selected target requires a confirmed invitation" }
+                    val resolved = checkNotNull(authority.resolveReconnect(targetPeer)) {
+                        "The selected target has no confirmed durable authorization"
+                    }
+                    validateConfirmedAdmission(resolved, binding.localPeer, targetPeer, null)
+                    recovery = resolved
+                    entry = 4
+                    logical = decodeHex(resolved.logicalSession, 16)
+                    expected = decodePeer(resolved.verifiedPeer)
+                    pin = decodeHex(resolved.publicKey, 32)
+                    sessionGrant = decodeHex(resolved.authorization, 16)
+                    grantVersion = resolved.revision
                 }
-                presentation = scan
-                val wall = Instant.now()
-                val target = ApprovedProtocolMetadata.previewInvitation(scan, wall)
-                require(target.expectedPeer == binding.expectedPeer && target.endpoints.any { it.provider == usage.descriptor.id }) {
-                    "Invitation does not match the confirmed target"
-                }
-                val preview = ProtocolSession.inspectInvitationPresentation(scan, wall.epochSecond, 600)
-                require(preview.mode == 1)
-                expiresAt = preview.expiresUnixSeconds
-                logical = newId()
-                pin = preview.invitationId() + preview.identityKey()
-                registration = ProtocolHostPairingMaterial.hex(preview.invitationId())
             }
 
             val instance = newId()
             val localKey = authority.readPublicKey()
             val pathGrant = newId()
-            val config = ProtocolHostSessionConfiguration.encode(binding.incoming, 1, 1,
-                decodePeer(binding.localPeer), binding.expectedPeer?.let(::decodePeer), logical, instance,
-                instance, localKey, pin, pathGrant, newId())
+            val config = ProtocolHostSessionConfiguration.encode(binding.incoming, entry, 1,
+                decodePeer(binding.localPeer), expected, logical, instance,
+                instance, localKey, pin, sessionGrant, newId(), grantVersion)
             val handoff = ProtocolUsageHandoff(usage::send)
             val io = ProtocolHostIo(instance, 1, binding.attemptGeneration.value, handoff::send, handoff::release)
             val state = ProtocolHostSessionState(instance)
             val signer = ProtocolHostSignature(io, instance, instance) { bytes -> authority.sign(localKey, bytes) }
-            val qr = ProtocolHostQrPairing(io, registration, binding.expectedPeer, fetch = { request ->
+            val qr = if (entry.toInt() == 1) ProtocolHostQrPairing(io, checkNotNull(registration), binding.expectedPeer, fetch = { request ->
                 if (binding.incoming) issuer.borrowMaterial(request.registrationId) else {
                     val wall = Instant.now().epochSecond
                     if (wall >= expiresAt) null else borrowScan(checkNotNull(presentation), wall)
@@ -109,8 +157,8 @@ internal class NativeAdmission(
                 issuer.consume(request) { use, expiry, wall ->
                     authority.consumeInvitation(ProtocolInvitationUse(use.registrationId, use.peer, use.attempt, use.bindingDigest, expiry), wall)
                 }
-            } else null)
-            val flow = createAdmissionFlow(io, state, instance, qr)
+            } else null) else null
+            val flow = createAdmissionFlow(io, state, instance, qr, recovery)
             val native = ProtocolSession.create(config)
             val audioCommands = NativeAudioChannel(io, instance, usage.descriptor.id.value, binding.incoming)
             lateinit var active: NativeIntegrationSession
@@ -145,22 +193,70 @@ internal class NativeAdmission(
     }
 
     private fun createAdmissionFlow(io: ProtocolHostIo, state: ProtocolHostSessionState, instance: ByteArray,
-        qr: ProtocolHostQrPairing): ProtocolHostAdmissionFlow {
+        qr: ProtocolHostQrPairing?, recovery: ProtocolConfirmedAdmission?): ProtocolHostAdmissionFlow {
         return ProtocolHostAdmissionFlow(ProtocolHostAdmission(io, instance), state, evaluate = { request ->
-            val revision = if (qr.matchesAdmission(request)) authority.evaluate(request.remotePeer.toProtocolPeerId()) else null
-            if (revision == null || revision <= 0) null else ProtocolHostGrant(newId(), revision, -1, ByteArray(32))
+            if (recovery != null) {
+                if (qr != null || request.entry != 4 || request.mode != 1 || request.identityAlgorithm != 1 ||
+                    ProtocolHostPairingMaterial.hex(request.logicalSession) != recovery.logicalSession ||
+                    ProtocolHostPairingMaterial.hex(request.remotePeer) != recovery.verifiedPeer.value ||
+                    ProtocolHostPairingMaterial.hex(request.publicKey) != recovery.publicKey ||
+                    authority.stageReconnect(recovery) == null
+                ) null
+                else ProtocolHostGrant(decodeHex(recovery.authorization, 16), recovery.revision,
+                    java.lang.Long.parseUnsignedLong(recovery.deadline, 16), decodeHex(recovery.permissionDigest, 32, allowZero = true))
+            } else {
+                val revision = if (qr?.matchesAdmission(request) == true) authority.evaluate(request.remotePeer.toProtocolPeerId()) else null
+                if (revision == null || revision <= 0) null else ProtocolHostGrant(newId(), revision, -1, ByteArray(32))
+            }
         }, stage = { request ->
             val grant = checkNotNull(request.prepared)
-            val confirm = authority.stage(ProtocolAdmissionEvidence(
-                ProtocolHostPairingMaterial.hex(instance), ProtocolHostPairingMaterial.hex(request.logicalSession),
-                localPeer, request.remotePeer.toProtocolPeerId(), request.identityAlgorithm,
-                ProtocolHostPairingMaterial.hex(request.publicKey), ProtocolHostPairingMaterial.hex(request.bindingDigest),
-                ProtocolHostPairingMaterial.hex(request.mechanismDigest), ProtocolHostPairingMaterial.hex(grant.authorization),
-                grant.revision, grant.deadlineUs.toULong().toString(16).padStart(16, '0'),
-                ProtocolHostPairingMaterial.hex(grant.permissionDigest),
-            ))
-            confirm?.let { commit -> { state.bindLongTermAuthority(commit()) } }
+            if (recovery != null) {
+                val expectedDeadline = java.lang.Long.parseUnsignedLong(recovery.deadline, 16)
+                if (qr != null || request.entry != 4 || request.mode != 1 || request.identityAlgorithm != 1 ||
+                    ProtocolHostPairingMaterial.hex(request.logicalSession) != recovery.logicalSession ||
+                    ProtocolHostPairingMaterial.hex(request.remotePeer) != recovery.verifiedPeer.value ||
+                    ProtocolHostPairingMaterial.hex(request.publicKey) != recovery.publicKey ||
+                    ProtocolHostPairingMaterial.hex(grant.authorization) != recovery.authorization ||
+                    grant.revision != recovery.revision || grant.deadlineUs != expectedDeadline ||
+                    ProtocolHostPairingMaterial.hex(grant.permissionDigest) != recovery.permissionDigest
+                ) null
+                else authority.stageReconnect(recovery)?.let { commit -> { state.bindLongTermAuthority(commit()) } }
+            } else {
+                val confirm = authority.stage(ProtocolAdmissionEvidence(
+                    ProtocolHostPairingMaterial.hex(instance), ProtocolHostPairingMaterial.hex(request.logicalSession),
+                    localPeer, request.remotePeer.toProtocolPeerId(), request.identityAlgorithm,
+                    ProtocolHostPairingMaterial.hex(request.publicKey), ProtocolHostPairingMaterial.hex(request.bindingDigest),
+                    ProtocolHostPairingMaterial.hex(request.mechanismDigest), ProtocolHostPairingMaterial.hex(grant.authorization),
+                    grant.revision, grant.deadlineUs.toULong().toString(16).padStart(16, '0'),
+                    ProtocolHostPairingMaterial.hex(grant.permissionDigest),
+                ))
+                confirm?.let { commit -> { state.bindLongTermAuthority(commit()) } }
+            }
         })
+    }
+
+    private fun validateConfirmedAdmission(admission: ProtocolConfirmedAdmission, local: PeerId,
+        expectedPeer: PeerId?, expectedLogicalSession: String?) {
+        require(admission.identityAlgorithm == 1 && admission.revision > 0 &&
+            admission.verifiedPeer != local &&
+            (expectedPeer == null || admission.verifiedPeer == expectedPeer) &&
+            (expectedLogicalSession == null || admission.logicalSession == expectedLogicalSession) &&
+            isLowerHex(admission.logicalSession, 32) &&
+            isLowerHex(admission.verifiedPeer.value, 64) &&
+            isLowerHex(admission.publicKey, 64) &&
+            isLowerHex(admission.authorization, 32) &&
+            isLowerHex(admission.deadline, 16) &&
+            isLowerHex(admission.permissionDigest, 64, allowZero = true)
+        ) { "Invalid confirmed durable admission" }
+    }
+
+    private fun isLowerHex(text: String, length: Int, allowZero: Boolean = false): Boolean =
+        text.length == length && text.all { it in '0'..'9' || it in 'a'..'f' } &&
+            (allowZero || text.any { it != '0' })
+
+    private fun decodeHex(text: String, expectedBytes: Int, allowZero: Boolean = false): ByteArray {
+        require(isLowerHex(text, expectedBytes * 2, allowZero))
+        return ByteArray(expectedBytes) { index -> text.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
     }
 
     private fun register(session: NativeIntegrationSession) = synchronized(gate) {

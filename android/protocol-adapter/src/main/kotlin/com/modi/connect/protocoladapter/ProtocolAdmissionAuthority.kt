@@ -2,7 +2,7 @@ package com.modi.connect.protocoladapter
 
 import com.modi.connect.core.connectivity.PeerId
 
-/** Local authority for an explicitly confirmed QR connection. */
+/** Local authority for explicitly confirmed QR admission and durable authorized reconnect. */
 interface IProtocolAdmissionAuthority {
     fun readPublicKey(): ByteArray
     fun sign(publicKey: ByteArray, exactMessage: ByteArray): ByteArray
@@ -10,7 +10,22 @@ interface IProtocolAdmissionAuthority {
     fun evaluate(verifiedPeer: PeerId): Long?
     /** Stages evidence. The returned function commits after joint Ready and returns a live policy check. */
     fun stage(evidence: ProtocolAdmissionEvidence): (() -> (() -> Boolean))?
+    /** Resolves a confirmed durable admission for authorized recovery without re-scanning QR. */
+    fun resolveReconnect(expectedPeer: PeerId?, logicalSession: String? = null): ProtocolConfirmedAdmission? = null
+    /** Verifies and binds live revocation tracking to an existing confirmed durable admission. */
+    fun stageReconnect(admission: ProtocolConfirmedAdmission): (() -> (() -> Boolean))? = null
 }
+
+data class ProtocolConfirmedAdmission(
+    val logicalSession: String,
+    val verifiedPeer: PeerId,
+    val identityAlgorithm: Int,
+    val publicKey: String,
+    val authorization: String,
+    val revision: Long,
+    val deadline: String,
+    val permissionDigest: String,
+)
 
 data class ProtocolInvitationUse(val id: String, val verifiedPeer: PeerId, val attempt: String,
     val bindingDigest: String, val expiresAtUnixSeconds: Long)

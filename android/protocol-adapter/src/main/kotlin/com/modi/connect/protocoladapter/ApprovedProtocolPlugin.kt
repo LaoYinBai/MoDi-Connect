@@ -61,8 +61,9 @@ class ApprovedProtocolPlugin(
                 admission = ApprovedProtocolMetadata.createAdmission(checkNotNull(localPeer), policy,
                     checkNotNull(invitationIssuer), context.resources, checkNotNull(monotonicClock))
                 if (admission != null) {
-                    val features = loaded.supportedFeatures + listOf("protocol.invitations", "protocol.qr-admission")
-                        .map { ProvidedService(CapabilityId.parse(it), "0.1.0") }
+                    val features = loaded.supportedFeatures +
+                        listOf("protocol.invitations", "protocol.qr-admission", "protocol.admission", "protocol.sessions")
+                            .map { ProvidedService(CapabilityId.parse(it), "0.1.0") }
                     artifact = ProtocolAvailability(loaded.artifactVersion, loaded.sourceCommit, loaded.vectorSha256, features)
                 }
             }

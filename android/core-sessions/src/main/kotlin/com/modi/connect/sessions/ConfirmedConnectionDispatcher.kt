@@ -39,7 +39,7 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         fun supports(id: String) = status.supportedFeatures.any { it.capabilityId.value == id && it.contractVersion == "0.1.0" }
         if (status.failure != null || !(supports("protocol.sessions") || qr && supports("protocol.qr-admission")))
             throw ProtocolCapabilityUnavailableException(status.failure?.diagnostic ?: "APPROVED_PROTOCOL_MISSING_NEXTCORE_SESSION")
-        val needsAdmission = intent != ConnectionIntent.TrustedReconnect || expectedPeer == null
+        val needsAdmission = supports("protocol.admission") || intent != ConnectionIntent.TrustedReconnect || expectedPeer == null
         if (needsAdmission) sessions.requireAdmission(qr)
         val call = synchronized(gate) {
             if (closing || resources == null || pending.size >= 128 || confirmation in pending) throw ServiceAccessException(PluginFailureCode.Unavailable)

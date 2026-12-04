@@ -4,7 +4,10 @@
     <DefineConstants>$(DefineConstants);MODI_PROTOCOL_INTEGRATION</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(MoDiProtocolIntegrationRoot)' != ''">
+    <ProjectReference Include="../MoDi.Peers/MoDi.Peers.csproj" />
+    <ProjectReference Include="../MoDi.Sessions/MoDi.Sessions.csproj" />
     <ProjectReference Include="../MoDi.State/MoDi.State.csproj" />
+    <Compile Include="../MoDi.Desktop/Composition/ProductProtocolAdmissionAuthority.cs" Link="ProductProtocolAdmissionAuthority.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../MoDi.Protocol.Adapter/MoDi.Protocol.Adapter.csproj" />

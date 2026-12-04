@@ -77,6 +77,8 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
                 SupportedFeatures = Array.AsReadOnly(artifact.SupportedFeatures.Concat([
                     new ProvidedService(CapabilityId.Parse("protocol.invitations"), "0.1.0"),
                     new ProvidedService(CapabilityId.Parse("protocol.qr-admission"), "0.1.0"),
+                    new ProvidedService(CapabilityId.Parse("protocol.admission"), "0.1.0"),
+                    new ProvidedService(CapabilityId.Parse("protocol.sessions"), "0.1.0"),
                 ]).ToArray()),
                 Failure = null,
             };
