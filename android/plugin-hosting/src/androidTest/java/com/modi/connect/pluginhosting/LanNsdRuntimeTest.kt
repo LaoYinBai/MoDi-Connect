@@ -196,6 +196,25 @@ class LanNsdRuntimeTest {
         assertTrue(stop.await().isFailure); assertEquals(LanDiscoveryState.ReleaseFailed, discovery.state)
         assertTrue(runCatching { discovery.start() }.isFailure)
     }
+    @Test fun onDemandDiscoveryDefersNativeResolveUntilDiscoverIsRequestedAndClosesUnusedCleanly(): Unit = runBlocking {
+        val unusedApi = FakeNsd(); val unused = AndroidLanDiscovery(unusedApi, resolveOnDemand = true)
+        val unusedStart = async(start = CoroutineStart.UNDISPATCHED) { unused.start() }; unusedApi.events.onDiscoveryStarted("_modi._udp."); unusedStart.await()
+        unusedApi.events.onServiceFound(service("departing", 1))
+        assertTrue(unusedApi.resolves.isEmpty())
+        val unusedStop = async(start = CoroutineStart.UNDISPATCHED) { unused.close() }; unusedApi.events.onDiscoveryStopped("_modi._udp."); unusedStop.await()
+        assertEquals(LanDiscoveryState.Closed, unused.state); assertTrue(unusedApi.resolves.isEmpty())
+
+        val api = FakeNsd(); val discovery = AndroidLanDiscovery(api, resolveOnDemand = true)
+        val start = async(start = CoroutineStart.UNDISPATCHED) { discovery.start() }; api.events.onDiscoveryStarted("_modi._udp."); start.await()
+        api.events.onServiceFound(service("active-peer", 1))
+        assertTrue(api.resolves.isEmpty())
+        assertTrue(discovery.discover().isEmpty())
+        assertEquals(1, api.resolves.size)
+        api.resolves.single().second.onServiceResolved(service("active-peer", 51485).apply { serviceType = "._modi._udp" })
+        assertEquals("udp://127.0.0.1:51485", discovery.discover().single().endpoint.value)
+        val stop = async(start = CoroutineStart.UNDISPATCHED) { discovery.close() }; api.events.onDiscoveryStopped("_modi._udp."); stop.await()
+        assertEquals(LanDiscoveryState.Closed, discovery.state)
+    }
     @Test fun actualAndroidNsdStartAndStopDoesNotCreateBusinessConnections(): Unit = runBlocking {
         // Real framework calls. Does not require/enable Internet or prove another device was discovered.
         val discovery = AndroidLanDiscovery(InstrumentationRegistry.getInstrumentation().targetContext)

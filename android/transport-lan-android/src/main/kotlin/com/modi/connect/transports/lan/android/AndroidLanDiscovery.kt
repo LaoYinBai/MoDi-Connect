@@ -18,8 +18,20 @@ enum class LanDiscoveryState { New, Starting, Active, Closing, Closed, ReleaseFa
 /** Application-owned NSD callbacks, metadata only. A service endpoint is never a trusted identity.
  * API 29 resolve cannot be cancelled: close waits for its terminal callback, not just discovery stop.
  * A missing callback therefore leaves Closing, never a false successful release or a new epoch. */
-class AndroidLanDiscovery(private val native: ILanNsdOperations, private val nanoTime: () -> Long = System::nanoTime) : ITransportDiscovery {
-    constructor(context: Context) : this(AndroidNsdOperations(context.applicationContext))
+class AndroidLanDiscovery(
+    private val native: ILanNsdOperations,
+    private val resolveOnDemand: Boolean,
+    private val nanoTime: () -> Long = System::nanoTime,
+) : ITransportDiscovery {
+    constructor(native: ILanNsdOperations, nanoTime: () -> Long = System::nanoTime) : this(
+        native = native,
+        resolveOnDemand = false,
+        nanoTime = nanoTime,
+    )
+    constructor(context: Context) : this(
+        native = AndroidNsdOperations(context.applicationContext),
+        resolveOnDemand = true,
+    )
     private val gate = Any()
     private val observations = LanServiceObservations()
     private var epoch: LanServiceObservations.Epoch? = null
@@ -28,6 +40,7 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations, private val nan
     private var currentState = LanDiscoveryState.New
     private var stopRequested = false
     private var nativeStopped = false
+    private var resolutionEnabled = !resolveOnDemand
     private val pending = linkedMapOf<String, Pending>()
     private val resolvedAtNanos = hashMapOf<String, Long>()
     private var resolving: Pending? = null
@@ -44,7 +57,17 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations, private val nan
         started.await()
         check(state == LanDiscoveryState.Active) { "LAN discovery stopped during startup" }
     }
-    override suspend fun discover(): List<TransportObservation> = observations.discover()
+    override suspend fun discover(): List<TransportObservation> {
+        currentCoroutineContext().ensureActive()
+        val shouldPump = synchronized(gate) {
+            if (!resolutionEnabled && currentState == LanDiscoveryState.Active) {
+                resolutionEnabled = true
+                pending.isNotEmpty() && resolving == null
+            } else false
+        }
+        if (shouldPump) pump()
+        return observations.discover()
+    }
     suspend fun close() {
         synchronized(gate) {
             if (currentState == LanDiscoveryState.New) { currentState = LanDiscoveryState.Closed; nativeStopped = true; stopped.complete(Unit) }
@@ -117,7 +140,7 @@ class AndroidLanDiscovery(private val native: ILanNsdOperations, private val nan
     }
     private fun pump() {
         val operation = synchronized(gate) {
-            if (currentState != LanDiscoveryState.Active || resolving != null || pending.isEmpty()) return
+            if (!resolutionEnabled || currentState != LanDiscoveryState.Active || resolving != null || pending.isEmpty()) return
             pending.entries.first().let { entry -> pending.remove(entry.key); entry.value.also { resolving = it } }
         }
         val result = object : NsdManager.ResolveListener {
