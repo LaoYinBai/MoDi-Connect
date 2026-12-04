@@ -7,13 +7,68 @@ namespace MoDi.Protocol.Adapter;
 internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provider, bool incoming)
 {
     internal const int MaximumMessage = 4096;
-    private const ulong ReceiveCredit = 8 * MaximumMessage;
-    private const string Purpose = "audio.primary";
+    internal const ulong ReceiveCredit = 8 * MaximumMessage;
+    private readonly byte _sendDirection = incoming ? (byte)1 : (byte)0;
     private readonly byte _receiveDirection = incoming ? (byte)0 : (byte)1;
+    private readonly byte _sendMask = incoming ? (byte)2 : (byte)1;
     private readonly byte _receiveMask = incoming ? (byte)1 : (byte)2;
     private readonly byte[] _provider = Encoding.UTF8.GetBytes(provider);
 
-    internal sealed record Proposal(ulong Request, uint Alias, byte[] OpenId, bool MatchesAudio);
+    internal byte SendMask => _sendMask;
+    internal byte ReceiveMask => _receiveMask;
+
+    internal sealed record Proposal(
+        ulong Request,
+        uint Alias,
+        byte[] OpenId,
+        string Service,
+        string Version,
+        string Purpose,
+        byte Directions,
+        ulong InitialCredit,
+        bool Valid);
+
+    internal byte[] Open(Guid business, string service, string version, string purpose, byte directions)
+    {
+        if (business == Guid.Empty || directions is 0 or > 3)
+            throw new ArgumentException("Invalid outgoing Channel parameters");
+        byte[] serviceBytes = EncodeIdentifier(service);
+        byte[] versionBytes = EncodeIdentifier(version);
+        byte[] purposeBytes = EncodeIdentifier(purpose);
+        ulong receiveCredit = (directions & _receiveMask) != 0 ? ReceiveCredit : 0UL;
+
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(business.ToByteArray(bigEndian: true));
+        WriteField(writer, serviceBytes);
+        WriteField(writer, versionBytes);
+        WriteField(writer, purposeBytes);
+        writer.Write(directions);
+        writer.Write((byte)1); // ReliableOrdered
+        writer.Write((uint)MaximumMessage);
+        writer.Write(0u);
+        writer.Write(receiveCredit);
+        writer.Write((byte)1);
+        WriteField(writer, _provider);
+        writer.Write(Guid.NewGuid().ToByteArray(bigEndian: true));
+        writer.Write(1UL);
+        writer.Write((ushort)0);
+        return io.Command(12, stream.ToArray());
+    }
+
+    internal byte[] Send(uint alias, Guid business, ReadOnlySpan<byte> payload)
+    {
+        if (alias == 0 || business == Guid.Empty)
+            throw new ArgumentException("Invalid Channel owner for Send");
+        if (payload.Length > MaximumMessage)
+            throw new ArgumentException("Message exceeds native Channel limit", nameof(payload));
+        byte[] body = new byte[28 + payload.Length];
+        WriteOwner(body, alias, business);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(20), 0u);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(24), checked((uint)payload.Length));
+        payload.CopyTo(body.AsSpan(28));
+        return io.Command(4, body);
+    }
 
     internal Proposal ReadProposal(byte[] output)
     {
@@ -47,13 +102,13 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
         if (properties != stream.Length - stream.Position)
             throw new InvalidDataException("Invalid incoming Channel properties");
 
-        return new(request, alias, open,
-            service == ProtocolHostCapabilities.AudioService && version == ProtocolHostCapabilities.AudioVersion &&
-            purpose == Purpose && directions == _receiveMask && delivery == 1 && maximum == MaximumMessage &&
-            ttl == 0 && initialCredit == 0 && matchesProvider && properties == 0);
+        bool validCredit = (directions & _sendMask) != 0 ? initialCredit <= ReceiveCredit : initialCredit == 0;
+        bool valid = directions is >= 1 and <= 3 && delivery == 1 && maximum == MaximumMessage &&
+            ttl == 0 && validCredit && matchesProvider && properties == 0;
+        return new(request, alias, open, service, version, purpose, directions, initialCredit, valid);
     }
 
-    internal byte[] Decide(Proposal proposal, Guid? business)
+    internal byte[] Decide(Proposal proposal, Guid? business, byte acceptedDirections = 0)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
@@ -62,17 +117,26 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
         writer.Write(proposal.OpenId);
         if (business is { } id)
         {
-            if (!proposal.MatchesAudio || id == Guid.Empty) throw new InvalidOperationException("Invalid audio Channel owner");
+            if (!proposal.Valid || id == Guid.Empty || acceptedDirections is 0 or > 3 ||
+                (proposal.Directions & acceptedDirections) != acceptedDirections)
+                throw new InvalidOperationException("Invalid Channel decision owner or directions");
+            bool acceptsReceive = (acceptedDirections & _receiveMask) != 0;
+            bool acceptsSend = (acceptedDirections & _sendMask) != 0;
+            ulong localCredit = acceptsReceive ? ReceiveCredit : 0UL;
+            ulong remoteCredit = acceptsSend ? proposal.InitialCredit : 0UL;
+            ulong credit0 = _receiveDirection == 0 ? localCredit : remoteCredit;
+            ulong credit1 = _receiveDirection == 1 ? localCredit : remoteCredit;
+
             writer.Write(id.ToByteArray(bigEndian: true));
             writer.Write((byte)1);
             writer.Write(Guid.NewGuid().ToByteArray(bigEndian: true));
             writer.Write(1UL);
-            writer.Write(_receiveMask);
+            writer.Write(acceptedDirections);
             writer.Write((byte)1);
             writer.Write(checked((ushort)_provider.Length));
             writer.Write(_provider);
-            writer.Write(_receiveDirection == 0 ? ReceiveCredit : 0UL);
-            writer.Write(_receiveDirection == 1 ? ReceiveCredit : 0UL);
+            writer.Write(credit0);
+            writer.Write(credit1);
             writer.Write((ushort)0);
         }
         else
@@ -109,6 +173,13 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
         return (BinaryPrimitives.ReadUInt32LittleEndian(body), body[4], BinaryPrimitives.ReadUInt16LittleEndian(body[5..]));
     }
 
+    internal (byte Scope, ulong Id, ushort Reason) ReadNotice(byte[] output)
+    {
+        var body = ReadOutput(10, output);
+        if (body.Length != 12) throw new InvalidDataException("Invalid Channel notice");
+        return (body[0], BinaryPrimitives.ReadUInt64LittleEndian(body[1..]), BinaryPrimitives.ReadUInt16LittleEndian(body[9..]));
+    }
+
     internal (uint Alias, ulong Revision, ChannelProperties Snapshot) ReadProperties(byte[] output)
     {
         var body = ReadOutput(11, output);
@@ -133,6 +204,22 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
     }
 
     private static readonly UTF8Encoding Utf8 = new(false, true);
+
+    private static byte[] EncodeIdentifier(string value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Any(char.IsControl))
+            throw new ArgumentException("Invalid Channel identifier");
+        byte[] bytes = Utf8.GetBytes(value);
+        if (bytes.Length is < 1 or > 128)
+            throw new ArgumentException("Invalid Channel identifier length");
+        return bytes;
+    }
+
+    private static void WriteField(BinaryWriter writer, byte[] bytes)
+    {
+        writer.Write(checked((ushort)bytes.Length));
+        writer.Write(bytes);
+    }
 
     private static string ReadIdentifier(BinaryReader reader)
     {

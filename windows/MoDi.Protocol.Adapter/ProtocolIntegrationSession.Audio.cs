@@ -12,29 +12,101 @@ namespace MoDi.Protocol.Adapter;
 internal sealed partial class ProtocolIntegrationSession
 {
     // Channel state is touched on the same serialized command path as native outputs.
-    private AudioReceiveLease? _audio;
     private readonly ProtocolHostAudioChannel _audioCommands;
+    private readonly Dictionary<uint, NativeChannelLease> _channelsByAlias = [];
+    private readonly List<NativeChannelLease> _waitingChannels = [];
+    private readonly List<ProtocolHostAudioChannel.Proposal> _pendingProposals = [];
+    private NativeChannelLease? _openingLease;
+
+    private readonly SemaphoreSlim _companionSendGate = new(1, 1);
+    private readonly Channel<ProtocolCompanionEvent> _companionEvents =
+        System.Threading.Channels.Channel.CreateBounded<ProtocolCompanionEvent>(64);
+    private readonly Guid _companionTxOwner = Guid.NewGuid();
+    private readonly Guid _companionRxOwner = Guid.NewGuid();
+    private NativeChannelLease? _companionTx;
+    private NativeChannelLease? _companionRx;
 
     public async Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
         CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken token)
     {
-        if (channel.Value != "audio/primary" || purpose.Value != ProtocolHostCapabilities.AudioReceive ||
-            direction != ChannelFlowDirection.ReceiveOnly)
-            throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_CHANNEL_HOST");
-
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _stop.Token);
         lifetime.CancelAfter(TimeSpan.FromSeconds(30));
-        var lease = new AudioReceiveLease(this, request, channel);
-        await _commands.WaitAsync(lifetime.Token).ConfigureAwait(false);
-        try
+
+        NativeChannelLease? lease = null;
+        for (int retry = 0; retry < 200; retry++)
         {
-            if (!IsCurrent(Binding) || request.Scope is not BusinessScope.PeerScope scope ||
-                scope.PeerId != Binding.ExpectedPeer || owner.Value == Guid.Empty || request.Id.Value == Guid.Empty)
-                throw new InvalidOperationException("Audio Channel has no current authorization");
-            if (_audio is not null) throw new InvalidOperationException("An audio Channel is already bound");
-            _audio = lease;
+            await _commands.WaitAsync(lifetime.Token).ConfigureAwait(false);
+            try
+            {
+                if (!IsCurrent(Binding) || request.Scope is not BusinessScope.PeerScope scope ||
+                    scope.PeerId != Binding.ExpectedPeer || owner.Value == Guid.Empty || request.Id.Value == Guid.Empty)
+                    throw new InvalidOperationException("Channel has no current authorization");
+
+                var spec = ProtocolHostCapabilities.ResolveWireChannel(
+                    purpose, channel, direction, _incoming, _localCapabilities, _state.PeerCapabilities);
+
+                if (HasConflictingChannel(channel, request.Id))
+                    throw new InvalidOperationException("Business Channel is already bound");
+
+                lease ??= new NativeChannelLease(this, request.Id, request.Generation, channel, direction,
+                    spec.Service, spec.Version, spec.Purpose, spec.Directions, isCompanion: false);
+
+                if (spec.Proposes)
+                {
+                    _openingLease = lease;
+                    try
+                    {
+                        bool accepted = await DriveAsync(
+                            _audioCommands.Open(request.Id.Value, spec.Service, spec.Version, spec.Purpose, spec.Directions),
+                            lifetime.Token, yieldOnBackpressure: true).ConfigureAwait(false);
+                        if (!accepted)
+                        {
+                            if (_openingLease == lease) _openingLease = null;
+                            goto YieldOpen;
+                        }
+                    }
+                    catch
+                    {
+                        if (_openingLease == lease) _openingLease = null;
+                        if (lease.Alias != 0) _channelsByAlias.Remove(lease.Alias);
+                        throw;
+                    }
+                }
+                else if (TryTakePendingProposal(spec.Service, spec.Version, spec.Purpose, spec.Directions) is { } proposal)
+                {
+                    lease.Alias = proposal.Alias;
+                    _channelsByAlias[proposal.Alias] = lease;
+                    try
+                    {
+                        bool accepted = await DriveAsync(
+                            _audioCommands.Decide(proposal, lease.OwnerId.Value, spec.Directions),
+                            lifetime.Token, yieldOnBackpressure: true).ConfigureAwait(false);
+                        if (!accepted)
+                        {
+                            _channelsByAlias.Remove(proposal.Alias);
+                            lease.Alias = 0;
+                            _pendingProposals.Insert(0, proposal);
+                            goto YieldOpen;
+                        }
+                    }
+                    catch
+                    {
+                        _channelsByAlias.Remove(proposal.Alias);
+                        throw;
+                    }
+                }
+                else
+                {
+                    _waitingChannels.Add(lease);
+                }
+                break;
+            }
+            finally { _commands.Release(); }
+        YieldOpen:
+            await Task.Delay(5, lifetime.Token).ConfigureAwait(false);
         }
-        finally { _commands.Release(); }
+        if (lease is null || (lease.Alias == 0 && !_waitingChannels.Contains(lease) && !lease.Ready.Task.IsCompleted))
+            throw new IOException("Native Channel open backpressure did not clear");
 
         try
         {
@@ -48,59 +120,258 @@ internal sealed partial class ProtocolIntegrationSession
         }
     }
 
+    public async IAsyncEnumerable<ProtocolCompanionEvent> ReceiveEventsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        RequireCompanionNegotiated();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
+        await foreach (var item in _companionEvents.Reader.ReadAllAsync(linked.Token).ConfigureAwait(false))
+            yield return item;
+    }
+
+    public Task SendRequestAsync(ProtocolCompanionRequest request, CancellationToken cancellationToken) =>
+        SendCompanionPayloadAsync(ProtocolHostCompanionCodec.EncodeRequest(Binding, request), cancellationToken);
+
+    public Task SendDecisionAsync(ProtocolCompanionDecision decision, CancellationToken cancellationToken) =>
+        SendCompanionPayloadAsync(ProtocolHostCompanionCodec.EncodeDecision(Binding, decision), cancellationToken);
+
+    private async Task SendCompanionPayloadAsync(byte[] payload, CancellationToken cancellationToken)
+    {
+        RequireCompanionNegotiated();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
+        await _companionSendGate.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            var lane = await EnsureCompanionTxAsync(linked.Token).ConfigureAwait(false);
+            await lane.SendAsync(payload, linked.Token).ConfigureAwait(false);
+        }
+        finally { _companionSendGate.Release(); }
+    }
+
+    private void RequireCompanionNegotiated()
+    {
+        var snapshot = GetSnapshot();
+        if (snapshot.Phase != ProtocolSessionPhase.Authenticated || !_localCapabilitiesPublished ||
+            !snapshot.PeerCapabilities.Any(item =>
+                item.CapabilityId.Value == ProtocolHostCapabilities.CompanionService &&
+                item.ContractVersion == ProtocolHostCapabilities.CompanionVersion))
+            throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_COMPANION_NEGOTIATION");
+    }
+
+    private async Task<NativeChannelLease> EnsureCompanionTxAsync(CancellationToken token)
+    {
+        if (_companionTx is { Closing: false, Accepted: true } existing) return existing;
+
+        using var openTimeout = CancellationTokenSource.CreateLinkedTokenSource(token, _stop.Token);
+        openTimeout.CancelAfter(TimeSpan.FromSeconds(30));
+
+        NativeChannelLease? lease = null;
+        for (int retry = 0; retry < 200; retry++)
+        {
+            await _commands.WaitAsync(openTimeout.Token).ConfigureAwait(false);
+            try
+            {
+                RequireCompanionNegotiated();
+                if (_companionTx is { Closing: false } active)
+                {
+                    lease = active;
+                    break;
+                }
+                var created = new NativeChannelLease(this, new(_companionTxOwner), ExecutionGeneration.From(1),
+                    ChannelId.Parse("companion/control"), ChannelFlowDirection.SendOnly,
+                    ProtocolHostCapabilities.CompanionService, ProtocolHostCapabilities.CompanionVersion,
+                    ProtocolHostCapabilities.CompanionPurpose, _audioCommands.SendMask, isCompanion: true);
+                _companionTx = created;
+                _openingLease = created;
+                try
+                {
+                    bool accepted = await DriveAsync(_audioCommands.Open(_companionTxOwner,
+                        ProtocolHostCapabilities.CompanionService, ProtocolHostCapabilities.CompanionVersion,
+                        ProtocolHostCapabilities.CompanionPurpose, _audioCommands.SendMask),
+                        openTimeout.Token, yieldOnBackpressure: true).ConfigureAwait(false);
+                    if (!accepted)
+                    {
+                        if (_openingLease == created) _openingLease = null;
+                        if (_companionTx == created) _companionTx = null;
+                        goto YieldCompanionOpen;
+                    }
+                    lease = created;
+                    break;
+                }
+                catch
+                {
+                    if (_openingLease == created) _openingLease = null;
+                    if (_companionTx == created) _companionTx = null;
+                    if (created.Alias != 0) _channelsByAlias.Remove(created.Alias);
+                    throw;
+                }
+            }
+            finally { _commands.Release(); }
+        YieldCompanionOpen:
+            await Task.Delay(5, openTimeout.Token).ConfigureAwait(false);
+        }
+        if (lease is null) throw new IOException("Native companion Channel open backpressure did not clear");
+
+        await lease.Ready.Task.WaitAsync(openTimeout.Token).ConfigureAwait(false);
+        return lease;
+    }
+
+    private bool HasConflictingChannel(ChannelId channel, BusinessInstanceId ownerId) =>
+        _waitingChannels.Any(item => !item.Closing && (item.ChannelId == channel || (item.OwnerId == ownerId && item.ChannelId == channel))) ||
+        _channelsByAlias.Values.Any(item => !item.IsCompanion && !item.Closing && item.ChannelId == channel);
+
+    private ProtocolHostAudioChannel.Proposal? TryTakePendingProposal(string service, string version, string purpose, byte directions)
+    {
+        int index = _pendingProposals.FindIndex(item =>
+            item.Service == service && item.Version == version && item.Purpose == purpose && item.Directions == directions);
+        if (index < 0) return null;
+        var matched = _pendingProposals[index];
+        _pendingProposals.RemoveAt(index);
+        return matched;
+    }
+
+    private bool CanBufferProposal(ProtocolHostAudioChannel.Proposal proposal)
+    {
+        if (!proposal.Valid || _closing || _pendingProposals.Count >= 16 || _binding is not { } bound || !IsCurrent(bound))
+            return false;
+        if (proposal.Service == ProtocolHostCapabilities.AudioService)
+            return proposal.Version == ProtocolHostCapabilities.AudioVersion &&
+                   proposal.Purpose == "audio.primary" &&
+                   proposal.Directions == _audioCommands.ReceiveMask &&
+                   _localCapabilities.Any(item => item.CapabilityId.Value == ProtocolHostCapabilities.AudioReceive &&
+                                                  item.ContractVersion == ProtocolHostCapabilities.AudioVersion);
+        return _localCapabilities.Any(item => item.CapabilityId.Value == proposal.Service && item.ContractVersion == proposal.Version);
+    }
+
     internal ProtocolHostReceipt? ObserveChannel(ushort opcode, byte[] output)
     {
-        var lease = _audio;
         switch (opcode)
         {
             case 5:
+            {
                 var proposal = _audioCommands.ReadProposal(output);
-                if (lease is not null && lease.Alias == 0 && !lease.Closing &&
-                    proposal.MatchesAudio && IsCurrent(Binding))
+                if (!proposal.Valid || _binding is not { } bound || !IsCurrent(bound))
+                    return new(_audioCommands.Decide(proposal, null));
+
+                if (proposal.Service == ProtocolHostCapabilities.CompanionService &&
+                    proposal.Version == ProtocolHostCapabilities.CompanionVersion &&
+                    proposal.Purpose == ProtocolHostCapabilities.CompanionPurpose &&
+                    proposal.Directions == _audioCommands.ReceiveMask &&
+                    _localCapabilitiesPublished && _companionRx is null)
                 {
-                    lease.Alias = proposal.Alias;
-                    return new(_audioCommands.Decide(proposal, lease.OwnerId.Value));
+                    var rx = new NativeChannelLease(this, new(_companionRxOwner), ExecutionGeneration.From(1),
+                        ChannelId.Parse("companion/control"), ChannelFlowDirection.ReceiveOnly,
+                        proposal.Service, proposal.Version, proposal.Purpose, proposal.Directions, isCompanion: true)
+                    {
+                        Alias = proposal.Alias,
+                    };
+                    _companionRx = rx;
+                    _channelsByAlias[proposal.Alias] = rx;
+                    return new(_audioCommands.Decide(proposal, _companionRxOwner, proposal.Directions));
+                }
+
+                int waitingIndex = _waitingChannels.FindIndex(item =>
+                    !item.Closing && item.Alias == 0 &&
+                    item.WireService == proposal.Service && item.WireVersion == proposal.Version &&
+                    item.WirePurpose == proposal.Purpose && item.WireDirections == proposal.Directions);
+                if (waitingIndex >= 0)
+                {
+                    var waiting = _waitingChannels[waitingIndex];
+                    _waitingChannels.RemoveAt(waitingIndex);
+                    waiting.Alias = proposal.Alias;
+                    _channelsByAlias[proposal.Alias] = waiting;
+                    return new(_audioCommands.Decide(proposal, waiting.OwnerId.Value, waiting.WireDirections));
+                }
+
+                if (CanBufferProposal(proposal))
+                {
+                    _pendingProposals.Add(proposal);
+                    return null;
                 }
                 return new(_audioCommands.Decide(proposal, null));
+            }
             case 6:
+            {
                 var messageBody = _audioCommands.ReadOutput(6, output);
-                if (lease is null || messageBody.Length < 12 ||
-                    BinaryPrimitives.ReadUInt32LittleEndian(messageBody[8..]) != lease.Alias)
-                    throw new InvalidDataException("Unowned native audio message");
+                if (messageBody.Length < 12)
+                    throw new InvalidDataException("Truncated native Channel message");
+                uint alias = BinaryPrimitives.ReadUInt32LittleEndian(messageBody[8..]);
+                if (!_channelsByAlias.TryGetValue(alias, out var lease))
+                    throw new InvalidDataException("Unowned native Channel message");
                 lease.MessageOwner ??= _audioCommands.MessageOwner(output, lease.Alias, lease.OwnerId.Value);
                 var delivery = lease.MessageOwner.Read(output);
                 if (lease.Closing) return new(lease.MessageOwner.Release(delivery));
+
+                if (lease.IsCompanion)
+                {
+                    var decoded = ProtocolHostCompanionCodec.Decode(Binding, delivery.Message.Payload.Span);
+                    if (!_companionEvents.Writer.TryWrite(decoded))
+                        throw new InvalidDataException("Native companion event budget exceeded");
+                    return new(lease.MessageOwner.Release(delivery));
+                }
+
                 lease.Deliveries.Add(delivery.Lease, delivery);
                 if (!lease.Messages.Writer.TryWrite(delivery))
-                    throw new InvalidDataException("Native audio message budget exceeded");
+                    throw new InvalidDataException("Native Channel message budget exceeded");
                 break;
+            }
             case 8:
+            {
                 var (alias, phase, reason) = _audioCommands.ReadPhase(output);
-                if (lease is null || lease.Alias != alias) break;
-                if (phase == 3 && !lease.Closing) lease.Ready.TrySetResult();
-                if (phase is 4 or 5 or 6)
+                if (phase == 1 && _openingLease is { Alias: 0 } opening)
+                {
+                    opening.Alias = alias;
+                    _channelsByAlias[alias] = opening;
+                    _openingLease = null;
+                    break;
+                }
+                if (!_channelsByAlias.TryGetValue(alias, out var lease)) break;
+                if (phase == 3)
+                {
+                    lease.Accepted = true;
+                    if (lease.Closing) return new(_audioCommands.Close(alias, lease.OwnerId.Value));
+                    lease.Ready.TrySetResult();
+                }
+                else if (phase is 4 or 5 or 6)
                 {
                     lease.Closing = true;
                     lease.RemoteClosing = true;
                     lease.Messages.Writer.TryComplete();
                     lease.Properties.Writer.TryComplete();
-                    lease.Ready.TrySetException(new IOException($"Native audio Channel ended with reason {reason}"));
+                    lease.Ready.TrySetException(new IOException($"Native Channel ended with reason {reason}"));
                     if (phase is 4 or 6)
                     {
                         lease.Closed.TrySetResult();
-                        if (lease.Deliveries.Count == 0) _audio = null;
+                        if (lease.Deliveries.Count == 0) RemoveChannelReference(lease);
                     }
                 }
                 break;
+            }
+            case 10:
+            {
+                var (scope, id, reason) = _audioCommands.ReadNotice(output);
+                if (scope != 2) break;
+                var error = new IOException($"Native Channel failed with reason {reason}");
+                if (_openingLease is { } opening && (opening.Alias == 0 || opening.Alias == id))
+                {
+                    _openingLease = null;
+                    FailChannel(opening, error);
+                    break;
+                }
+                if (id <= uint.MaxValue && _channelsByAlias.TryGetValue((uint)id, out var failed))
+                    FailChannel(failed, error);
+                break;
+            }
             case 11:
+            {
                 var (source, revision, properties) = _audioCommands.ReadProperties(output);
-                if (lease is not null && lease.Alias == source && !lease.Closing)
+                if (_channelsByAlias.TryGetValue(source, out var lease) && !lease.Closing)
                 {
                     if (revision <= lease.PropertiesRevision) throw new InvalidDataException("Stale Channel properties");
                     lease.PropertiesRevision = revision;
                     lease.Properties.Writer.TryWrite(properties);
                 }
                 break;
+            }
             case 12:
                 _audioCommands.ReadOutput(12, output);
                 break;
@@ -108,68 +379,199 @@ internal sealed partial class ProtocolIntegrationSession
         return null;
     }
 
-    internal ProtocolHostReceipt? ReleaseClosingAudioMessage()
+    private void FailChannel(NativeChannelLease lease, Exception error)
     {
-        if (_audio is not { Closing: true } lease || lease.Deliveries.Count == 0) return null;
-        var delivery = lease.Deliveries.Values.First();
-        return ReleaseAudioMessage(lease, delivery);
+        lease.Closing = true;
+        lease.Messages.Writer.TryComplete();
+        lease.Properties.Writer.TryComplete();
+        lease.Ready.TrySetException(error);
+        lease.Closed.TrySetException(error);
+        if (lease.Deliveries.Count == 0) RemoveChannelReference(lease);
     }
 
-    private ProtocolHostReceipt ReleaseAudioMessage(AudioReceiveLease lease, ProtocolHostMessage.Delivery delivery) =>
+    private void RemoveChannelReference(NativeChannelLease lease)
+    {
+        if (lease.Alias != 0 && _channelsByAlias.TryGetValue(lease.Alias, out var current) && ReferenceEquals(current, lease))
+            _channelsByAlias.Remove(lease.Alias);
+        if (ReferenceEquals(_companionTx, lease)) _companionTx = null;
+        if (ReferenceEquals(_companionRx, lease)) _companionRx = null;
+    }
+
+    internal ProtocolHostReceipt? ReleaseClosingChannelMessage()
+    {
+        foreach (var lease in _channelsByAlias.Values)
+        {
+            if (!lease.Closing || lease.Deliveries.Count == 0) continue;
+            var delivery = lease.Deliveries.Values.First();
+            return ReleaseChannelMessage(lease, delivery);
+        }
+        return null;
+    }
+
+    private ProtocolHostReceipt ReleaseChannelMessage(NativeChannelLease lease, ProtocolHostMessage.Delivery delivery) =>
         new(delivery.Owner.Release(delivery), () =>
         {
             lease.Deliveries.Remove(delivery.Lease);
-            if (lease.Closed.Task.IsCompletedSuccessfully && lease.Deliveries.Count == 0 && ReferenceEquals(_audio, lease))
-                _audio = null;
+            if (lease.Closed.Task.IsCompleted && lease.Deliveries.Count == 0)
+                RemoveChannelReference(lease);
         });
 
-    private async Task ReleaseAudioAsync(AudioReceiveLease lease)
-    {
-        await _commands.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!ReferenceEquals(_audio, lease)) return;
-            lease.Closing = true;
-            lease.Messages.Writer.TryComplete();
-            lease.Properties.Writer.TryComplete();
-            if (_closing || _failure is not null) return;
-            if (lease.Alias == 0)
-            {
-                _audio = null;
-                return;
-            }
-            await DriveAsync(lease.Closed.Task.IsCompleted || lease.RemoteClosing
-                ? [] : _audioCommands.Close(lease.Alias, lease.OwnerId.Value), default).ConfigureAwait(false);
-        }
-        finally { _commands.Release(); }
-        await lease.Closed.Task.WaitAsync(TimeSpan.FromSeconds(30), _stop.Token).ConfigureAwait(false);
-    }
-
-    private async Task ReceiveAudioMessageAsync(AudioReceiveLease lease, ProtocolHostMessage.Delivery delivery, CancellationToken token)
+    private async Task<bool> SendChannelAsync(NativeChannelLease lease, ReadOnlyMemory<byte> payload, CancellationToken token)
     {
         await _commands.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (_closing || lease.Closing || !ReferenceEquals(_audio, lease))
-                throw new IOException("Audio Channel has closed");
-            var release = ReleaseAudioMessage(lease, delivery);
-            await DriveAsync(release.Command, _stop.Token).ConfigureAwait(false);
-            release.Accepted?.Invoke();
+            RequireActiveChannel(lease);
+            return await DriveAsync(_audioCommands.Send(lease.Alias, lease.OwnerId.Value, payload.Span),
+                token, yieldOnBackpressure: true).ConfigureAwait(false);
         }
         finally { _commands.Release(); }
     }
 
-    private sealed class AudioReceiveLease(ProtocolIntegrationSession session, BusinessInstanceRequest request, ChannelId channel)
+    private void RequireActiveChannel(NativeChannelLease lease)
+    {
+        if (_closing || lease.Closing || !lease.Accepted || lease.Alias == 0 ||
+            !_channelsByAlias.TryGetValue(lease.Alias, out var active) || !ReferenceEquals(active, lease) ||
+            !IsCurrent(Binding))
+            throw new IOException("Channel has closed");
+    }
+
+    private async Task ReleaseChannelAsync(NativeChannelLease lease)
+    {
+        bool waitClose = false;
+        for (int retry = 0; retry < 200; retry++)
+        {
+            await _commands.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                lease.Closing = true;
+                lease.Messages.Writer.TryComplete();
+                lease.Properties.Writer.TryComplete();
+                _waitingChannels.Remove(lease);
+                if (ReferenceEquals(_openingLease, lease)) _openingLease = null;
+                if (_closing || _failure is not null || lease.Alias == 0 ||
+                    !_channelsByAlias.TryGetValue(lease.Alias, out var current) || !ReferenceEquals(current, lease))
+                {
+                    RemoveChannelReference(lease);
+                    return;
+                }
+                waitClose = true;
+                if (lease.Closed.Task.IsCompleted || lease.RemoteClosing || !lease.Accepted)
+                {
+                    await DriveAsync([], default).ConfigureAwait(false);
+                    break;
+                }
+                try
+                {
+                    if (await DriveAsync(_audioCommands.Close(lease.Alias, lease.OwnerId.Value), default, yieldOnBackpressure: true).ConfigureAwait(false))
+                        break;
+                }
+                catch (ProtocolException error) when (error.Status == NativeStatus.WrongState)
+                {
+                    await DriveAsync([], default).ConfigureAwait(false);
+                    break;
+                }
+            }
+            finally { _commands.Release(); }
+            await Task.Delay(5).ConfigureAwait(false);
+        }
+        if (waitClose)
+            await lease.Closed.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+    }
+
+    private async Task ReceiveChannelMessageAsync(NativeChannelLease lease, ProtocolHostMessage.Delivery delivery, CancellationToken token)
+    {
+        for (int retry = 0; retry < 200; retry++)
+        {
+            await _commands.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (_closing || lease.Closing || !_channelsByAlias.TryGetValue(lease.Alias, out var current) || !ReferenceEquals(current, lease))
+                    throw new IOException("Channel has closed");
+                var release = ReleaseChannelMessage(lease, delivery);
+                if (await DriveAsync(release.Command, _stop.Token, yieldOnBackpressure: true).ConfigureAwait(false))
+                {
+                    release.Accepted?.Invoke();
+                    return;
+                }
+            }
+            finally { _commands.Release(); }
+            await Task.Delay(5, token).ConfigureAwait(false);
+        }
+        throw new IOException("Native Channel message release backpressure did not clear");
+    }
+
+    private async Task CloseAllChannelsBeforeStopAsync()
+    {
+        if (_openingLease is { } opening)
+        {
+            _openingLease = null;
+            opening.Closing = true;
+            opening.Ready.TrySetCanceled();
+            opening.Closed.TrySetResult();
+        }
+        foreach (var waiting in _waitingChannels)
+        {
+            waiting.Closing = true;
+            waiting.Messages.Writer.TryComplete();
+            waiting.Properties.Writer.TryComplete();
+            waiting.Ready.TrySetCanceled();
+            waiting.Closed.TrySetResult();
+        }
+        _waitingChannels.Clear();
+
+        foreach (var lease in _channelsByAlias.Values)
+        {
+            lease.Closing = true;
+            lease.Messages.Writer.TryComplete();
+            lease.Properties.Writer.TryComplete();
+            lease.Ready.TrySetCanceled();
+        }
+
+        if (_pendingProposals.Count > 0)
+        {
+            var pending = _pendingProposals.ToArray();
+            _pendingProposals.Clear();
+            foreach (var proposal in pending)
+                await DriveAsync(_audioCommands.Decide(proposal, null), default).ConfigureAwait(false);
+        }
+    }
+
+    private void ClearAllChannelsAfterStop()
+    {
+        foreach (var lease in _channelsByAlias.Values)
+            lease.Closed.TrySetResult();
+        _channelsByAlias.Clear();
+        _companionTx = null;
+        _companionRx = null;
+    }
+
+    private sealed class NativeChannelLease(
+        ProtocolIntegrationSession session,
+        BusinessInstanceId ownerId,
+        ExecutionGeneration generation,
+        ChannelId channel,
+        ChannelFlowDirection direction,
+        string wireService,
+        string wireVersion,
+        string wirePurpose,
+        byte wireDirections,
+        bool isCompanion)
         : IChannelMessageLease
     {
         private readonly object _releaseGate = new();
         private Task? _release;
-        public BusinessInstanceId OwnerId => request.Id;
+        public BusinessInstanceId OwnerId => ownerId;
         public SessionId SessionId => session.Binding.SessionId;
         public ChannelId ChannelId => channel;
-        public ExecutionGeneration Generation => request.Generation;
+        public ExecutionGeneration Generation => generation;
+        internal string WireService => wireService;
+        internal string WireVersion => wireVersion;
+        internal string WirePurpose => wirePurpose;
+        internal byte WireDirections => wireDirections;
+        internal bool IsCompanion => isCompanion;
         internal uint Alias;
-        internal bool Closing, RemoteClosing;
+        internal bool Accepted, Closing, RemoteClosing;
         internal ulong PropertiesRevision;
         internal ProtocolHostMessage? MessageOwner;
         internal readonly Dictionary<ulong, ProtocolHostMessage.Delivery> Deliveries = [];
@@ -179,20 +581,31 @@ internal sealed partial class ProtocolIntegrationSession
         internal readonly Channel<ChannelProperties> Properties = System.Threading.Channels.Channel.CreateBounded<ChannelProperties>(
             new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
 
-        public Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken token) =>
-            Task.FromException(new InvalidOperationException("Receive-only Channel"));
+        public async Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken token)
+        {
+            if (direction == ChannelFlowDirection.ReceiveOnly)
+                throw new InvalidOperationException("Receive-only Channel");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            while (!await session.SendChannelAsync(this, payload, timeout.Token).ConfigureAwait(false))
+                await Task.Delay(10, timeout.Token).ConfigureAwait(false);
+        }
 
         public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveAsync([EnumeratorCancellation] CancellationToken token)
         {
+            if (direction == ChannelFlowDirection.SendOnly)
+                throw new InvalidOperationException("Send-only Channel");
             await foreach (var message in ReceiveMessagesAsync(token).ConfigureAwait(false))
                 yield return message.Payload;
         }
 
         public async IAsyncEnumerable<ChannelMessage> ReceiveMessagesAsync([EnumeratorCancellation] CancellationToken token)
         {
+            if (direction == ChannelFlowDirection.SendOnly)
+                throw new InvalidOperationException("Send-only Channel");
             await foreach (var delivery in Messages.Reader.ReadAllAsync(token).ConfigureAwait(false))
             {
-                await session.ReceiveAudioMessageAsync(this, delivery, token).ConfigureAwait(false);
+                await session.ReceiveChannelMessageAsync(this, delivery, token).ConfigureAwait(false);
                 yield return delivery.Message;
             }
         }
@@ -200,7 +613,7 @@ internal sealed partial class ProtocolIntegrationSession
         public Task UpdateLocalPropertiesAsync(ChannelProperties properties, CancellationToken token) =>
             session.SubmitAsync(() =>
             {
-                if (Closing || !ReferenceEquals(session._audio, this)) throw new IOException("Audio Channel has closed");
+                session.RequireActiveChannel(this);
                 return session._audioCommands.UpdateProperties(Alias, OwnerId.Value, properties);
             }, token);
 
@@ -210,7 +623,7 @@ internal sealed partial class ProtocolIntegrationSession
         public Task ReleaseAsync(CancellationToken token)
         {
             lock (_releaseGate)
-                return (_release ??= session.ReleaseAudioAsync(this)).WaitAsync(token);
+                return (_release ??= session.ReleaseChannelAsync(this)).WaitAsync(token);
         }
     }
 }

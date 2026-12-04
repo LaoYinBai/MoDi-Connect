@@ -160,9 +160,14 @@ public sealed partial class ApprovedProtocolPlugin
                 if (opcode == 3) return Task.FromResult<ProtocolHostReceipt?>(flow.Complete(output, at));
                 if (opcode is 5 or 6 or 8 or 11 or 12)
                     return Task.FromResult(session!.ObserveChannel(opcode, output));
+                if (opcode == 10)
+                {
+                    state.Observe(output, at);
+                    return Task.FromResult(session!.ObserveChannel(opcode, output));
+                }
                 state.Observe(output, at);
                 return Task.FromResult<ProtocolHostReceipt?>(null);
-            }, beforePoll: () => state.MaintainAuthority(io, now()) ?? session?.ReleaseClosingAudioMessage(), qrPairing: qr);
+            }, beforePoll: () => state.MaintainAuthority(io, now()) ?? session?.ReleaseClosingChannelMessage(), qrPairing: qr);
         session = new ProtocolIntegrationSession(native, io, driver, state, handoff, reader, now, binding.Incoming,
             usage.Descriptor.Id.Value, UnregisterIntegrationSession);
         try

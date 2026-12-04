@@ -163,10 +163,10 @@ internal class NativeAdmission(
             val audioCommands = NativeAudioChannel(io, instance, usage.descriptor.id.value, binding.incoming)
             lateinit var active: NativeIntegrationSession
             val driver = ProtocolHostDriver(io, signer, native::tryPoll, { command, at -> native.drive(command, at, 32).status }, now,
-                beforePoll = { state.maintainAuthority(io, now()) }, qrPairing = qr) { opcode, output, at ->
+                beforePoll = { state.maintainAuthority(io, now()) ?: active.releaseClosingChannelMessage() }, qrPairing = qr) { opcode, output, at ->
                 when (opcode) {
                     3 -> flow.complete(output, at)
-                    5, 8, 11, 12 -> active.observeChannel(opcode, output)
+                    5, 6, 8, 11, 12 -> active.observeChannel(opcode, output)
                     10 -> {
                         state.observe(output, at)
                         active.observeChannel(opcode, output)

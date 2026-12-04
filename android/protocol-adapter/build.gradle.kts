@@ -168,6 +168,8 @@ providers.gradleProperty("modiProtocolCandidateRoot").orNull?.let { path ->
     dependencies.add("testImplementation", project(":core-peers"))
     dependencies.add("testImplementation", project(":core-sessions"))
     dependencies.add("testImplementation", project(":core-state"))
+    dependencies.add("testImplementation", project(":audio-plugin"))
+    dependencies.add("testImplementation", files(rootProject.file("app/libs/concentus-1.0.1.jar")))
     kotlin.sourceSets.test { kotlin.srcDir("src/candidateTest/kotlin") }
     tasks.named<Test>("test") {
         dependsOn(checkCandidate)

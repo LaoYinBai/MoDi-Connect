@@ -8,7 +8,8 @@ using MoDi.App.Contracts.Protocols;
 namespace MoDi.Protocol.Adapter;
 
 /// <summary>Keeps one native owner and record reader across the provisional and bound usages.</summary>
-internal sealed partial class ProtocolIntegrationSession : IProtocolSessionLease, IProtocolAuthorizationStatus, IProtocolLocalCapabilities
+internal sealed partial class ProtocolIntegrationSession
+    : IProtocolSessionLease, IProtocolAuthorizationStatus, IProtocolLocalCapabilities, IProtocolCompanionSession
 {
     private readonly ProtocolSession _native;
     private readonly ProtocolHostIo _io;
@@ -24,6 +25,8 @@ internal sealed partial class ProtocolIntegrationSession : IProtocolSessionLease
     private readonly Action<ProtocolIntegrationSession> _unregister;
     private readonly bool _incoming;
     private ulong _capabilitiesRevision;
+    private IReadOnlyList<ProvidedService> _localCapabilities = [];
+    private bool _localCapabilitiesPublished;
     private volatile ProtocolSessionBinding? _binding;
     private byte[]? _prefetched;
     private Task? _receiver, _close;
@@ -78,13 +81,14 @@ internal sealed partial class ProtocolIntegrationSession : IProtocolSessionLease
         {
             await using var records = new RecordCursor(_reader, bound.ReceiveAsync, _stop.Token, provisional: false);
             if (Interlocked.Exchange(ref _prefetched, null) is { } prefetched)
-                await SubmitAsync(() => _io.Receive(prefetched), _stop.Token).ConfigureAwait(false);
+                await ReceiveRecordAsync(prefetched, provisional: false, _stop.Token).ConfigureAwait(false);
             await ReceiveAsync(records, provisional: false, _stop.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
         catch (Exception error)
         {
             _failure = new(PluginFailureCode.Unavailable, "protocol-receive:" + error.GetType().Name);
+            _companionEvents.Writer.TryComplete(error);
         }
     }
 
@@ -112,8 +116,45 @@ internal sealed partial class ProtocolIntegrationSession : IProtocolSessionLease
                 await wake.CancelAsync().ConfigureAwait(false);
             }
             var record = await records.TakeAsync().ConfigureAwait(false);
-            await SubmitAsync(() => _io.Receive(record), token).ConfigureAwait(false);
+            await ReceiveRecordAsync(record, provisional, token).ConfigureAwait(false);
         }
+    }
+
+    private async Task ReceiveRecordAsync(byte[] record, bool provisional, CancellationToken token)
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            await _commands.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (_closing) throw new OperationCanceledException("Native session is closing");
+                byte[] cmd = _io.Receive(record);
+                var result = await _native.DriveAsync(cmd, _now(), 32, token).ConfigureAwait(false);
+                if (result.Status == NativeStatus.WrongState && !provisional && _state.Phase == ProtocolSessionPhase.Authenticated)
+                {
+                    await DriveAsync([], token).ConfigureAwait(false);
+                    return;
+                }
+                if (result.Status == NativeStatus.Backpressure)
+                {
+                    await DriveAsync([], token).ConfigureAwait(false);
+                }
+                else if (result.Status != NativeStatus.Ok)
+                {
+                    throw new ProtocolException(result.Status);
+                }
+                else
+                {
+                    await _driver.DrainAsync(64, token).ConfigureAwait(false);
+                    if (_native.GetSnapshot().WorkRemaining)
+                        await DriveAsync([], token).ConfigureAwait(false);
+                    return;
+                }
+            }
+            finally { _commands.Release(); }
+            await Task.Delay(5, token).ConfigureAwait(false);
+        }
+        throw new IOException("Native protocol receive backpressure did not clear");
     }
 
     internal sealed class RecordCursor : IAsyncDisposable
@@ -166,17 +207,25 @@ internal sealed partial class ProtocolIntegrationSession : IProtocolSessionLease
 
     private async Task SubmitAsync(Func<byte[]> build, CancellationToken token)
     {
-        await _commands.WaitAsync(token).ConfigureAwait(false);
-        try
+        for (int retry = 0; retry < 200; retry++)
         {
-            if (_closing) throw new OperationCanceledException("Native session is closing");
-            await DriveAsync(build(), token).ConfigureAwait(false);
+            await _commands.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (_closing) throw new OperationCanceledException("Native session is closing");
+                if (await DriveAsync(build(), token, yieldOnBackpressure: true).ConfigureAwait(false))
+                    return;
+            }
+            finally { _commands.Release(); }
+            await Task.Delay(5, token).ConfigureAwait(false);
         }
-        finally { _commands.Release(); }
+        throw new IOException("Native protocol command backpressure did not clear");
     }
 
-    private async Task DriveAsync(byte[] command, CancellationToken token)
+    private async Task<bool> DriveAsync(byte[] input, CancellationToken token, bool yieldOnBackpressure = false)
     {
+        byte[] command = input;
+        bool flushedBackpressure = false;
         for (int attempt = 0; attempt < 64; attempt++)
         {
             token.ThrowIfCancellationRequested();
@@ -184,7 +233,20 @@ internal sealed partial class ProtocolIntegrationSession : IProtocolSessionLease
             if (result.Status is not (NativeStatus.Ok or NativeStatus.Backpressure))
                 throw new ProtocolException(result.Status);
             bool more = await _driver.DrainAsync(64, token).ConfigureAwait(false);
-            if (result.Status == NativeStatus.Ok && !more && !_native.GetSnapshot().WorkRemaining) return;
+            if (result.Status == NativeStatus.Ok && !more && !_native.GetSnapshot().WorkRemaining) return true;
+            if (result.Status == NativeStatus.Backpressure && command.Length > 0)
+            {
+                if (!flushedBackpressure)
+                {
+                    flushedBackpressure = true;
+                    var flush = await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, _now(), 32, token).ConfigureAwait(false);
+                    if (flush.Status is not (NativeStatus.Ok or NativeStatus.Backpressure))
+                        throw new ProtocolException(flush.Status);
+                    await _driver.DrainAsync(64, token).ConfigureAwait(false);
+                    continue;
+                }
+                if (yieldOnBackpressure) return false;
+            }
             if (result.Status == NativeStatus.Ok) command = [];
         }
         throw new IOException("Native protocol work could not be drained");
@@ -221,13 +283,32 @@ internal sealed partial class ProtocolIntegrationSession : IProtocolSessionLease
 
     public ProtocolSessionBinding Binding => _binding ?? throw new InvalidOperationException("Session usage has not been bound");
 
-    public Task UpdateLocalCapabilitiesAsync(IReadOnlyList<ProvidedService> capabilities, CancellationToken token) =>
-        SubmitAsync(() =>
+    public async Task UpdateLocalCapabilitiesAsync(IReadOnlyList<ProvidedService> capabilities, CancellationToken token)
+    {
+        var snapshot = capabilities.ToArray();
+        for (int retry = 0; retry < 200; retry++)
         {
-            if (GetSnapshot().Phase != ProtocolSessionPhase.Authenticated)
-                throw new InvalidOperationException("Session cannot publish capabilities");
-            return _io.Command(18, ProtocolHostCapabilities.Encode(capabilities, checked(++_capabilitiesRevision), _incoming));
-        }, token);
+            await _commands.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (_closing) throw new OperationCanceledException("Native session is closing");
+                if (GetSnapshot().Phase != ProtocolSessionPhase.Authenticated)
+                    throw new InvalidOperationException("Session cannot publish capabilities");
+                ulong nextRevision = checked(_capabilitiesRevision + 1);
+                byte[] encoded = ProtocolHostCapabilities.Encode(snapshot, nextRevision, _incoming);
+                if (await DriveAsync(_io.Command(18, encoded), token, yieldOnBackpressure: true).ConfigureAwait(false))
+                {
+                    _capabilitiesRevision = nextRevision;
+                    _localCapabilities = snapshot;
+                    _localCapabilitiesPublished = true;
+                    return;
+                }
+            }
+            finally { _commands.Release(); }
+            await Task.Delay(5, token).ConfigureAwait(false);
+        }
+        throw new IOException("Native capability publication backpressure did not clear");
+    }
 
     public Task CloseAsync(CancellationToken token)
     {
@@ -241,20 +322,16 @@ internal sealed partial class ProtocolIntegrationSession : IProtocolSessionLease
     private async Task CloseCoreAsync()
     {
         await _stop.CancelAsync().ConfigureAwait(false);
+        _companionEvents.Writer.TryComplete();
         await _transfer.WaitAsync().ConfigureAwait(false);
         _transfer.Release();
         if (_receiver is not null) await _receiver.ConfigureAwait(false);
         await _commands.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_audio is { } audio)
-            {
-                audio.Closing = true;
-                audio.Messages.Writer.TryComplete();
-                audio.Properties.Writer.TryComplete();
-                audio.Ready.TrySetCanceled();
-            }
+            await CloseAllChannelsBeforeStopAsync().ConfigureAwait(false);
             await StopNativeAsync().ConfigureAwait(false);
+            ClearAllChannelsAfterStop();
         }
         finally { _commands.Release(); }
     }
@@ -270,7 +347,7 @@ internal sealed partial class ProtocolIntegrationSession : IProtocolSessionLease
         for (int turn = 0; turn < 64; turn++)
         {
             await _driver.DrainAsync(64, default).ConfigureAwait(false);
-            if (ReleaseClosingAudioMessage() is { } release)
+            if (ReleaseClosingChannelMessage() is { } release)
             {
                 await DriveAsync(release.Command, default).ConfigureAwait(false);
                 release.Accepted?.Invoke();

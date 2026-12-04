@@ -7,6 +7,9 @@
     <ProjectReference Include="../MoDi.Peers/MoDi.Peers.csproj" />
     <ProjectReference Include="../MoDi.Sessions/MoDi.Sessions.csproj" />
     <ProjectReference Include="../MoDi.State/MoDi.State.csproj" />
+    <ProjectReference Include="../MoDi.Plugin.Hosting/MoDi.Plugin.Hosting.csproj" />
+    <ProjectReference Include="../MoDi.Plugins.Audio/MoDi.Plugins.Audio.csproj" />
+    <ProjectReference Include="../MoDi.Plugins.Audio.Business/MoDi.Plugins.Audio.Business.csproj" />
     <Compile Include="../MoDi.Desktop/Composition/ProductProtocolAdmissionAuthority.cs" Link="ProductProtocolAdmissionAuthority.cs" />
   </ItemGroup>
   <ItemGroup>

@@ -4,12 +4,21 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <DefineConstants>$(DefineConstants);MODI_PROTOCOL_INTEGRATION</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MoDi.App.Contracts/MoDi.App.Contracts.csproj" />
     <ProjectReference Include="../MoDi.State/MoDi.State.csproj" />
     <ProjectReference Include="../MoDi.Sessions/MoDi.Sessions.csproj" />
     <ProjectReference Include="../MoDi.Runtime/MoDi.Runtime.csproj" />
+    <ProjectReference Include="../MoDi.Plugin.Hosting/MoDi.Plugin.Hosting.csproj" />
+    <ProjectReference Include="../MoDi.Plugins.Audio/MoDi.Plugins.Audio.csproj" />
+    <ProjectReference Include="../MoDi.Plugins.Audio.Business/MoDi.Plugins.Audio.Business.csproj" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolIntegrationSession.cs" Link="ProtocolIntegrationSession.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolIntegrationSession.Audio.cs" Link="ProtocolIntegrationSession.Audio.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostAudioChannel.cs" Link="ProtocolHostAudioChannel.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostChannelProperties.cs" Link="ProtocolHostChannelProperties.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostCompanionCodec.cs" Link="ProtocolHostCompanionCodec.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolInvitationIssuer.cs" Link="ProtocolInvitationIssuer.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolInvitationCarrier.cs" Link="ProtocolInvitationCarrier.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolRecordReader.cs" Link="ProtocolRecordReader.cs" />
