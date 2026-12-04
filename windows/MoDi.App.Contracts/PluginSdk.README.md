@@ -1,16 +1,18 @@
 # MoDi experimental plugin SDK
 
 This is a local NextCore candidate, not a stable public SDK or a production plugin loader announcement.
-Package/API identity comes from `plugin-api.props` (`0.1.27` / ABI epoch `1`), independently of the
+Package/API identity comes from `plugin-api.props` (`0.1.28` / ABI epoch `1`), independently of the
 application version (`1.0.8` / Build `26` in `version.json`), capability contract versions (such as
-`channel.factory` `0.1.0` or `plugin.install-coordination` `0.1.0`), and protocol profile versions
+`channel.factory` `0.1.0`, `trust.directory` `0.1.0`, `trust.updates` `0.1.0` or `plugin.install-coordination` `0.1.0`), and protocol profile versions
 (shipped default `0.1.1` vs local candidate `0.2.0-alpha.1`, wire `2.0`, API `1`, ABI `1`).
 Assembly name (`MoDi.App.Contracts`, `1.0.0.0`) and ABI epoch `1` are retained so compatible binary
-packages (including pre-compiled `0.1.26` packages) load without recompilation; ordinary application
+packages (including pre-compiled `0.1.26` and `0.1.27` packages) load without recompilation; ordinary application
 updates do not invalidate compatible NextCore plugins, and legacy Core 1.0 has no plugin compatibility contract.
 
-Supported candidate contracts are the reviewed Plugins, Channels, Transports, Peers, Sessions and
-protocol-consumer API baseline. Candidate 0.1.27 documents `ProtocolAuthorizationMode`,
+Supported candidate contracts are the reviewed Plugins, Channels, Transports, Peers, Sessions, Trust and
+protocol-consumer API baseline. Candidate 0.1.28 adds `MoDi.App.Contracts.Trust` / `com.modi.connect.core.trust`
+(`ITrustDomainDirectory`, `ITrustUpdates`, `ITrustRecoveryCommands`, `TrustSecretPassphrase` and read-only
+Active/Observed/Trusted projections). Candidate 0.1.27 documents `ProtocolAuthorizationMode`,
 `IProtocolAuthorizationStatus`, `IProtocolInvitationAdmissionUsage` and `ProtocolSessionPhase.Recovering`
 alongside generalized multi-channel `IChannelFactory` (`SendOnly`, `ReceiveOnly`, `Duplex`) and
 `IProtocolCompanionSession`; candidate 0.1.8 adds generic `IHostControl` profiles and an approved
@@ -40,6 +42,7 @@ These are candidate interfaces, not promises that every implementation is produc
 | Transport | `ITransport`, `ITransportConnection` plus `IPlugin` root | Restart-only implementation; own only that connection's I/O; LAN and P2P maintain independent UDP implementations |
 | Logical channel | `IChannelFactory`, `IChannelLease`, optional `IChannelMessageLease` | Approved adapter grants owner/generation-bound `SendOnly`/`ReceiveOnly`/`Duplex` usage and normalized properties; releasing one channel never closes another channel or the shared Session |
 | Shared control service | `IServicePlugin`, `IServicePublisher`, `IServiceBindingContext` | Declared scoped calls; supported async/stream shapes and ownership limits are defined below |
+| Trust & recovery | `ITrustDomainDirectory`, `ITrustUpdates`, `ITrustRecoveryCommands` | Protected `core.trust` publishes read-only `trust.directory` / `trust.updates` (`0.1.0`); `ITrustRecoveryCommands` is `IHostControl` for trusted UI only |
 | Windows UI | [Avalonia integration profile](../MoDi.Ui.Avalonia.Contracts/README.md) | Platform types stay out of common SDK; borrowed backend façades never grant application shutdown authority |
 | Client UI data | [Independent Kotlin client UI contracts](../../android/ui-client-contracts/README.md) | Read-only StateFlow and explicit commands; no Activity/backend lifetime/wire authority |
 | Android UI | [Compose integration profile](../../android/ui-android-contracts/README.md) | `IAndroidUiPlugin`/surface lifecycle, borrowed backend/native consent bridge; [independent example](../../android/plugin-fixtures/alternate-ui/README.md) |
@@ -402,9 +405,24 @@ cleanup complete; the core retains the close operation and exposes failures.
   as `Authenticated` readiness or silently tear down unrelated Sessions.
 - Independent version axes:
   - Application: `1.0.8` / Build `26` (`version.json` single source of truth).
-  - Plugin SDK / Runtime API: `0.1.27` / ABI epoch `1` (`plugin-api.props`).
+  - Plugin SDK / Runtime API: `0.1.28` / ABI epoch `1` (`plugin-api.props`).
   - Capability contracts: explicit per-service SemVer (`channel.factory` `0.1.0`, `plugin.data` `0.1.0`,
-    `plugin.install-coordination` `0.1.0`, `protocol.status` `0.1.0`, `business.audio.*` `0.1.0`).
+    `trust.directory` `0.1.0`, `trust.updates` `0.1.0`, `plugin.install-coordination` `0.1.0`, `protocol.status` `0.1.0`, `business.audio.*` `0.1.0`).
   - Protocol profile: shipped default `0.1.1` (`protocol.legacy-codec` only) vs candidate
     `0.2.0-alpha.1` (`wire 2.0`, API `1`, ABI `1`; `releaseApproved = false` until owner promotion;
     adaptive strategy Lab training and vendor-specific P2P group stability remain separate post-gate tracks).
+
+## Protected trust domain, passphrase backup and domain reset (candidate 0.1.28)
+
+- Protected `core.trust` (`TrustCorePlugin`, `PluginRole.CoreService`) publishes `ITrustDomainDirectory`
+  (`trust.directory` `0.1.0`) and `ITrustUpdates` (`trust.updates` `0.1.0`) without adding domain logic to
+  Minimal Runtime or exposing writable `NextCoreStateStore` handles.
+- `TrustDomainViewSnapshot` separates `TrustedGrants` (cryptographically confirmed grants), `RememberedPeers`
+  (local reconnect policy; never `Authenticated`), `ActiveSessions` (live protocol state) and `ObservedCandidates`
+  (untrusted discovery claims). Corrupted existing identity/state enters read-only `DiagnosticCorrupted`
+  without silently regenerating a fresh default identity.
+- `ITrustRecoveryCommands` (`IHostControl`, denied to ordinary plugins) separates `TrustConfigurationDocumentSnapshot`
+  (no private keys, temporary 24h grants or traffic keys; importing never grants `LocalIsDomainAdmin`) from
+  passphrase-hardened `ExportedIdentityRecoveryBundle` (`MTKP` bounded PBKDF2-HMAC-SHA256 + HKDF + `MTCB`/`MTRB`),
+  first-admin backup reminders, stage/diff/conflict inspection, non-exportable replacement-key recovery, explicit
+  `LeaveOldDomainAndInitializeNewDomain` reset, and consented `IChannelFactory` transfer (`trust.backup-transfer`).

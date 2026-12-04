@@ -46,9 +46,12 @@ public sealed class NextCoreBoundaryTests
     public void Current_candidate_contract_trees_have_no_illegal_dependencies()
     {
         string[] roots = ["windows/MoDi.App.Contracts/Plugins", "windows/MoDi.App.Contracts/Transports",
-            "windows/MoDi.App.Contracts/Channels", "windows/MoDi.App.Contracts/Peers", "windows/MoDi.App.Contracts/Sessions", "windows/MoDi.App.Contracts/Protocols", "android/core-contracts/src/main/kotlin/com/modi/connect/core/plugins",
+            "windows/MoDi.App.Contracts/Channels", "windows/MoDi.App.Contracts/Peers", "windows/MoDi.App.Contracts/Sessions",
+            "windows/MoDi.App.Contracts/Protocols", "windows/MoDi.App.Contracts/Trust",
+            "android/core-contracts/src/main/kotlin/com/modi/connect/core/plugins",
             "android/core-contracts/src/main/kotlin/com/modi/connect/core/transports", "android/core-contracts/src/main/kotlin/com/modi/connect/core/channels",
-            "android/core-contracts/src/main/kotlin/com/modi/connect/core/peers", "android/core-contracts/src/main/kotlin/com/modi/connect/core/sessions", "android/core-contracts/src/main/kotlin/com/modi/connect/core/protocols"];
+            "android/core-contracts/src/main/kotlin/com/modi/connect/core/peers", "android/core-contracts/src/main/kotlin/com/modi/connect/core/sessions",
+            "android/core-contracts/src/main/kotlin/com/modi/connect/core/protocols", "android/core-contracts/src/main/kotlin/com/modi/connect/core/trust"];
         foreach (var root in roots)
         foreach (var file in Directory.EnumerateFiles(RepositoryLayout.Resolve(root), "*", SearchOption.AllDirectories)
                      .Where(path => path.EndsWith(".cs") || path.EndsWith(".kt")))

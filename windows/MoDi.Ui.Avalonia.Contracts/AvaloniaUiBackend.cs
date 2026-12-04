@@ -15,9 +15,12 @@ public sealed class AvaloniaUiBackend : IAvaloniaUiBackend
         MoDi.App.Contracts.Plugins.IPluginImportCommands? pluginImports = null,
         MoDi.App.Contracts.Plugins.IPluginCompanionCommands? pluginCompanions = null,
         MoDi.App.Contracts.Plugins.IBusinessInstanceCommands? businessInstances = null,
-        MoDi.App.Contracts.Peers.IPeerConnectionCommands? connections = null)
+        MoDi.App.Contracts.Peers.IPeerConnectionCommands? connections = null,
+        MoDi.App.Contracts.Trust.ITrustDomainDirectory? trustDirectory = null,
+        MoDi.App.Contracts.Trust.ITrustRecoveryCommands? trustRecovery = null)
     {
         PluginImports = pluginImports; PluginCompanions = pluginCompanions; BusinessInstances = businessInstances; Connections = connections;
+        TrustDirectory = trustDirectory; TrustRecovery = trustRecovery;
         Receiver = new BorrowedState<ReceiverSnapshot>(receiver); Pairing = new BorrowedPairing(pairing); Audio = new BorrowedAudio(audio);
         Network = new BorrowedState<NetworkStatusSnapshot>(network);
         Appearance = appearance; Images = images; Startup = startup; Personalization = personalization;
@@ -41,6 +44,8 @@ public sealed class AvaloniaUiBackend : IAvaloniaUiBackend
     public MoDi.App.Contracts.Plugins.IBusinessInstanceCommands? BusinessInstances { get; }
     public MoDi.App.Contracts.Plugins.IPluginImportCommands? PluginImports { get; }
     public MoDi.App.Contracts.Plugins.IPluginCompanionCommands? PluginCompanions { get; }
+    public MoDi.App.Contracts.Trust.ITrustDomainDirectory? TrustDirectory { get; }
+    public MoDi.App.Contracts.Trust.ITrustRecoveryCommands? TrustRecovery { get; }
     public IReadOnlyList<IBuiltInFeature> Features { get; }
     public string ProductVersion { get; }
     public TimeProvider Clock { get; }

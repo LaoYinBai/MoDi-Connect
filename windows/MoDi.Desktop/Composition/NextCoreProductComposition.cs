@@ -39,6 +39,10 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     internal ProductBusinessPlugin AudioClient { get; }
     internal IBusinessInstanceCommands BusinessInstances { get; }
     internal MoDi.App.Contracts.Peers.IPeerConnectionCommands PeerConnections { get; }
+    internal TrustDomainService Trust { get; }
+    internal TrustCorePlugin TrustControl { get; }
+    internal MoDi.App.Contracts.Trust.ITrustDomainDirectory TrustDirectory { get; }
+    internal MoDi.App.Contracts.Trust.ITrustRecoveryCommands TrustRecovery { get; }
     internal MoDi.Plugins.Audio.Business.AudioReceiverPlugin AudioRoot { get; }
     private readonly ManagedPluginBackend _plugins;
     internal IPluginImportCommands PluginImports => _plugins.Imports;
@@ -68,9 +72,28 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
         var businessInstances = new BusinessInstancesPlugin(CurrentHost, SessionControl, BusinessChannels, id => id == MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id);
         BusinessInstances = businessInstances;
         var peerConnections = new PeerConnectionsPlugin(() => this); PeerConnections = peerConnections;
+        Func<byte[], byte[]>? derivePublicKey = null;
+        Func<byte[], ReadOnlyMemory<byte>, byte[]>? signWithSeed = null;
+        if (ApprovedProtocolPlugin.IsIntegrationBuild)
+        {
+            var crypto = ApprovedProtocolPlugin.GetIntegrationIdentityCrypto();
+            derivePublicKey = crypto.PublicKey;
+            signWithSeed = crypto.Sign;
+        }
+        Trust = new TrustDomainService(
+            state,
+            () => SessionControl.GetProtocolSessions(),
+            () => Sessions.GetSnapshot(),
+            () => Peers.GetSnapshot(),
+            derivePublicKey,
+            signWithSeed);
+        TrustControl = new TrustCorePlugin(Trust);
+        TrustDirectory = Trust.CreateDirectoryView();
+        TrustRecovery = Trust.CreateBorrowedRecoveryCommands();
         var definitions = new System.Collections.Generic.List<HostPluginDefinition> {
             new(BusinessInstancesPlugin.Declaration, () => businessInstances),
             new(PeerConnectionsPlugin.Declaration, () => peerConnections),
+            new(TrustCorePlugin.Declaration, () => TrustControl),
             new(MoDi.Sessions.BusinessChannelServicesPlugin.Declaration, () => BusinessChannels),
             new(ProductBusinessPlugin.Declaration(MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id), () => AudioClient),
             new(MoDi.Plugins.Audio.Windows.WindowsAudioServicesPlugin.Declaration, () => AudioPlatform),

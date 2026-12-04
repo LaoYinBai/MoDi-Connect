@@ -32,6 +32,19 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     private var state: NextCoreStateSnapshot
     private var closed = false
     private var poisoned = false
+    private val changeListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    internal fun addChangeListener(listener: () -> Unit) {
+        changeListeners.add(listener)
+    }
+
+    internal fun removeChangeListener(listener: () -> Unit) {
+        changeListeners.remove(listener)
+    }
+
+    private fun notifyChanged() {
+        changeListeners.forEach { it.invoke() }
+    }
     companion object {
         fun open(profileRoot: File) = NextCoreStateStore(profileRoot)
 
@@ -116,6 +129,21 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
             return StoredTrustDomain(hex(ByteArray(32).also(SecureRandom()::nextBytes)), derivePeer(publicKey), hex(publicKey), 1)
         }
 
+        fun stageReplacementTrustDomain(previousDomainId: String): StoredTrustDomain {
+            val root = checkNotNull(trustRoot) { "No protected trust authority for this profile" }
+            val publicKey = root.stageReplacementDomainRoot()
+            var domainId: String
+            do {
+                domainId = hex(ByteArray(32).also(SecureRandom()::nextBytes))
+            } while (domainId == previousDomainId)
+            return StoredTrustDomain(domainId, derivePeer(publicKey), hex(publicKey), 1)
+        }
+
+        fun commitReplacementTrustDomain() =
+            checkNotNull(trustRoot) { "No protected trust authority for this profile" }.commitReplacementDomainRoot()
+
+        fun discardReplacementTrustDomain() = trustRoot?.discardReplacementDomainRoot()
+
         fun matches(domain: StoredTrustDomain): Boolean {
             val publicKey = trustRoot?.readPublicKey() ?: return false
             return hex(publicKey) == domain.publicKey && derivePeer(publicKey) == domain.authorityPeer
@@ -143,6 +171,8 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
             state.admissions.isNullOrEmpty()) { "A first domain requires a fresh protected profile" }
         val domain = identity.initializeTrustDomain()
         commit(state.copy(schemaVersion = 3, admissions = emptyList(), trustDomain = domain))
+        writeBackupReminderCore(StoredBackupReminder(domain.id, com.modi.connect.core.trust.TrustBackupReminderState.PendingFirstBackup, state.revision, null))
+        notifyChanged()
         domain
     }
     fun getSnapshot(): NextCoreStateSnapshot = synchronized(gate) {
@@ -158,6 +188,188 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     fun getTrustBackupAvailability(): TrustBackupAvailability = synchronized(gate) {
         ensureActive()
         if (state.trustDomain == null) TrustBackupAvailability.Unavailable else TrustBackupAvailability.ConfigurationOnly
+    }
+
+    fun getTrustRecoverability(): com.modi.connect.core.trust.TrustRecoverabilitySnapshot = synchronized(gate) {
+        ensureActive()
+        val domain = state.trustDomain ?: return@synchronized com.modi.connect.core.trust.TrustRecoverabilitySnapshot(
+            kind = com.modi.connect.core.trust.TrustRecoverabilityKind.Unavailable,
+            hasTrustDomain = false,
+            localIsDomainAdmin = false,
+            canExportConfiguration = false,
+            hasActiveRecoveryAuthority = false,
+            activeRecoveryRevision = null,
+            canRecoverExistingDomain = false,
+            allCredentialsLostRequiresNewDomain = false,
+        )
+        val isAdmin = identity?.matches(domain) == true
+        val hasRecovery = state.recoveryAuthority?.publicKey != null
+        val recoveryRev = if (hasRecovery) state.recoveryAuthority!!.revision else null
+        val kind = when {
+            !isAdmin && !hasRecovery -> com.modi.connect.core.trust.TrustRecoverabilityKind.Unavailable
+            hasRecovery -> com.modi.connect.core.trust.TrustRecoverabilityKind.ConfigurationAndIdentityRecovery
+            else -> com.modi.connect.core.trust.TrustRecoverabilityKind.ConfigurationOnly
+        }
+        val canRecover = isAdmin || hasRecovery
+        com.modi.connect.core.trust.TrustRecoverabilitySnapshot(
+            kind = kind,
+            hasTrustDomain = true,
+            localIsDomainAdmin = isAdmin,
+            canExportConfiguration = isAdmin,
+            hasActiveRecoveryAuthority = hasRecovery,
+            activeRecoveryRevision = recoveryRev,
+            canRecoverExistingDomain = canRecover,
+            allCredentialsLostRequiresNewDomain = !canRecover,
+        )
+    }
+
+    fun localMatchesDomainRoot(): Boolean = synchronized(gate) {
+        ensureActive()
+        val domain = state.trustDomain ?: return@synchronized false
+        identity?.matches(domain) == true
+    }
+
+    private data class StoredBackupReminder(
+        val domainId: String,
+        val state: com.modi.connect.core.trust.TrustBackupReminderState,
+        val pendingSinceRevision: Long,
+        val lastCompletedRevision: Long?,
+    )
+
+    private val backupReminderFile get() = File(path.parentFile, "trust-backup-reminder.json")
+
+    fun getBackupReminderSnapshot(): com.modi.connect.core.trust.TrustBackupReminderSnapshot = synchronized(gate) {
+        ensureActive()
+        val domain = state.trustDomain
+        if (domain == null || identity?.matches(domain) != true) {
+            return@synchronized com.modi.connect.core.trust.TrustBackupReminderSnapshot(com.modi.connect.core.trust.TrustBackupReminderState.NotApplicable)
+        }
+        val stored = readBackupReminderCore(domain.id)
+        if (stored == null) {
+            com.modi.connect.core.trust.TrustBackupReminderSnapshot(
+                com.modi.connect.core.trust.TrustBackupReminderState.PendingFirstBackup,
+                domain.id,
+                state.revision,
+                null,
+            )
+        } else {
+            com.modi.connect.core.trust.TrustBackupReminderSnapshot(
+                stored.state,
+                stored.domainId,
+                stored.pendingSinceRevision,
+                stored.lastCompletedRevision,
+            )
+        }
+    }
+
+    fun dismissBackupReminder(): com.modi.connect.core.trust.TrustBackupReminderSnapshot = synchronized(gate) {
+        ensureActive()
+        val domain = checkNotNull(state.trustDomain) { "No active trust domain" }
+        check(identity?.matches(domain) == true) { "Protected domain authority is unavailable" }
+        val existing = readBackupReminderCore(domain.id)
+        val nextState = if (existing?.state == com.modi.connect.core.trust.TrustBackupReminderState.Completed) {
+            com.modi.connect.core.trust.TrustBackupReminderState.Completed
+        } else {
+            com.modi.connect.core.trust.TrustBackupReminderState.Dismissed
+        }
+        val next = StoredBackupReminder(domain.id, nextState, existing?.pendingSinceRevision ?: state.revision, existing?.lastCompletedRevision)
+        writeBackupReminderCore(next)
+        notifyChanged()
+        com.modi.connect.core.trust.TrustBackupReminderSnapshot(next.state, next.domainId, next.pendingSinceRevision, next.lastCompletedRevision)
+    }
+
+    fun markBackupCompleted(): com.modi.connect.core.trust.TrustBackupReminderSnapshot = synchronized(gate) {
+        ensureActive()
+        val domain = checkNotNull(state.trustDomain) { "No active trust domain" }
+        check(identity?.matches(domain) == true) { "Protected domain authority is unavailable" }
+        val existing = readBackupReminderCore(domain.id)
+        val next = StoredBackupReminder(
+            domain.id,
+            com.modi.connect.core.trust.TrustBackupReminderState.Completed,
+            existing?.pendingSinceRevision ?: state.revision,
+            state.revision,
+        )
+        writeBackupReminderCore(next)
+        notifyChanged()
+        com.modi.connect.core.trust.TrustBackupReminderSnapshot(next.state, next.domainId, next.pendingSinceRevision, next.lastCompletedRevision)
+    }
+
+    private fun readBackupReminderCore(expectedDomainId: String): StoredBackupReminder? {
+        val file = backupReminderFile
+        checkNoLinks(file)
+        if (!file.isFile) return null
+        if (file.length() > 4096) throw IOException("Backup reminder metadata budget exceeded")
+        val json = com.google.gson.JsonParser.parseString(file.readText(Charsets.UTF_8)).asJsonObject
+        val domainId = json.get("domainId")?.asString ?: throw IOException("Invalid backup reminder metadata")
+        if (domainId != expectedDomainId) return null
+        val stateValue = com.modi.connect.core.trust.TrustBackupReminderState.valueOf(json.get("state").asString)
+        val pendingSince = json.get("pendingSinceRevision").asLong
+        val completed = json.get("lastCompletedRevision")?.takeIf { !it.isJsonNull }?.asLong
+        return StoredBackupReminder(domainId, stateValue, pendingSince, completed)
+    }
+
+    private fun writeBackupReminderCore(reminder: StoredBackupReminder) {
+        val obj = com.google.gson.JsonObject().apply {
+            addProperty("domainId", reminder.domainId)
+            addProperty("state", reminder.state.name)
+            addProperty("pendingSinceRevision", reminder.pendingSinceRevision)
+            if (reminder.lastCompletedRevision != null) addProperty("lastCompletedRevision", reminder.lastCompletedRevision)
+        }
+        writeOwnedDocument(backupReminderFile, com.google.gson.Gson().toJson(obj).toByteArray(Charsets.UTF_8))
+    }
+
+    /** Explicit local domain exit and new-domain creation when credentials are permanently lost.
+     * Atomically stages both the replacement root and clean state before committing; old domain A rights are never inherited. */
+    fun leaveOldDomainAndInitializeNewDomain(expectedOldDomainId: String): StoredTrustDomain = synchronized(gate) {
+        require(StoredTrustDomain.isFingerprint(expectedOldDomainId)) { "Valid expected old domain identifier is required." }
+        ensureActive()
+        val oldDomain = checkNotNull(state.trustDomain) { "Current trust domain does not match the confirmed domain to leave." }
+        check(oldDomain.id == expectedOldDomainId) { "Current trust domain does not match the confirmed domain to leave." }
+        val localIdentity = checkNotNull(identity) { "Protected domain authority is unavailable." }
+        val newDomain = localIdentity.stageReplacementTrustDomain(oldDomain.id)
+        val nextState = NextCoreStateSnapshot(
+            schemaVersion = 3,
+            revision = Math.addExact(state.revision, 1),
+            localPeer = state.localPeer,
+            peers = emptyList(),
+            recoveries = emptyList(),
+            admissions = emptyList(),
+            trustDomain = newDomain,
+            pendingTrustImport = null,
+            recoveryAuthority = null,
+        )
+        validate(nextState)
+        val stateBytes = NextCoreStateCodec.encode(nextState)
+        if (stateBytes.size > 262144) {
+            localIdentity.discardReplacementTrustDomain()
+            throw IOException("State budget exceeded")
+        }
+        val stagingState = File(path.path + ".new")
+        try {
+            checkNoLinks(path)
+            checkNoLinks(stagingState)
+            FileChannel.open(stagingState.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
+                val buffer = java.nio.ByteBuffer.wrap(stateBytes)
+                while (buffer.hasRemaining()) output.write(buffer)
+                output.force(true)
+            }
+        } catch (error: Throwable) {
+            localIdentity.discardReplacementTrustDomain()
+            throw error
+        }
+
+        try {
+            localIdentity.commitReplacementTrustDomain()
+            Files.move(stagingState.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            state = nextState
+            liveAdmissions.clear()
+            writeBackupReminderCore(StoredBackupReminder(newDomain.id, com.modi.connect.core.trust.TrustBackupReminderState.PendingFirstBackup, state.revision, null))
+            notifyChanged()
+            newDomain
+        } catch (error: Throwable) {
+            poisoned = true
+            throw error
+        }
     }
 
     /** Called by the trusted QR responder after verifying the native request and current local consent. */
@@ -336,6 +548,11 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
         commit(state.copy(schemaVersion = 5, recoveryAuthority = recovery,
             admissions = checkNotNull(state.admissions).filter { it.recoveryRevision == null || it.confirmed }))
         liveAdmissions.entries.removeAll { it.value.admission.recoveryRevision != null && !it.value.confirmed }
+        if (key != null) {
+            val existing = readBackupReminderCore(domain.id)
+            writeBackupReminderCore(StoredBackupReminder(domain.id, com.modi.connect.core.trust.TrustBackupReminderState.PendingFirstBackup, state.revision, existing?.lastCompletedRevision))
+        }
+        notifyChanged()
         return recovery
     }
 
@@ -561,6 +778,7 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     private fun commit(candidate: NextCoreStateSnapshot) {
         val next = candidate.copy(revision = Math.addExact(state.revision, 1)); validate(next)
         try { write(next); state = next } catch (error: Exception) { poisoned = true; throw error }
+        notifyChanged()
     }
     private fun write(snapshot: NextCoreStateSnapshot) {
         validate(snapshot); val bytes = NextCoreStateCodec.encode(snapshot); check(bytes.size <= 262144)

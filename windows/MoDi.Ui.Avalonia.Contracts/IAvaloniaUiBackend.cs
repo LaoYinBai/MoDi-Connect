@@ -24,6 +24,8 @@ public interface IAvaloniaUiBackend
     MoDi.App.Contracts.Plugins.IBusinessInstanceCommands? BusinessInstances => null;
     MoDi.App.Contracts.Plugins.IPluginImportCommands? PluginImports => null;
     MoDi.App.Contracts.Plugins.IPluginCompanionCommands? PluginCompanions => null;
+    MoDi.App.Contracts.Trust.ITrustDomainDirectory? TrustDirectory => null;
+    MoDi.App.Contracts.Trust.ITrustRecoveryCommands? TrustRecovery => null;
     IReadOnlyList<IBuiltInFeature> Features { get; }
     string ProductVersion { get; }
     TimeProvider Clock { get; }

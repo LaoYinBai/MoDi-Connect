@@ -48,6 +48,8 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     override val businessInstances get() = core().businessInstances
     override val pluginImports get() = context?.let { core().pluginImports }
     override val pluginCommands get() = context?.let { core().pluginManagement }
+    override val trustDirectory get() = core().trustDirectory
+    override val trustRecovery get() = core().trustRecovery
     override val hasMediaProjection get() = synchronized(gate) { permissionAccepted && prepared?.let { core().audioClient.isCurrentPrepared(it) } == true }
     override val batteryOptimizationIgnored get() = context?.let { (it.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(it.packageName) } ?: false
     override val muteRecoveryPending get() = core().audioCapture.muteRecoveryPending

@@ -35,7 +35,7 @@ public sealed partial class CandidateRecordReaderTests
         TransportDeliveryMode delivery)
     {
         Assert.True(Verified.Value);
-        Assert.Equal("0.1.27", PluginApiMetadata.Version);
+        Assert.Equal("0.1.28", PluginApiMetadata.Version);
         Assert.Equal(1, PluginApiMetadata.AbiEpoch);
 
         var root = Directory.CreateTempSubdirectory("modi-candidate-sdk-consumer-");
@@ -341,6 +341,8 @@ public sealed partial class CandidateRecordReaderTests
         public IPeerConnectionCommands ConnectionsUi { get; }
         public CandidateFullProtocolControl Protocol { get; }
         public CandidateConsumerTransport Transport { get; }
+        public SessionRegistry SessionTopology { get; }
+        public TrustDomainService Trust { get; }
         public PluginRuntimeHost Host { get; }
         private readonly string _profilePath;
         private readonly Dictionary<PluginId, ManagedPluginLoad> _loads = [];
@@ -358,6 +360,7 @@ public sealed partial class CandidateRecordReaderTests
             PluginInstanceId ProtocolOwner() => host.Snapshots.Single(s => s.Id == CandidateFullProtocolControl.Declaration.Id).InstanceId;
             Protocol = new CandidateFullProtocolControl(LocalPeer, ProtocolOwner, new ProductProtocolAdmissionAuthority(store, identity), nowUs);
             var registry = new SessionRegistry(LocalPeer);
+            SessionTopology = registry;
             var pool = new ConnectionLeasePool(registry);
             bool IsCurrent(PluginInstanceId id) => host.IsCurrentPlugin(id);
             Transports = new TransportRuntime(IsCurrent);
@@ -378,12 +381,14 @@ public sealed partial class CandidateRecordReaderTests
             var connectionsPlugin = new PublicPeerConnectionsBridge(Peers, Transports, Sessions, Dispatcher, LocalPeer);
             ConnectionsUi = connectionsPlugin;
             Transport = new CandidateConsumerTransport(network, LocalPeer);
+            Trust = new TrustDomainService(store, Sessions.GetProtocolSessions, registry.GetSnapshot, Peers.GetSnapshot);
 
             host = new PluginRuntimeHost([
                 new(CandidateFullProtocolControl.Declaration, () => Protocol),
                 new(PeerDirectoryPlugin.Declaration, () => new PeerDirectoryPlugin(Peers)),
                 new(TransportRuntime.Declaration, () => Transports),
                 new(SessionDirectoryPlugin.Declaration, () => Sessions),
+                new(TrustCorePlugin.Declaration, () => new TrustCorePlugin(Trust)),
                 new(ConfirmedConnectionDispatcher.Declaration, () => Dispatcher),
                 new(BusinessChannelServicesPlugin.Declaration, () => Channels),
                 new(BusinessInstancesPlugin.Declaration, () => BusinessUi),

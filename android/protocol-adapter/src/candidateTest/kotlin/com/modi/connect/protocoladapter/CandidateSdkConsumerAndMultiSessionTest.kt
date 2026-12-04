@@ -7,7 +7,9 @@ import com.modi.connect.core.connectivity.*
 import com.modi.connect.core.peers.*
 import com.modi.connect.core.plugins.*
 import com.modi.connect.core.protocols.*
+import com.modi.connect.core.sessions.*
 import com.modi.connect.core.transports.*
+import com.modi.connect.core.trust.*
 import com.modi.connect.peers.PeerDirectory
 import com.modi.connect.peers.PeerDirectoryPlugin
 import com.modi.connect.plugins.audio.AudioPlugin
@@ -41,7 +43,7 @@ import kotlin.math.sin
 class CandidateSdkConsumerAndMultiSessionTest {
     @Test fun publicUiCommandsRunSamplePeerPluginAndEnforceIdleCloseGuards() = runBlocking {
         assumeTrue(ApprovedProtocolMetadata.version == "0.2.0-alpha.1")
-        assertEquals("0.1.27", PluginApiMetadata.version)
+        assertEquals("0.1.28", PluginApiMetadata.version)
         assertEquals(1, PluginApiMetadata.abiEpoch)
 
         val packagesEnv = System.getenv("MODI_ANDROID_SAMPLE_PACKAGES")
@@ -152,6 +154,213 @@ class CandidateSdkConsumerAndMultiSessionTest {
                                     while (rightConnections.getSessions().isNotEmpty()) delay(15)
 
                                     assertEquals(BusinessInstanceState.Released, leftBusiness.stop(localReq).state)
+                                } finally {
+                                    invitation.close()
+                                    listening.cancelAndJoin()
+                                }
+                            }
+                        } finally {
+                            left.shutdown()
+                            right.shutdown()
+                        }
+                    }
+                }
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+    }
+
+    @Test fun candidate020SessionIsolatesBusinessFailuresBlocksHotSwapAndSurvivesUiClosure() = runBlocking {
+        assumeTrue(ApprovedProtocolMetadata.version == "0.2.0-alpha.1")
+        for (mode in listOf(TransportDeliveryMode.Message, TransportDeliveryMode.ByteStream)) {
+            val root = Files.createTempDirectory("modi-android-p17-4-isolation-").toFile()
+            try {
+                val provider = TransportProviderId.parse("community.test")
+                val network = ConsumerNetwork(provider, mode)
+                val startNano = System.nanoTime()
+                val nowUs = { (System.nanoTime() - startNano) / 1_000 + 1 }
+
+                val leftId = createTestIdentity(File(root, "left"))
+                val rightId = createTestIdentity(File(root, "right"))
+                NextCoreStateStore.openBound(File(root, "left"), leftId, HostIdentityCrypto::initialPeerId).use { leftState ->
+                    NextCoreStateStore.openBound(File(root, "right"), rightId, HostIdentityCrypto::initialPeerId).use { rightState ->
+                        val left = PublicConsumerNode(leftState, leftId, network, nowUs)
+                        val right = PublicConsumerNode(rightState, rightId, network, nowUs)
+                        try {
+                            left.initialize()
+                            right.initialize()
+
+                            withTimeout(25_000) {
+                                val uiPluginId = PluginId.parse("community.ui.isolation-probe")
+                                val uiManifest = PluginManifest(
+                                    id = uiPluginId,
+                                    publisher = "community.test",
+                                    version = "0.1.0",
+                                    apiRange = "^0.1.28",
+                                    roles = listOf(PluginRole.Ui),
+                                    serviceDependencies = listOf(
+                                        ServiceDependency(CapabilityId.parse("peer.updates"), "^0.1.0"),
+                                        ServiceDependency(CapabilityId.parse("session.updates"), "^0.1.0"),
+                                        ServiceDependency(CapabilityId.parse("trust.directory"), "^0.1.0"),
+                                        ServiceDependency(CapabilityId.parse("trust.updates"), "^0.1.0"),
+                                    ),
+                                )
+                                val uiProbe = IsolationUiProbePlugin()
+                                left.host.registerExternal(HostPluginDefinition(uiManifest, { uiProbe }))
+                                left.host.activateExternal(uiPluginId)
+
+                                // Cached UI selection boolean never makes backend report an active session before real 0.2.0 authentication.
+                                uiProbe.cachedUiSelectedBoolean = true
+                                assertTrue(left.connectionsUi.getSessions().isEmpty())
+                                assertTrue(left.trust.getSnapshot().activeSessions.isEmpty())
+
+                                val listening = launch { right.connectionsUi.listen(provider) }
+                                right.transport.awaitListening()
+                                val invitation = right.connectionsUi.createInvitation(listOf(provider))
+                                try {
+                                    val parsed = left.connectionsUi.readInvitation(invitation.document.presentation)
+                                    val selected = parsed.endpoints.single()
+                                    val leftSession = left.connectionsUi.connectInvitation(invitation.document.presentation, selected)
+                                    assertEquals(ProtocolSessionPhase.Authenticated, leftSession.phase)
+
+                                    while (right.connectionsUi.getSessions().size != 1) delay(15)
+                                    val rightSession = right.connectionsUi.getSessions().single()
+                                    assertEquals(ProtocolSessionPhase.Authenticated, rightSession.phase)
+
+                                    withTimeout(4_000) {
+                                        while (
+                                            left.connectionsUi.getSessions().single().peerCapabilities.none { it.capabilityId.value == "sample.peer" && it.contractVersion == "0.1.0" } ||
+                                            right.connectionsUi.getSessions().single().peerCapabilities.none { it.capabilityId.value == "sample.peer" && it.contractVersion == "0.1.0" }
+                                        ) delay(15)
+                                    }
+
+                                    val leftPeerReq = left.businessUi.prepare(PluginId.parse("sample.peer"), leftSession.binding.sessionId)
+                                    val rightPeerReq = right.businessUi.prepare(PluginId.parse("sample.peer"), rightSession.binding.sessionId)
+                                    coroutineScope {
+                                        val s1 = async { left.businessUi.start(leftPeerReq) }
+                                        val s2 = async { right.businessUi.start(rightPeerReq) }
+                                        s1.await(); s2.await()
+                                    }
+
+                                    while (
+                                        left.readPeerPluginReceivedCount() < 1 ||
+                                        right.readPeerPluginReceivedCount() < 1 ||
+                                        left.readPeerPluginState() != "verified" ||
+                                        right.readPeerPluginState() != "verified"
+                                    ) delay(15)
+
+                                    left.trust.notifyExternalStateChanged()
+                                    val activeProjection = left.trust.getSnapshot().activeSessions.single()
+                                    assertEquals(leftSession.binding.sessionId, activeProjection.sessionId)
+                                    assertTrue(activeProjection.isAuthenticated)
+                                    assertEquals(1, activeProjection.activeChannelCount)
+
+                                    val directTrustSub = left.trust.subscribe(uiProbe)
+                                    while (uiProbe.observedTrustSnapshots.get() < 1) delay(15)
+
+                                    // 1. Business plugin dependency failure & runtime failure affect ONLY the dependent business!
+                                    val missingDepManifest = PluginManifest(
+                                        id = PluginId.parse("community.broken-dep"),
+                                        publisher = "community.test",
+                                        version = "0.1.0",
+                                        apiRange = "^0.1.28",
+                                        roles = listOf(PluginRole.Business),
+                                        serviceDependencies = listOf(ServiceDependency(CapabilityId.parse("missing.nonexistent"), "^1.0.0")),
+                                    )
+                                    assertTrue(PluginVersionCompatibility.check(missingDepManifest, left.host.declarations, PluginApiMetadata.version).isNotEmpty())
+                                    left.host.registerExternal(HostPluginDefinition(missingDepManifest, { ThrowingBusinessPlugin() }))
+                                    val depErr = runCatching { left.host.activateExternal(missingDepManifest.id) }.exceptionOrNull()
+                                    assertTrue(depErr is ServiceAccessException)
+
+                                    val throwingManifest = PluginManifest(
+                                        id = PluginId.parse("community.throwing-business"),
+                                        publisher = "community.test",
+                                        version = "0.1.0",
+                                        apiRange = "^0.1.28",
+                                        roles = listOf(PluginRole.Business),
+                                    )
+                                    left.host.registerExternal(HostPluginDefinition(throwingManifest, { ThrowingBusinessPlugin() }))
+                                    left.host.activateExternal(throwingManifest.id)
+                                    val failingReq = left.businessUi.prepare(throwingManifest.id, null)
+                                    val startErr = runCatching { left.businessUi.start(failingReq) }.exceptionOrNull()
+                                    assertTrue(startErr is IllegalStateException)
+                                    assertTrue(left.businessUi.getSnapshots().any { it.id == failingReq.id && it.state == BusinessInstanceState.StartFailed })
+
+                                    assertEquals(ProtocolSessionPhase.Authenticated, left.connectionsUi.getSessions().single().phase)
+                                    assertTrue(left.businessUi.getSnapshots().any { it.id == leftPeerReq.id && it.state == BusinessInstanceState.Running })
+                                    assertFalse(left.connectionsUi.closeIdleSession(leftSession.binding.sessionId))
+
+                                    // 2. Restart-required CoreService and Transport plugins reject runtime hot-swap while 0.2.0 session stays intact!
+                                    assertNotNull(runCatching { left.host.deactivateExternal(TrustCorePlugin.declaration.id) }.exceptionOrNull())
+                                    assertNotNull(runCatching { left.host.deactivateExternal(SessionDirectoryPlugin.declaration.id) }.exceptionOrNull())
+
+                                    val hotTransportManifest = PluginManifest(
+                                        id = PluginId.parse("community.hot-transport"),
+                                        publisher = "community.test",
+                                        version = "0.1.0",
+                                        apiRange = "^0.1.28",
+                                        roles = listOf(PluginRole.Transport),
+                                    )
+                                    left.host.registerExternal(HostPluginDefinition(hotTransportManifest, {
+                                        object : IPlugin, ITransport {
+                                            override val descriptor = TransportProviderDescriptor(TransportProviderId.parse("community.hot-transport"), mode, 1200)
+                                            override suspend fun initialize(context: IPluginContext) = Unit
+                                            override suspend fun release() = Unit
+                                        }
+                                    }))
+                                    assertTrue(left.host.snapshots.any { it.id == hotTransportManifest.id && it.state == PluginRuntimeState.PendingRestart })
+                                    assertNotNull(runCatching { left.host.activateExternal(hotTransportManifest.id) }.exceptionOrNull())
+                                    assertNotNull(runCatching {
+                                        left.host.replaceReleasedExternal(HostPluginDefinition(hotTransportManifest, {
+                                            object : IPlugin, ITransport {
+                                                override val descriptor = TransportProviderDescriptor(TransportProviderId.parse("community.hot-transport"), mode, 1200)
+                                                override suspend fun initialize(context: IPluginContext) = Unit
+                                                override suspend fun release() = Unit
+                                            }
+                                        }))
+                                    }.exceptionOrNull())
+                                    assertNotNull(runCatching { left.host.deactivateExternal(left.transport.declaration.id) }.exceptionOrNull())
+                                    assertEquals(ProtocolSessionPhase.Authenticated, left.connectionsUi.getSessions().single().phase)
+
+                                    // 3. Closing UI plugin & disposing UI subscriptions does NOT stop backend 0.2.0 session or channels!
+                                    uiProbe.cachedUiSelectedBoolean = false
+                                    val revokedTrustUpdates = checkNotNull(uiProbe.trustUpdatesProxy)
+                                    directTrustSub.close()
+                                    left.host.deactivateExternal(uiPluginId)
+
+                                    assertTrue(left.host.snapshots.any { it.id == uiPluginId && it.state == PluginRuntimeState.Released })
+                                    assertThrows(ServiceAccessException::class.java) { revokedTrustUpdates.getStatus() }
+
+                                    assertEquals(ProtocolSessionPhase.Authenticated, left.connectionsUi.getSessions().single().phase)
+                                    assertEquals(ProtocolSessionPhase.Authenticated, right.connectionsUi.getSessions().single().phase)
+                                    val afterUiClose = left.trust.getSnapshot().activeSessions.single()
+                                    assertTrue(afterUiClose.isAuthenticated)
+                                    assertEquals(1, afterUiClose.activeChannelCount)
+                                    assertFalse(left.connectionsUi.closeIdleSession(leftSession.binding.sessionId))
+
+                                    // Verify fresh channel exchange on the same unbroken 0.2.0 session after UI closure!
+                                    val leftBefore = left.readPeerPluginReceivedCount()
+                                    val rightBefore = right.readPeerPluginReceivedCount()
+                                    assertEquals(BusinessInstanceState.Released, left.businessUi.stop(leftPeerReq).state)
+                                    assertEquals(BusinessInstanceState.Released, right.businessUi.stop(rightPeerReq).state)
+
+                                    val leftPeerReq2 = left.businessUi.prepare(PluginId.parse("sample.peer"), leftSession.binding.sessionId)
+                                    val rightPeerReq2 = right.businessUi.prepare(PluginId.parse("sample.peer"), rightSession.binding.sessionId)
+                                    coroutineScope {
+                                        val s1 = async { left.businessUi.start(leftPeerReq2) }
+                                        val s2 = async { right.businessUi.start(rightPeerReq2) }
+                                        s1.await(); s2.await()
+                                    }
+                                    while (left.readPeerPluginReceivedCount() <= leftBefore || right.readPeerPluginReceivedCount() <= rightBefore) delay(15)
+
+                                    assertEquals(BusinessInstanceState.Released, left.businessUi.stop(leftPeerReq2).state)
+                                    assertEquals(BusinessInstanceState.Released, right.businessUi.stop(rightPeerReq2).state)
+                                    assertEquals(0, left.trust.getSnapshot().activeSessions.single().activeChannelCount)
+
+                                    assertTrue(left.connectionsUi.closeIdleSession(leftSession.binding.sessionId))
+                                    while (right.connectionsUi.getSessions().isNotEmpty()) delay(15)
+                                    assertTrue(left.trust.getSnapshot().activeSessions.isEmpty())
                                 } finally {
                                     invitation.close()
                                     listening.cancelAndJoin()
@@ -484,6 +693,7 @@ class CandidateSdkConsumerAndMultiSessionTest {
         val businessUi = PublicBusinessInstancesBridge({ host }, sessions, channels)
         val connectionsUi = PublicPeerConnectionsBridge(peers, transports, sessions, dispatcher, localPeer)
         val transport = ConsumerTransport(network, localPeer)
+        val trust = TrustDomainService(state, sessions::getProtocolSessions, sessionRegistry::getSnapshot, peers::getSnapshot)
         private var peerPluginInstance: Any? = null
 
         init {
@@ -492,6 +702,7 @@ class CandidateSdkConsumerAndMultiSessionTest {
                 HostPluginDefinition(PeerDirectoryPlugin.declaration, { PeerDirectoryPlugin(peers) }),
                 HostPluginDefinition(TransportRuntime.declaration, { transports }),
                 HostPluginDefinition(SessionDirectoryPlugin.declaration, { sessions }),
+                HostPluginDefinition(TrustCorePlugin.declaration, { TrustCorePlugin(trust) }),
                 HostPluginDefinition(ConfirmedConnectionDispatcher.declaration, { dispatcher }),
                 HostPluginDefinition(BusinessChannelServicesPlugin.declaration, { channels }),
                 HostPluginDefinition(PublicBusinessInstancesBridge.declaration, { businessUi }),
@@ -584,6 +795,59 @@ class CandidateSdkConsumerAndMultiSessionTest {
             val snap = entry.controller.snapshot
             history[id] = snap
             return snap
+        }
+    }
+
+    private class IsolationUiProbePlugin : IPlugin, IPeerSnapshotObserver, ISessionSnapshotObserver, ITrustSnapshotObserver {
+        private var peerUpdates: IServiceLease<IPeerUpdates>? = null
+        private var sessionUpdates: IServiceLease<ISessionUpdates>? = null
+        private var trustDirectory: IServiceLease<ITrustDomainDirectory>? = null
+        private var trustUpdates: IServiceLease<ITrustUpdates>? = null
+        val trustUpdatesProxy: ITrustUpdates? get() = trustUpdates?.service
+        @Volatile var cachedUiSelectedBoolean: Boolean = false
+        val observedTrustSnapshots = AtomicInteger(0)
+
+        override suspend fun initialize(context: IPluginContext) {
+            peerUpdates = context.services.acquire(CapabilityId.parse("peer.updates"), IPeerUpdates::class.java)
+            sessionUpdates = context.services.acquire(CapabilityId.parse("session.updates"), ISessionUpdates::class.java)
+            trustDirectory = context.services.acquire(CapabilityId.parse("trust.directory"), ITrustDomainDirectory::class.java)
+            trustUpdates = context.services.acquire(CapabilityId.parse("trust.updates"), ITrustUpdates::class.java)
+            peerUpdates!!.service.subscribe(this)
+            sessionUpdates!!.service.subscribe(this)
+            trustUpdates!!.service.subscribe(this)
+        }
+
+        override fun onSnapshot(snapshot: PeerDirectorySnapshot) = Unit
+        override fun onSnapshot(snapshot: SessionDirectorySnapshot) = Unit
+        override fun onSnapshot(snapshot: TrustDomainViewSnapshot) { observedTrustSnapshots.incrementAndGet() }
+
+        override suspend fun release() {
+            trustUpdates?.release()
+            trustDirectory?.release()
+            sessionUpdates?.release()
+            peerUpdates?.release()
+        }
+    }
+
+    private class ThrowingBusinessPlugin : IPlugin, IBusinessPlugin {
+        override suspend fun initialize(context: IPluginContext) = Unit
+        override suspend fun release() = Unit
+        override fun createInstance(context: IBusinessContext): IBusinessInstance = object : IBusinessInstance {
+            @Volatile private var current = BusinessInstanceSnapshot(
+                context.request.id,
+                context.request.scope,
+                context.request.generation,
+                BusinessInstanceState.Created,
+            )
+            override val snapshot: BusinessInstanceSnapshot get() = current
+            override suspend fun start() {
+                current = current.copy(
+                    state = BusinessInstanceState.StartFailed,
+                    failure = PluginFailure(PluginFailureCode.InternalFailure, "Simulated dependent business start failure."),
+                )
+                throw IllegalStateException("Simulated dependent business start failure.")
+            }
+            override suspend fun stop() = Unit
         }
     }
 

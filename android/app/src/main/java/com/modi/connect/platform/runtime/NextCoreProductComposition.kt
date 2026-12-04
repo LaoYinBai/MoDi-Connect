@@ -51,6 +51,20 @@ internal class NextCoreProductComposition private constructor(
         prepareNative = audioCapture::prepare, prepareIntent = audioCapture::register)
     val businessInstances: IBusinessInstanceCommands = BusinessInstancesPlugin({ host }, sessionControl, businessChannels) { it == com.modi.connect.plugins.audio.AudioPlugin.declaration.id }
     val peerConnections: com.modi.connect.core.peers.IPeerConnectionCommands = PeerConnectionsPlugin { this }
+    private val identityCrypto = if (context != null && com.modi.connect.BuildConfig.PROTOCOL_INTEGRATION) {
+        ApprovedProtocolPlugin.getIntegrationIdentityCrypto()
+    } else null
+    val trust: TrustDomainService = TrustDomainService(
+        store = state,
+        protocolSessions = sessionControl::getProtocolSessions,
+        sessionTopology = sessions::getSnapshot,
+        peerDirectory = peers::getSnapshot,
+        derivePublicKey = identityCrypto?.publicKey,
+        signWithSeed = identityCrypto?.sign,
+    )
+    val trustControl: TrustCorePlugin = TrustCorePlugin(trust)
+    val trustDirectory: com.modi.connect.core.trust.ITrustDomainDirectory = trust.createDirectoryView()
+    val trustRecovery: com.modi.connect.core.trust.ITrustRecoveryCommands = trust.createBorrowedRecoveryCommands()
     val discovery = PeerDiscoveryPlugin(peers, transports::getDiscoveryProviders, transports::discover)
     val nativeLan = context?.let { com.modi.connect.transports.lan.android.AndroidLanTransportPlugin(it, "0.0.0.0", 0, "MoDi-" + localPeer.value.take(8)) }
     val nativeUsb = context?.let { com.modi.connect.transports.usb.UsbTransportPlugin(0) }
@@ -61,6 +75,7 @@ internal class NextCoreProductComposition private constructor(
         HostPluginDefinition(BusinessChannelServicesPlugin.declaration, { businessChannels }),
         HostPluginDefinition(BusinessInstancesPlugin.declaration, { businessInstances as BusinessInstancesPlugin }),
         HostPluginDefinition(PeerConnectionsPlugin.declaration, { peerConnections as PeerConnectionsPlugin }),
+        HostPluginDefinition(TrustCorePlugin.declaration, { trustControl }),
         HostPluginDefinition(com.modi.connect.audio.platform.AndroidAudioServicesPlugin.declaration, { audioPlatform }),
         HostPluginDefinition(AndroidCaptureOwnerPlugin.declaration, { audioCapture }),
         HostPluginDefinition(ProductBusinessPlugin.declaration(com.modi.connect.plugins.audio.AudioPlugin.declaration.id, listOf(AndroidCaptureOwnerPlugin.declaration.id)), { audioClient }),

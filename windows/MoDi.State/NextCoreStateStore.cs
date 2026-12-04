@@ -35,6 +35,7 @@ public sealed class NextCoreStateStore : IDisposable
     private readonly BoundIdentity? _identity;
     private NextCoreStateSnapshot _state;
     private bool _closed, _poisoned;
+    internal event Action? Changed;
     private const int MaximumBytes = 262144;
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -121,6 +122,23 @@ public sealed class NextCoreStateStore : IDisposable
                 Convert.ToHexStringLower(publicKey), 1);
         }
 
+        internal StoredTrustDomain StageReplacementTrustDomain(string previousDomainId)
+        {
+            var root = trustRoot ?? throw new InvalidOperationException("No protected trust authority for this profile");
+            byte[] publicKey = root.StageReplacementDomainRoot();
+            string domainId;
+            do
+            {
+                domainId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            } while (string.Equals(domainId, previousDomainId, StringComparison.Ordinal));
+            return new(domainId, DerivePeer(publicKey), Convert.ToHexStringLower(publicKey), 1);
+        }
+
+        internal void CommitReplacementTrustDomain() =>
+            (trustRoot ?? throw new InvalidOperationException("No protected trust authority for this profile")).CommitReplacementDomainRoot();
+
+        internal void DiscardReplacementTrustDomain() => trustRoot?.DiscardReplacementDomainRoot();
+
         internal bool Matches(StoredTrustDomain domain)
         {
             if (trustRoot is null) return false;
@@ -155,6 +173,8 @@ public sealed class NextCoreStateStore : IDisposable
                 throw new InvalidOperationException("A first domain requires a fresh protected profile");
             var domain = identity.InitializeTrustDomain();
             Commit(_state with { SchemaVersion = 3, Admissions = [], TrustDomain = domain });
+            WriteBackupReminderCore(new(domain.Id, MoDi.App.Contracts.Trust.TrustBackupReminderState.PendingFirstBackup, _state.Revision, null));
+            Changed?.Invoke();
             return domain;
         }
     }
@@ -179,6 +199,201 @@ public sealed class NextCoreStateStore : IDisposable
         {
             EnsureActive();
             return _state.TrustDomain is null ? TrustBackupAvailability.Unavailable : TrustBackupAvailability.ConfigurationOnly;
+        }
+    }
+
+    public MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot GetTrustRecoverability()
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            if (_state.TrustDomain is not { } domain)
+            {
+                return new(
+                    MoDi.App.Contracts.Trust.TrustRecoverabilityKind.Unavailable,
+                    HasTrustDomain: false,
+                    LocalIsDomainAdmin: false,
+                    CanExportConfiguration: false,
+                    HasActiveRecoveryAuthority: false,
+                    ActiveRecoveryRevision: null,
+                    CanRecoverExistingDomain: false,
+                    AllCredentialsLostRequiresNewDomain: false);
+            }
+            bool isAdmin = _identity?.Matches(domain) == true;
+            bool hasRecovery = _state.RecoveryAuthority?.PublicKey is not null;
+            long? recoveryRev = hasRecovery ? _state.RecoveryAuthority!.Revision : null;
+            var kind = !isAdmin && !hasRecovery
+                ? MoDi.App.Contracts.Trust.TrustRecoverabilityKind.Unavailable
+                : hasRecovery
+                    ? MoDi.App.Contracts.Trust.TrustRecoverabilityKind.ConfigurationAndIdentityRecovery
+                    : MoDi.App.Contracts.Trust.TrustRecoverabilityKind.ConfigurationOnly;
+            bool canRecover = isAdmin || hasRecovery;
+            return new(
+                kind,
+                HasTrustDomain: true,
+                LocalIsDomainAdmin: isAdmin,
+                CanExportConfiguration: isAdmin,
+                HasActiveRecoveryAuthority: hasRecovery,
+                ActiveRecoveryRevision: recoveryRev,
+                CanRecoverExistingDomain: canRecover,
+                AllCredentialsLostRequiresNewDomain: !canRecover);
+        }
+    }
+
+    public bool LocalMatchesDomainRoot()
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            return _state.TrustDomain is { } domain && _identity?.Matches(domain) == true;
+        }
+    }
+
+    private sealed record StoredBackupReminder(
+        [property: JsonRequired] string DomainId,
+        [property: JsonRequired] MoDi.App.Contracts.Trust.TrustBackupReminderState State,
+        [property: JsonRequired] long PendingSinceRevision,
+        long? LastCompletedRevision = null);
+
+    private string BackupReminderPath => Path.Combine(Path.GetDirectoryName(_path)!, "trust-backup-reminder.json");
+
+    public MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot GetBackupReminderSnapshot()
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            if (_state.TrustDomain is not { } domain || _identity?.Matches(domain) != true)
+                return new(MoDi.App.Contracts.Trust.TrustBackupReminderState.NotApplicable);
+            var stored = ReadBackupReminderCore(domain.Id);
+            return stored is null
+                ? new(MoDi.App.Contracts.Trust.TrustBackupReminderState.PendingFirstBackup, domain.Id, _state.Revision, null)
+                : new(stored.State, stored.DomainId, stored.PendingSinceRevision, stored.LastCompletedRevision);
+        }
+    }
+
+    public MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot DismissBackupReminder()
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            var domain = _state.TrustDomain ?? throw new InvalidOperationException("No active trust domain");
+            if (_identity?.Matches(domain) != true)
+                throw new InvalidOperationException("Protected domain authority is unavailable");
+            var existing = ReadBackupReminderCore(domain.Id);
+            var nextState = existing?.State == MoDi.App.Contracts.Trust.TrustBackupReminderState.Completed
+                ? MoDi.App.Contracts.Trust.TrustBackupReminderState.Completed
+                : MoDi.App.Contracts.Trust.TrustBackupReminderState.Dismissed;
+            var next = new StoredBackupReminder(
+                domain.Id,
+                nextState,
+                existing?.PendingSinceRevision ?? _state.Revision,
+                existing?.LastCompletedRevision);
+            WriteBackupReminderCore(next);
+            Changed?.Invoke();
+            return new(next.State, next.DomainId, next.PendingSinceRevision, next.LastCompletedRevision);
+        }
+    }
+
+    public MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot MarkBackupCompleted()
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            var domain = _state.TrustDomain ?? throw new InvalidOperationException("No active trust domain");
+            if (_identity?.Matches(domain) != true)
+                throw new InvalidOperationException("Protected domain authority is unavailable");
+            var existing = ReadBackupReminderCore(domain.Id);
+            var next = new StoredBackupReminder(
+                domain.Id,
+                MoDi.App.Contracts.Trust.TrustBackupReminderState.Completed,
+                existing?.PendingSinceRevision ?? _state.Revision,
+                _state.Revision);
+            WriteBackupReminderCore(next);
+            Changed?.Invoke();
+            return new(next.State, next.DomainId, next.PendingSinceRevision, next.LastCompletedRevision);
+        }
+    }
+
+    private StoredBackupReminder? ReadBackupReminderCore(string expectedDomainId)
+    {
+        string reminderPath = BackupReminderPath;
+        CheckNoLinks(reminderPath);
+        if (!File.Exists(reminderPath)) return null;
+        using var stream = new FileStream(reminderPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length > 4096) throw new InvalidDataException("Backup reminder metadata budget exceeded");
+        var stored = JsonSerializer.Deserialize<StoredBackupReminder>(stream, Json)
+            ?? throw new InvalidDataException("Invalid backup reminder metadata");
+        return string.Equals(stored.DomainId, expectedDomainId, StringComparison.Ordinal) ? stored : null;
+    }
+
+    private void WriteBackupReminderCore(StoredBackupReminder reminder)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(reminder, Json);
+        WriteOwnedDocument(BackupReminderPath, bytes);
+    }
+
+    /// <summary>Explicit local domain exit and new-domain creation when credentials are permanently lost.
+    /// Atomically stages both the replacement root and clean state before committing; old domain A rights are never inherited.</summary>
+    public StoredTrustDomain LeaveOldDomainAndInitializeNewDomain(string expectedOldDomainId)
+    {
+        if (!StoredTrustDomain.IsFingerprint(expectedOldDomainId))
+            throw new ArgumentException("Valid expected old domain identifier is required.", nameof(expectedOldDomainId));
+        lock (_gate)
+        {
+            EnsureActive();
+            if (_state.TrustDomain is not { } oldDomain || !string.Equals(oldDomain.Id, expectedOldDomainId, StringComparison.Ordinal))
+                throw new InvalidOperationException("Current trust domain does not match the confirmed domain to leave.");
+            var identity = _identity ?? throw new InvalidOperationException("Protected domain authority is unavailable.");
+            var newDomain = identity.StageReplacementTrustDomain(oldDomain.Id);
+            var nextState = new NextCoreStateSnapshot(
+                SchemaVersion: 3,
+                Revision: checked(_state.Revision + 1),
+                LocalPeer: _state.LocalPeer,
+                Peers: [],
+                Recoveries: [],
+                Admissions: [],
+                TrustDomain: newDomain,
+                PendingTrustImport: null,
+                RecoveryAuthority: null);
+            Validate(nextState);
+            byte[] stateBytes = JsonSerializer.SerializeToUtf8Bytes(nextState, Json);
+            if (stateBytes.Length > MaximumBytes)
+            {
+                identity.DiscardReplacementTrustDomain();
+                throw new InvalidDataException("State budget exceeded");
+            }
+            string stagingState = _path + ".new";
+            try
+            {
+                CheckNoLinks(_path);
+                CheckNoLinks(stagingState);
+                using (var output = new FileStream(stagingState, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                {
+                    output.Write(stateBytes);
+                    output.Flush(flushToDisk: true);
+                }
+            }
+            catch
+            {
+                identity.DiscardReplacementTrustDomain();
+                throw;
+            }
+
+            try
+            {
+                identity.CommitReplacementTrustDomain();
+                File.Move(stagingState, _path, overwrite: true);
+                _state = nextState;
+                _liveAdmissions.Clear();
+                WriteBackupReminderCore(new(newDomain.Id, MoDi.App.Contracts.Trust.TrustBackupReminderState.PendingFirstBackup, _state.Revision, null));
+                Changed?.Invoke();
+                return newDomain;
+            }
+            catch
+            {
+                _poisoned = true;
+                throw;
+            }
         }
     }
 
@@ -416,6 +631,12 @@ public sealed class NextCoreStateStore : IDisposable
         foreach (var instance in _liveAdmissions.Values.Where(entry => entry.Admission.RecoveryRevision is not null && !entry.Confirmed)
             .Select(entry => entry.Admission.Instance).ToArray())
             _liveAdmissions.Remove(instance);
+        if (key is not null)
+        {
+            var existing = ReadBackupReminderCore(domain.Id);
+            WriteBackupReminderCore(new(domain.Id, MoDi.App.Contracts.Trust.TrustBackupReminderState.PendingFirstBackup, _state.Revision, existing?.LastCompletedRevision));
+        }
+        Changed?.Invoke();
         return recovery;
     }
 
@@ -720,6 +941,7 @@ public sealed class NextCoreStateStore : IDisposable
     {
         var next = state with { Revision = checked(_state.Revision + 1) }; Validate(next);
         try { WriteDocument(next); _state = next; } catch { _poisoned = true; throw; }
+        Changed?.Invoke();
     }
     private void WriteDocument(NextCoreStateSnapshot state)
     {

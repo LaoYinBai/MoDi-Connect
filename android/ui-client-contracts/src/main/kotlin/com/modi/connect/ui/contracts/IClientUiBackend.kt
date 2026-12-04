@@ -12,6 +12,8 @@ interface IClientUiBackend {
     val businessInstances: com.modi.connect.core.plugins.IBusinessInstanceCommands? get() = null
     val pluginImports: com.modi.connect.core.plugins.IPluginImportCommands? get() = null
     val pluginCommands: com.modi.connect.core.plugins.IPluginManagementCommands? get() = null
+    val trustDirectory: com.modi.connect.core.trust.ITrustDomainDirectory? get() = null
+    val trustRecovery: com.modi.connect.core.trust.ITrustRecoveryCommands? get() = null
     /** Prepare an exact authenticated target before requesting native capture consent. */
     suspend fun prepareStart(request: LinkStartRequest): Boolean = true
     /** Pass an opaque scanned presentation to the approved protocol; UI never parses wire identity. */

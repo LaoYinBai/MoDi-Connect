@@ -82,7 +82,8 @@ public sealed class ProductionComposition : IDisposable
 
         UiServices = new AvaloniaUiBackend(Receiver, Pairing, Audio, Network, Appearance, ImageSelection, Startup,
             PersonalizationReset, Logs, Markdown, ExternalNavigation, Clipboard, Plugins, [AudioFeature],
-            ApplicationVersion(), timeProvider, onboardingService, product.PluginImports, product.PluginCompanions, product.BusinessInstances, product.PeerConnections);
+            ApplicationVersion(), timeProvider, onboardingService, product.PluginImports, product.PluginCompanions,
+            product.BusinessInstances, product.PeerConnections, product.TrustDirectory, product.TrustRecovery);
         _uiRegistration = uiRegistration ?? new(OfficialUiPlugin.Declaration, () => new OfficialUiPlugin());
 
     }

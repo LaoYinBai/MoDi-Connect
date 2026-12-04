@@ -14,9 +14,55 @@ public sealed class ProtectedLocalIdentity(
     private static readonly byte[] Header = "MDI1"u8.ToArray();
     private const int KeySize = 32;
     private const int MaxRecordSize = 4096;
+    private readonly bool _trustDomainRoot = trustDomainRoot;
     private readonly string _path = Path.IsPathFullyQualified(profileRoot)
         ? Path.Combine(Path.GetFullPath(profileRoot), "nextcore2", FileName(trustDomainRoot))
         : throw new ArgumentException("An absolute owned profile root is required", nameof(profileRoot));
+
+    internal byte[] StageReplacementDomainRoot()
+    {
+        if (!_trustDomainRoot)
+            throw new InvalidOperationException("Device local identity is never overwritten by domain reset");
+        string staging = _path + ".domain-reset";
+        NextCoreStateStore.CheckNoLinks(_path);
+        NextCoreStateStore.CheckNoLinks(staging);
+        if (File.Exists(staging)) File.Delete(staging);
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        byte[] seed = RandomNumberGenerator.GetBytes(KeySize);
+        try
+        {
+            byte[] publicKey = derivePublicKey(seed);
+            byte[] protectedSeed = protect(seed);
+            if (publicKey.Length != KeySize || protectedSeed.Length is < 1 or > MaxRecordSize - KeySize - 4)
+                throw new InvalidDataException("Invalid protected identity result");
+            using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                output.Write(Header);
+                output.Write(publicKey);
+                output.Write(protectedSeed);
+                output.Flush(flushToDisk: true);
+            }
+            return publicKey;
+        }
+        finally { CryptographicOperations.ZeroMemory(seed); }
+    }
+
+    internal void CommitReplacementDomainRoot()
+    {
+        if (!_trustDomainRoot)
+            throw new InvalidOperationException("Device local identity is never overwritten by domain reset");
+        string staging = _path + ".domain-reset";
+        NextCoreStateStore.CheckNoLinks(_path);
+        NextCoreStateStore.CheckNoLinks(staging);
+        File.Move(staging, _path, overwrite: true);
+    }
+
+    internal void DiscardReplacementDomainRoot()
+    {
+        string staging = _path + ".domain-reset";
+        NextCoreStateStore.CheckNoLinks(staging);
+        if (File.Exists(staging)) File.Delete(staging);
+    }
 
     internal bool OwnsProfile(string root, bool trustDomainRoot = false) => Path.IsPathFullyQualified(root) && string.Equals(_path,
         Path.Combine(Path.GetFullPath(root), "nextcore2", FileName(trustDomainRoot)), StringComparison.Ordinal);

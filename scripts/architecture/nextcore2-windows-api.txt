@@ -1300,3 +1300,577 @@ MoDi.App.Contracts.Transports.TransportSendReceipt
   Method MoDi.App.Contracts.Transports.TransportSendReceipt <Clone>$()
   Method System.String ToString()
   Property Int32 BytesTransferred
+MoDi.App.Contracts.Trust.ExportedIdentityRecoveryBundle
+  Constructor Void .ctor(MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor, System.ReadOnlyMemory`1[System.Byte])
+  Method Boolean Equals(MoDi.App.Contracts.Trust.ExportedIdentityRecoveryBundle)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.ExportedIdentityRecoveryBundle, MoDi.App.Contracts.Trust.ExportedIdentityRecoveryBundle)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.ExportedIdentityRecoveryBundle, MoDi.App.Contracts.Trust.ExportedIdentityRecoveryBundle)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Trust.ExportedIdentityRecoveryBundle <Clone>$()
+  Method MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor get_Descriptor()
+  Method System.ReadOnlyMemory`1[System.Byte] get_EncryptedEnvelope()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor ByRef, System.ReadOnlyMemory`1[System.Byte] ByRef)
+  Method Void set_Descriptor(MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor)
+  Method Void set_EncryptedEnvelope(System.ReadOnlyMemory`1[System.Byte])
+  Property MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor Descriptor
+  Property System.ReadOnlyMemory`1[System.Byte] EncryptedEnvelope
+MoDi.App.Contracts.Trust.ITrustDomainDirectory
+  Method MoDi.App.Contracts.Trust.TrustDomainViewSnapshot GetSnapshot()
+  Method MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot GetRecoverability()
+MoDi.App.Contracts.Trust.ITrustRecoveryCommands
+  Method Byte[] ExportConfigurationBackup(MoDi.App.Contracts.Trust.TrustSecretPassphrase, Int32)
+  Method MoDi.App.Contracts.Trust.ExportedIdentityRecoveryBundle RegisterOrRotateRecoveryBundle(MoDi.App.Contracts.Trust.TrustSecretPassphrase, Int32)
+  Method MoDi.App.Contracts.Trust.LeaveDomainConfirmationReceipt PrepareLeaveOldDomainConfirmation(System.String)
+  Method MoDi.App.Contracts.Trust.StagedTrustBackupReceipt StageConfigurationBackupImport(System.ReadOnlyMemory`1[System.Byte], MoDi.App.Contracts.Trust.TrustSecretPassphrase)
+  Method MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot DismissBackupReminder()
+  Method MoDi.App.Contracts.Trust.TrustConfigurationDocumentSnapshot CaptureConfigurationSnapshot()
+  Method MoDi.App.Contracts.Trust.TrustConfigurationDocumentSnapshot VerifyConfigurationBackup(System.ReadOnlyMemory`1[System.Byte], MoDi.App.Contracts.Trust.TrustSecretPassphrase)
+  Method MoDi.App.Contracts.Trust.TrustDomainViewSnapshot GetSnapshot()
+  Method MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot CommitConfigurationBackupImport(MoDi.App.Contracts.Trust.StagedTrustBackupReceipt)
+  Method MoDi.App.Contracts.Trust.TrustTransferConsentReceipt AuthorizeCrossDeviceTransfer(MoDi.App.Contracts.Connectivity.SessionId, MoDi.App.Contracts.Trust.TrustTransferPayloadKind)
+  Method MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot InitializeFirstTrustDomain()
+  Method MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot LeaveOldDomainAndInitializeNewDomain(MoDi.App.Contracts.Trust.LeaveDomainConfirmationReceipt)
+  Method MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot AuthorizeNewBoundKeyWithRecoveryBundle(System.ReadOnlyMemory`1[System.Byte], MoDi.App.Contracts.Trust.TrustSecretPassphrase, MoDi.App.Contracts.Trust.TrustPreparedRecoveryClaim)
+  Method System.IDisposable Subscribe(MoDi.App.Contracts.Trust.ITrustSnapshotObserver)
+  Method System.Threading.Tasks.Task SendEncryptedBackupAsync(MoDi.App.Contracts.Channels.IChannelFactory, MoDi.App.Contracts.Trust.TrustTransferConsentReceipt, System.ReadOnlyMemory`1[System.Byte], System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[System.Byte[]] ReceiveEncryptedBackupAsync(MoDi.App.Contracts.Channels.IChannelFactory, MoDi.App.Contracts.Trust.TrustTransferPayloadKind, Boolean, System.Threading.CancellationToken)
+  Method Void RevokeRecoveryCredentials(Int64)
+MoDi.App.Contracts.Trust.ITrustSnapshotObserver
+  Method Void OnSnapshot(MoDi.App.Contracts.Trust.TrustDomainViewSnapshot)
+MoDi.App.Contracts.Trust.ITrustUpdates
+  Method MoDi.App.Contracts.Trust.TrustSubscriptionSnapshot GetStatus()
+  Method Void Subscribe(MoDi.App.Contracts.Trust.ITrustSnapshotObserver)
+MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor
+  Constructor Void .ctor(System.String, Int64, Int64, System.String, System.String)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor, MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor, MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor)
+  Method Int32 GetHashCode()
+  Method Int64 get_RecoveryRevision()
+  Method Int64 get_RootRevision()
+  Method MoDi.App.Contracts.Trust.IdentityRecoveryBundleDescriptor <Clone>$()
+  Method System.String ToString()
+  Method System.String get_DomainId()
+  Method System.String get_EnvelopeSha256()
+  Method System.String get_RecoveryPublicKeyHex()
+  Method Void Deconstruct(System.String ByRef, Int64 ByRef, Int64 ByRef, System.String ByRef, System.String ByRef)
+  Method Void set_DomainId(System.String)
+  Method Void set_EnvelopeSha256(System.String)
+  Method Void set_RecoveryPublicKeyHex(System.String)
+  Method Void set_RecoveryRevision(Int64)
+  Method Void set_RootRevision(Int64)
+  Property Int64 RecoveryRevision
+  Property Int64 RootRevision
+  Property System.String DomainId
+  Property System.String EnvelopeSha256
+  Property System.String RecoveryPublicKeyHex
+MoDi.App.Contracts.Trust.LeaveDomainConfirmationReceipt
+  Constructor Void .ctor(System.Guid, System.String, Int64)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.LeaveDomainConfirmationReceipt)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.LeaveDomainConfirmationReceipt, MoDi.App.Contracts.Trust.LeaveDomainConfirmationReceipt)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.LeaveDomainConfirmationReceipt, MoDi.App.Contracts.Trust.LeaveDomainConfirmationReceipt)
+  Method Int32 GetHashCode()
+  Method Int64 get_ExpectedLocalRevision()
+  Method MoDi.App.Contracts.Trust.LeaveDomainConfirmationReceipt <Clone>$()
+  Method System.Guid get_ConfirmationId()
+  Method System.String ToString()
+  Method System.String get_ExpectedOldDomainId()
+  Method Void Deconstruct(System.Guid ByRef, System.String ByRef, Int64 ByRef)
+  Method Void set_ConfirmationId(System.Guid)
+  Method Void set_ExpectedLocalRevision(Int64)
+  Method Void set_ExpectedOldDomainId(System.String)
+  Property Int64 ExpectedLocalRevision
+  Property System.Guid ConfirmationId
+  Property System.String ExpectedOldDomainId
+MoDi.App.Contracts.Trust.StagedTrustBackupReceipt
+  Constructor Void .ctor(System.Guid, Int64, MoDi.App.Contracts.Trust.TrustImportDiffSnapshot)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.StagedTrustBackupReceipt)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.StagedTrustBackupReceipt, MoDi.App.Contracts.Trust.StagedTrustBackupReceipt)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.StagedTrustBackupReceipt, MoDi.App.Contracts.Trust.StagedTrustBackupReceipt)
+  Method Int32 GetHashCode()
+  Method Int64 get_ExpectedLocalRevision()
+  Method MoDi.App.Contracts.Trust.StagedTrustBackupReceipt <Clone>$()
+  Method MoDi.App.Contracts.Trust.TrustImportDiffSnapshot get_Diff()
+  Method System.Guid get_StageId()
+  Method System.String ToString()
+  Method Void Deconstruct(System.Guid ByRef, Int64 ByRef, MoDi.App.Contracts.Trust.TrustImportDiffSnapshot ByRef)
+  Method Void set_Diff(MoDi.App.Contracts.Trust.TrustImportDiffSnapshot)
+  Method Void set_ExpectedLocalRevision(Int64)
+  Method Void set_StageId(System.Guid)
+  Property Int64 ExpectedLocalRevision
+  Property MoDi.App.Contracts.Trust.TrustImportDiffSnapshot Diff
+  Property System.Guid StageId
+MoDi.App.Contracts.Trust.TrustActiveSessionProjection
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.SessionId, MoDi.App.Contracts.Connectivity.PeerId, Boolean, Boolean, Int32)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustActiveSessionProjection)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_IsAuthenticated()
+  Method Boolean get_IsRecovering()
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustActiveSessionProjection, MoDi.App.Contracts.Trust.TrustActiveSessionProjection)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustActiveSessionProjection, MoDi.App.Contracts.Trust.TrustActiveSessionProjection)
+  Method Int32 GetHashCode()
+  Method Int32 get_ActiveChannelCount()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_RemotePeer()
+  Method MoDi.App.Contracts.Connectivity.SessionId get_SessionId()
+  Method MoDi.App.Contracts.Trust.TrustActiveSessionProjection <Clone>$()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.SessionId ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, Boolean ByRef, Boolean ByRef, Int32 ByRef)
+  Method Void set_ActiveChannelCount(Int32)
+  Method Void set_IsAuthenticated(Boolean)
+  Method Void set_IsRecovering(Boolean)
+  Method Void set_RemotePeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_SessionId(MoDi.App.Contracts.Connectivity.SessionId)
+  Property Boolean IsAuthenticated
+  Property Boolean IsRecovering
+  Property Int32 ActiveChannelCount
+  Property MoDi.App.Contracts.Connectivity.PeerId RemotePeer
+  Property MoDi.App.Contracts.Connectivity.SessionId SessionId
+MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Trust.TrustBackupReminderState, System.String, System.Nullable`1[System.Int64], System.Nullable`1[System.Int64])
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot, MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot, MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Trust.TrustBackupReminderState get_State()
+  Method System.Nullable`1[System.Int64] get_LastCompletedRevision()
+  Method System.Nullable`1[System.Int64] get_PendingSinceRevision()
+  Method System.String ToString()
+  Method System.String get_DomainId()
+  Method Void Deconstruct(MoDi.App.Contracts.Trust.TrustBackupReminderState ByRef, System.String ByRef, System.Nullable`1[System.Int64] ByRef, System.Nullable`1[System.Int64] ByRef)
+  Method Void set_DomainId(System.String)
+  Method Void set_LastCompletedRevision(System.Nullable`1[System.Int64])
+  Method Void set_PendingSinceRevision(System.Nullable`1[System.Int64])
+  Method Void set_State(MoDi.App.Contracts.Trust.TrustBackupReminderState)
+  Property MoDi.App.Contracts.Trust.TrustBackupReminderState State
+  Property System.Nullable`1[System.Int64] LastCompletedRevision
+  Property System.Nullable`1[System.Int64] PendingSinceRevision
+  Property System.String DomainId
+MoDi.App.Contracts.Trust.TrustBackupReminderState
+  Field Int32 value__
+  Field MoDi.App.Contracts.Trust.TrustBackupReminderState Completed
+  Field MoDi.App.Contracts.Trust.TrustBackupReminderState Dismissed
+  Field MoDi.App.Contracts.Trust.TrustBackupReminderState NotApplicable
+  Field MoDi.App.Contracts.Trust.TrustBackupReminderState PendingFirstBackup
+MoDi.App.Contracts.Trust.TrustConfigurationDocumentSnapshot
+  Constructor Void .ctor(Int32, MoDi.App.Contracts.Connectivity.PeerId, Int64, MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustConfigurationDocumentSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustConfigurationDocumentSnapshot, MoDi.App.Contracts.Trust.TrustConfigurationDocumentSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustConfigurationDocumentSnapshot, MoDi.App.Contracts.Trust.TrustConfigurationDocumentSnapshot)
+  Method Int32 GetHashCode()
+  Method Int32 get_SchemaVersion()
+  Method Int64 get_SourceRevision()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_SourcePeer()
+  Method MoDi.App.Contracts.Trust.TrustConfigurationDocumentSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot get_Domain()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] get_RevokedPeers()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry] get_Grants()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry] get_Peers()
+  Method System.String ToString()
+  Method Void Deconstruct(Int32 ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, Int64 ByRef, MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef)
+  Method Void set_Domain(MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot)
+  Method Void set_Grants(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry])
+  Method Void set_Peers(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry])
+  Method Void set_RevokedPeers(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_SchemaVersion(Int32)
+  Method Void set_SourcePeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_SourceRevision(Int64)
+  Property Int32 SchemaVersion
+  Property Int64 SourceRevision
+  Property MoDi.App.Contracts.Connectivity.PeerId SourcePeer
+  Property MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot Domain
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] RevokedPeers
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry] Grants
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry] Peers
+MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Connectivity.PeerId, Int64, System.String)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry, MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry, MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry)
+  Method Int32 GetHashCode()
+  Method Int64 get_Revision()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_IssuerPeer()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_PeerId()
+  Method MoDi.App.Contracts.Trust.TrustConfigurationGrantEntry <Clone>$()
+  Method System.String ToString()
+  Method System.String get_PermissionDigest()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, Int64 ByRef, System.String ByRef)
+  Method Void set_IssuerPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_PeerId(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_PermissionDigest(System.String)
+  Method Void set_Revision(Int64)
+  Property Int64 Revision
+  Property MoDi.App.Contracts.Connectivity.PeerId IssuerPeer
+  Property MoDi.App.Contracts.Connectivity.PeerId PeerId
+  Property System.String PermissionDigest
+MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, Int32, System.String, System.String)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry, MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry, MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry)
+  Method Int32 GetHashCode()
+  Method Int32 get_IdentityAlgorithm()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_PeerId()
+  Method MoDi.App.Contracts.Trust.TrustConfigurationPeerEntry <Clone>$()
+  Method System.String ToString()
+  Method System.String get_Alias()
+  Method System.String get_PublicKeyHex()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, Int32 ByRef, System.String ByRef, System.String ByRef)
+  Method Void set_Alias(System.String)
+  Method Void set_IdentityAlgorithm(Int32)
+  Method Void set_PeerId(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_PublicKeyHex(System.String)
+  Property Int32 IdentityAlgorithm
+  Property MoDi.App.Contracts.Connectivity.PeerId PeerId
+  Property System.String Alias
+  Property System.String PublicKeyHex
+MoDi.App.Contracts.Trust.TrustDomainViewSnapshot
+  Constructor Void .ctor(Int64, MoDi.App.Contracts.Trust.TrustProfileHealthState, System.String, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId], MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustActiveSessionProjection], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustObservedCandidateProjection], MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot, MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot, MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustDomainViewSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustDomainViewSnapshot, MoDi.App.Contracts.Trust.TrustDomainViewSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustDomainViewSnapshot, MoDi.App.Contracts.Trust.TrustDomainViewSnapshot)
+  Method Int32 GetHashCode()
+  Method Int64 get_Revision()
+  Method MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot get_BackupReminder()
+  Method MoDi.App.Contracts.Trust.TrustDomainViewSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot get_PendingConfigurationReview()
+  Method MoDi.App.Contracts.Trust.TrustProfileHealthState get_Health()
+  Method MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot get_Recoverability()
+  Method MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot get_Domain()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] get_RememberedPeers()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] get_RevokedPeers()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustActiveSessionProjection] get_ActiveSessions()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustObservedCandidateProjection] get_ObservedCandidates()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot] get_TrustedGrants()
+  Method System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] get_LocalPeer()
+  Method System.String ToString()
+  Method System.String get_DiagnosticCode()
+  Method Void Deconstruct(Int64 ByRef, MoDi.App.Contracts.Trust.TrustProfileHealthState ByRef, System.String ByRef, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustActiveSessionProjection] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustObservedCandidateProjection] ByRef, MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot ByRef, MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot ByRef, MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot ByRef)
+  Method Void set_ActiveSessions(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustActiveSessionProjection])
+  Method Void set_BackupReminder(MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot)
+  Method Void set_DiagnosticCode(System.String)
+  Method Void set_Domain(MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot)
+  Method Void set_Health(MoDi.App.Contracts.Trust.TrustProfileHealthState)
+  Method Void set_LocalPeer(System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_ObservedCandidates(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustObservedCandidateProjection])
+  Method Void set_PendingConfigurationReview(MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot)
+  Method Void set_Recoverability(MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot)
+  Method Void set_RememberedPeers(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_Revision(Int64)
+  Method Void set_RevokedPeers(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_TrustedGrants(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot])
+  Property Int64 Revision
+  Property MoDi.App.Contracts.Trust.TrustBackupReminderSnapshot BackupReminder
+  Property MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot PendingConfigurationReview
+  Property MoDi.App.Contracts.Trust.TrustProfileHealthState Health
+  Property MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot Recoverability
+  Property MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot Domain
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] RememberedPeers
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] RevokedPeers
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustActiveSessionProjection] ActiveSessions
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustObservedCandidateProjection] ObservedCandidates
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot] TrustedGrants
+  Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] LocalPeer
+  Property System.String DiagnosticCode
+MoDi.App.Contracts.Trust.TrustImportDiffSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Trust.TrustImportDispositionKind, System.String, MoDi.App.Contracts.Connectivity.PeerId, Int64, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustImportDiffSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustImportDiffSnapshot, MoDi.App.Contracts.Trust.TrustImportDiffSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustImportDiffSnapshot, MoDi.App.Contracts.Trust.TrustImportDiffSnapshot)
+  Method Int32 GetHashCode()
+  Method Int64 get_SourceRevision()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_SourcePeer()
+  Method MoDi.App.Contracts.Trust.TrustImportDiffSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Trust.TrustImportDispositionKind get_Disposition()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] get_ConflictingPeers()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] get_NewlyObservedRevocations()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] get_PendingReviewPeers()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] get_PreservedLocalRevocations()
+  Method System.String ToString()
+  Method System.String get_BackupDigest()
+  Method Void Deconstruct(MoDi.App.Contracts.Trust.TrustImportDispositionKind ByRef, System.String ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, Int64 ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef)
+  Method Void set_BackupDigest(System.String)
+  Method Void set_ConflictingPeers(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_Disposition(MoDi.App.Contracts.Trust.TrustImportDispositionKind)
+  Method Void set_NewlyObservedRevocations(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_PendingReviewPeers(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_PreservedLocalRevocations(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_SourcePeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_SourceRevision(Int64)
+  Property Int64 SourceRevision
+  Property MoDi.App.Contracts.Connectivity.PeerId SourcePeer
+  Property MoDi.App.Contracts.Trust.TrustImportDispositionKind Disposition
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] ConflictingPeers
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] NewlyObservedRevocations
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] PendingReviewPeers
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] PreservedLocalRevocations
+  Property System.String BackupDigest
+MoDi.App.Contracts.Trust.TrustImportDispositionKind
+  Field Int32 value__
+  Field MoDi.App.Contracts.Trust.TrustImportDispositionKind ForeignDomain
+  Field MoDi.App.Contracts.Trust.TrustImportDispositionKind PendingReview
+  Field MoDi.App.Contracts.Trust.TrustImportDispositionKind StaleSource
+MoDi.App.Contracts.Trust.TrustObservedCandidateProjection
+  Constructor Void .ctor(System.Guid, MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Connectivity.TransportEndpoint, System.String, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustObservedCandidateProjection)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustObservedCandidateProjection, MoDi.App.Contracts.Trust.TrustObservedCandidateProjection)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustObservedCandidateProjection, MoDi.App.Contracts.Trust.TrustObservedCandidateProjection)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.TransportEndpoint get_Endpoint()
+  Method MoDi.App.Contracts.Plugins.TransportProviderId get_Provider()
+  Method MoDi.App.Contracts.Trust.TrustObservedCandidateProjection <Clone>$()
+  Method System.Guid get_ObservationId()
+  Method System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] get_ClaimedPeer()
+  Method System.String ToString()
+  Method System.String get_AdvertisedName()
+  Method Void Deconstruct(System.Guid ByRef, MoDi.App.Contracts.Plugins.TransportProviderId ByRef, MoDi.App.Contracts.Connectivity.TransportEndpoint ByRef, System.String ByRef, System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef)
+  Method Void set_AdvertisedName(System.String)
+  Method Void set_ClaimedPeer(System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_Endpoint(MoDi.App.Contracts.Connectivity.TransportEndpoint)
+  Method Void set_ObservationId(System.Guid)
+  Method Void set_Provider(MoDi.App.Contracts.Plugins.TransportProviderId)
+  Property MoDi.App.Contracts.Connectivity.TransportEndpoint Endpoint
+  Property MoDi.App.Contracts.Plugins.TransportProviderId Provider
+  Property System.Guid ObservationId
+  Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ClaimedPeer
+  Property System.String AdvertisedName
+MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot
+  Constructor Void .ctor(System.String, MoDi.App.Contracts.Connectivity.PeerId, Int64, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot, MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot, MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot)
+  Method Int32 GetHashCode()
+  Method Int64 get_SourceRevision()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_SourcePeer()
+  Method MoDi.App.Contracts.Trust.TrustPendingReviewSnapshot <Clone>$()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] get_PendingPeers()
+  Method System.String ToString()
+  Method System.String get_BackupDigest()
+  Method Void Deconstruct(System.String ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, Int64 ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] ByRef)
+  Method Void set_BackupDigest(System.String)
+  Method Void set_PendingPeers(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId])
+  Method Void set_SourcePeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_SourceRevision(Int64)
+  Property Int64 SourceRevision
+  Property MoDi.App.Contracts.Connectivity.PeerId SourcePeer
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Connectivity.PeerId] PendingPeers
+  Property System.String BackupDigest
+MoDi.App.Contracts.Trust.TrustPreparedRecoveryClaim
+  Constructor Void .ctor(System.String, System.String, MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Connectivity.PeerId, Int32, System.String, System.String, System.String, System.String, Int64, System.String, System.String)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustPreparedRecoveryClaim)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustPreparedRecoveryClaim, MoDi.App.Contracts.Trust.TrustPreparedRecoveryClaim)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustPreparedRecoveryClaim, MoDi.App.Contracts.Trust.TrustPreparedRecoveryClaim)
+  Method Int32 GetHashCode()
+  Method Int32 get_IdentityAlgorithm()
+  Method Int64 get_GrantRevision()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_LocalPeer()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_RemotePeer()
+  Method MoDi.App.Contracts.Trust.TrustPreparedRecoveryClaim <Clone>$()
+  Method System.String ToString()
+  Method System.String get_AuthorizationHex()
+  Method System.String get_BindingDigestHex()
+  Method System.String get_GrantDeadlineHex()
+  Method System.String get_InstanceHex()
+  Method System.String get_LogicalSessionHex()
+  Method System.String get_MechanismDigestHex()
+  Method System.String get_NewBoundPublicKeyHex()
+  Method System.String get_PermissionDigestHex()
+  Method Void Deconstruct(System.String ByRef, System.String ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, Int32 ByRef, System.String ByRef, System.String ByRef, System.String ByRef, System.String ByRef, Int64 ByRef, System.String ByRef, System.String ByRef)
+  Method Void set_AuthorizationHex(System.String)
+  Method Void set_BindingDigestHex(System.String)
+  Method Void set_GrantDeadlineHex(System.String)
+  Method Void set_GrantRevision(Int64)
+  Method Void set_IdentityAlgorithm(Int32)
+  Method Void set_InstanceHex(System.String)
+  Method Void set_LocalPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_LogicalSessionHex(System.String)
+  Method Void set_MechanismDigestHex(System.String)
+  Method Void set_NewBoundPublicKeyHex(System.String)
+  Method Void set_PermissionDigestHex(System.String)
+  Method Void set_RemotePeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Property Int32 IdentityAlgorithm
+  Property Int64 GrantRevision
+  Property MoDi.App.Contracts.Connectivity.PeerId LocalPeer
+  Property MoDi.App.Contracts.Connectivity.PeerId RemotePeer
+  Property System.String AuthorizationHex
+  Property System.String BindingDigestHex
+  Property System.String GrantDeadlineHex
+  Property System.String InstanceHex
+  Property System.String LogicalSessionHex
+  Property System.String MechanismDigestHex
+  Property System.String NewBoundPublicKeyHex
+  Property System.String PermissionDigestHex
+MoDi.App.Contracts.Trust.TrustProfileHealthState
+  Field Int32 value__
+  Field MoDi.App.Contracts.Trust.TrustProfileHealthState DiagnosticCorrupted
+  Field MoDi.App.Contracts.Trust.TrustProfileHealthState Healthy
+  Field MoDi.App.Contracts.Trust.TrustProfileHealthState Uninitialized
+MoDi.App.Contracts.Trust.TrustRecoverabilityKind
+  Field Int32 value__
+  Field MoDi.App.Contracts.Trust.TrustRecoverabilityKind ConfigurationAndIdentityRecovery
+  Field MoDi.App.Contracts.Trust.TrustRecoverabilityKind ConfigurationOnly
+  Field MoDi.App.Contracts.Trust.TrustRecoverabilityKind Unavailable
+MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Trust.TrustRecoverabilityKind, Boolean, Boolean, Boolean, Boolean, System.Nullable`1[System.Int64], Boolean, Boolean)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_AllCredentialsLostRequiresNewDomain()
+  Method Boolean get_CanExportConfiguration()
+  Method Boolean get_CanRecoverExistingDomain()
+  Method Boolean get_HasActiveRecoveryAuthority()
+  Method Boolean get_HasTrustDomain()
+  Method Boolean get_LocalIsDomainAdmin()
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot, MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot, MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Trust.TrustRecoverabilityKind get_Kind()
+  Method MoDi.App.Contracts.Trust.TrustRecoverabilitySnapshot <Clone>$()
+  Method System.Nullable`1[System.Int64] get_ActiveRecoveryRevision()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Trust.TrustRecoverabilityKind ByRef, Boolean ByRef, Boolean ByRef, Boolean ByRef, Boolean ByRef, System.Nullable`1[System.Int64] ByRef, Boolean ByRef, Boolean ByRef)
+  Method Void set_ActiveRecoveryRevision(System.Nullable`1[System.Int64])
+  Method Void set_AllCredentialsLostRequiresNewDomain(Boolean)
+  Method Void set_CanExportConfiguration(Boolean)
+  Method Void set_CanRecoverExistingDomain(Boolean)
+  Method Void set_HasActiveRecoveryAuthority(Boolean)
+  Method Void set_HasTrustDomain(Boolean)
+  Method Void set_Kind(MoDi.App.Contracts.Trust.TrustRecoverabilityKind)
+  Method Void set_LocalIsDomainAdmin(Boolean)
+  Property Boolean AllCredentialsLostRequiresNewDomain
+  Property Boolean CanExportConfiguration
+  Property Boolean CanRecoverExistingDomain
+  Property Boolean HasActiveRecoveryAuthority
+  Property Boolean HasTrustDomain
+  Property Boolean LocalIsDomainAdmin
+  Property MoDi.App.Contracts.Trust.TrustRecoverabilityKind Kind
+  Property System.Nullable`1[System.Int64] ActiveRecoveryRevision
+MoDi.App.Contracts.Trust.TrustSecretPassphrase
+  Method MoDi.App.Contracts.Trust.TrustSecretPassphrase FromChars(System.ReadOnlySpan`1[System.Char])
+  Method MoDi.App.Contracts.Trust.TrustSecretPassphrase FromUtf8(System.ReadOnlySpan`1[System.Byte])
+  Method System.String ToString()
+  Method T UseUtf8Bytes[T](System.Func`2[System.ReadOnlySpan`1[System.Byte],T])
+  Method Void Dispose()
+MoDi.App.Contracts.Trust.TrustSubscriptionSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Trust.TrustSubscriptionState, MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustSubscriptionSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustSubscriptionSnapshot, MoDi.App.Contracts.Trust.TrustSubscriptionSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustSubscriptionSnapshot, MoDi.App.Contracts.Trust.TrustSubscriptionSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Plugins.PluginFailure get_Failure()
+  Method MoDi.App.Contracts.Trust.TrustSubscriptionSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Trust.TrustSubscriptionState get_State()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Trust.TrustSubscriptionState ByRef, MoDi.App.Contracts.Plugins.PluginFailure ByRef)
+  Method Void set_Failure(MoDi.App.Contracts.Plugins.PluginFailure)
+  Method Void set_State(MoDi.App.Contracts.Trust.TrustSubscriptionState)
+  Property MoDi.App.Contracts.Plugins.PluginFailure Failure
+  Property MoDi.App.Contracts.Trust.TrustSubscriptionState State
+MoDi.App.Contracts.Trust.TrustSubscriptionState
+  Field Int32 value__
+  Field MoDi.App.Contracts.Trust.TrustSubscriptionState Active
+  Field MoDi.App.Contracts.Trust.TrustSubscriptionState Failed
+  Field MoDi.App.Contracts.Trust.TrustSubscriptionState None
+  Field MoDi.App.Contracts.Trust.TrustSubscriptionState Stopped
+MoDi.App.Contracts.Trust.TrustTransferConsentReceipt
+  Constructor Void .ctor(System.Guid, MoDi.App.Contracts.Connectivity.SessionId, MoDi.App.Contracts.Trust.TrustTransferPayloadKind, System.DateTimeOffset)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustTransferConsentReceipt)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustTransferConsentReceipt, MoDi.App.Contracts.Trust.TrustTransferConsentReceipt)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustTransferConsentReceipt, MoDi.App.Contracts.Trust.TrustTransferConsentReceipt)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.SessionId get_SessionId()
+  Method MoDi.App.Contracts.Trust.TrustTransferConsentReceipt <Clone>$()
+  Method MoDi.App.Contracts.Trust.TrustTransferPayloadKind get_Kind()
+  Method System.DateTimeOffset get_ExpiresAt()
+  Method System.Guid get_ConsentId()
+  Method System.String ToString()
+  Method Void Deconstruct(System.Guid ByRef, MoDi.App.Contracts.Connectivity.SessionId ByRef, MoDi.App.Contracts.Trust.TrustTransferPayloadKind ByRef, System.DateTimeOffset ByRef)
+  Method Void set_ConsentId(System.Guid)
+  Method Void set_ExpiresAt(System.DateTimeOffset)
+  Method Void set_Kind(MoDi.App.Contracts.Trust.TrustTransferPayloadKind)
+  Method Void set_SessionId(MoDi.App.Contracts.Connectivity.SessionId)
+  Property MoDi.App.Contracts.Connectivity.SessionId SessionId
+  Property MoDi.App.Contracts.Trust.TrustTransferPayloadKind Kind
+  Property System.DateTimeOffset ExpiresAt
+  Property System.Guid ConsentId
+MoDi.App.Contracts.Trust.TrustTransferPayloadKind
+  Field Int32 value__
+  Field MoDi.App.Contracts.Trust.TrustTransferPayloadKind ConfigurationBackup
+  Field MoDi.App.Contracts.Trust.TrustTransferPayloadKind IdentityRecoveryBundle
+MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot
+  Constructor Void .ctor(System.String, MoDi.App.Contracts.Connectivity.PeerId, System.String, Int64, Boolean)
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_LocalHasRootAuthority()
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot, MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot, MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot)
+  Method Int32 GetHashCode()
+  Method Int64 get_RootRevision()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_AuthorityPeer()
+  Method MoDi.App.Contracts.Trust.TrustedDomainAnchorSnapshot <Clone>$()
+  Method System.String ToString()
+  Method System.String get_DomainId()
+  Method System.String get_RootPublicKeyHex()
+  Method Void Deconstruct(System.String ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, System.String ByRef, Int64 ByRef, Boolean ByRef)
+  Method Void set_AuthorityPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_DomainId(System.String)
+  Method Void set_LocalHasRootAuthority(Boolean)
+  Method Void set_RootPublicKeyHex(System.String)
+  Method Void set_RootRevision(Int64)
+  Property Boolean LocalHasRootAuthority
+  Property Int64 RootRevision
+  Property MoDi.App.Contracts.Connectivity.PeerId AuthorityPeer
+  Property System.String DomainId
+  Property System.String RootPublicKeyHex
+MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, Int32, System.String, System.String, MoDi.App.Contracts.Connectivity.PeerId, Int64, System.String, Boolean, System.Nullable`1[System.Int64])
+  Method Boolean Equals(MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_IsDelegated()
+  Method Boolean op_Equality(MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot, MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot, MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot)
+  Method Int32 GetHashCode()
+  Method Int32 get_IdentityAlgorithm()
+  Method Int64 get_GrantRevision()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_IssuerPeer()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_PeerId()
+  Method MoDi.App.Contracts.Trust.TrustedPeerGrantSnapshot <Clone>$()
+  Method System.Nullable`1[System.Int64] get_RecoveryRevision()
+  Method System.String ToString()
+  Method System.String get_Alias()
+  Method System.String get_PermissionDigest()
+  Method System.String get_PublicKeyHex()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, Int32 ByRef, System.String ByRef, System.String ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, Int64 ByRef, System.String ByRef, Boolean ByRef, System.Nullable`1[System.Int64] ByRef)
+  Method Void set_Alias(System.String)
+  Method Void set_GrantRevision(Int64)
+  Method Void set_IdentityAlgorithm(Int32)
+  Method Void set_IsDelegated(Boolean)
+  Method Void set_IssuerPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_PeerId(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_PermissionDigest(System.String)
+  Method Void set_PublicKeyHex(System.String)
+  Method Void set_RecoveryRevision(System.Nullable`1[System.Int64])
+  Property Boolean IsDelegated
+  Property Int32 IdentityAlgorithm
+  Property Int64 GrantRevision
+  Property MoDi.App.Contracts.Connectivity.PeerId IssuerPeer
+  Property MoDi.App.Contracts.Connectivity.PeerId PeerId
+  Property System.Nullable`1[System.Int64] RecoveryRevision
+  Property System.String Alias
+  Property System.String PermissionDigest
+  Property System.String PublicKeyHex

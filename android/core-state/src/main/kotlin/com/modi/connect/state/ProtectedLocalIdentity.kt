@@ -19,6 +19,7 @@ class ProtectedLocalIdentity(
     private val signExact: (ByteArray, ByteArray) -> ByteArray,
     trustDomainRoot: Boolean = false,
 ) {
+    private val isTrustDomainRoot = trustDomainRoot
     private val path = profileRoot.toPath().normalize().resolve(identityPath(trustDomainRoot)).toFile()
 
     init { require(profileRoot.isAbsolute) { "An absolute owned profile root is required" } }
@@ -27,6 +28,35 @@ class ProtectedLocalIdentity(
         path.toPath() == root.toPath().normalize().resolve(identityPath(trustDomainRoot))
 
     private fun identityPath(trustDomainRoot: Boolean) = if (trustDomainRoot) "nextcore2/trust-root.bin" else "nextcore2/identity.bin"
+
+    internal fun stageReplacementDomainRoot(): ByteArray {
+        check(isTrustDomainRoot) { "Device local identity is never overwritten by domain reset" }
+        val staging = File(path.path + ".domain-reset")
+        listOf(path, staging).forEach { NextCoreStateStore.checkNoLinks(it) }
+        if (staging.exists()) Files.delete(staging.toPath())
+        Files.createDirectories(path.toPath().parent)
+        val seed = ByteArray(KeySize).also { SecureRandom().nextBytes(it) }
+        return try {
+            val publicKey = derivePublicKey(seed)
+            val protected = protect(seed)
+            check(publicKey.size == KeySize && protected.size in 1..(MaxRecordSize - KeySize - header.size))
+            writeNew(staging, header + publicKey + protected)
+            publicKey
+        } finally { seed.fill(0) }
+    }
+
+    internal fun commitReplacementDomainRoot() {
+        check(isTrustDomainRoot) { "Device local identity is never overwritten by domain reset" }
+        val staging = File(path.path + ".domain-reset")
+        listOf(path, staging).forEach { NextCoreStateStore.checkNoLinks(it) }
+        Files.move(staging.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    internal fun discardReplacementDomainRoot() {
+        val staging = File(path.path + ".domain-reset")
+        NextCoreStateStore.checkNoLinks(staging)
+        if (staging.exists()) Files.delete(staging.toPath())
+    }
 
     fun initialize(): ByteArray {
         val staging = File(path.path + ".new")
