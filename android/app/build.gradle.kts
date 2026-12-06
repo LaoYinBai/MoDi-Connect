@@ -289,9 +289,6 @@ dependencies {
     // MLKit Barcode Scanning（二维码解析）
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
 
-    // Concentus — 纯 Java Opus 编解码（本地 jar）
-    implementation(files("libs/concentus-1.0.1.jar"))
-
     // Debug tooling
     testImplementation("junit:junit:4.13.2")
     testImplementation(project(":plugin-fixtures:alternate-ui"))

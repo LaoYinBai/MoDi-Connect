@@ -64,7 +64,6 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.0" />
     <!-- 音频 -->
     <PackageReference Include="NAudio" Version="2.3.0" />
-    <PackageReference Include="Concentus" Version="2.2.2" />
     <!-- QR 码生成 -->
     <PackageReference Include="QRCoder" Version="1.6.0" />
   </ItemGroup>
