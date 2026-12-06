@@ -30,7 +30,7 @@
 
 | 依赖 | 本机实际值 |
 | --- | --- |
-| Node.js | `C:\Program Files\nodejs\node.exe` v24.18.0 |
+| Node.js | Node.js v24.18.0（需在 PATH 中可用） |
 | Remotion / @remotion/* | 4.0.536（见 `package-lock.json`） |
 | React / TypeScript | 19.2.3 / 5.9.3 |
 | 渲染浏览器 | Microsoft Edge 155.0.4283.45 |
@@ -41,7 +41,7 @@
 ## 三、安装与渲染
 
 ```powershell
-cd D:\MoDi-Repos\modi-community\promo
+cd promo
 npm.cmd ci
 npm.cmd run check          # tsc --noEmit
 npm.cmd run dev -- --no-open --port=3107   # Studio，逐幕预览

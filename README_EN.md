@@ -44,8 +44,8 @@ The received audio can either be played through the PC speakers or routed into a
   - Five-font typography system
   - Light and dark themes
 
-- **Hot switching while streaming**
-  - Switch audio routes or connection methods without restarting the stream
+- **Controlled route & transport switching**
+  - Deterministic `stop → start` teardown and re-establishment across audio routes and physical links
 
 ---
 
@@ -61,9 +61,9 @@ The received audio can either be played through the PC speakers or routed into a
 
 ### Windows
 
-1. Download `MoDi-Win-1.0.0-setup.exe` from [发布](https://github.com/LaoYinBai/MoDi-Connect/releases).
+1. Download `MoDi-Windows-x64-<ProductVersion>.exe` from [Releases](https://github.com/LaoYinBai/MoDi-Connect/releases).
 2. Run the installer. The .NET runtime is bundled with the package, so no additional runtime installation is required.
-3. If you want to use the **Virtual Microphone** routes, enable the **VB-CABLE setup guide** at the end of installation. VB-CABLE will be installed from its official distribution source.
+3. If you want to use the **Virtual Microphone** routes, install the official **VB-CABLE** driver separately and select it in the app (the installer does not alter system drivers or bundle third-party driver setups).
 
 ### Android
 
@@ -102,7 +102,7 @@ The main screen contains:
 
 3. Tap **Start Streaming**.
 
-4. Audio routes can be switched while streaming without interrupting the session.
+4. Audio routes or transports can be switched explicitly via controlled `stop → start` lifecycle re-binding.
 
 The **My** page also provides access to project stories, support options, technical support, and the official website.
 
@@ -130,12 +130,18 @@ If the connection method is changed during streaming, MoDi Connect will automati
 
 ## 🔧 Build from Source
 
+### Prerequisites
+
+- **.NET 10 SDK** (Windows desktop app, architecture/runtime tests)
+- **JDK 17+** & **Android SDK** (Android modules & APK build)
+- **PowerShell 7 (`pwsh`)** & **Python 3** (required by Gradle `preBuild` and MSBuild `PrepareForBuild` hygiene/font/protocol checks)
+- For Windows USB bundled ADB packaging, pass `-p:MoDiUsbAdbRuntimeRoot=<dir-with-adb.exe-and-dlls>` (runtime uses only its own `tools/adb/adb.exe`).
+
 ### Windows
 
-```bash
-dotnet publish windows/MoDi.Desktop/MoDi.Desktop.csproj \
-  -c Release -r win-x64 --self-contained true \
-  -p:DebugSymbols=false -p:DebugType=None
+```powershell
+dotnet test windows/MoDi.slnx -c Release
+pwsh -NoProfile -File scripts/community/Build-CommunityPackage.ps1
 ```
 
 ### Android
@@ -145,27 +151,35 @@ cd android
 ./gradlew :app:assembleRelease
 ```
 
-> The application references a fixed binary release of MoDi Protocol 0.1.1.
-> Before building, place the required protocol binaries under
-> `third_party/modi-protocol/`.
+> MoDi Connect consumes pinned protocol `0.1.1` binaries verified by SHA-256 under `third_party/modi-protocol/`. Standalone plugin SDK (`0.1.30` / ABI `1`) examples live under `examples/plugins/` and `plugin-api.props`.
 
 ---
 
-## 📁 Project Structure
+## 📁 Project Structure (NextCore 2.0)
 
 ```text
-├── windows/
-│   ├── MoDi.Desktop/        # Windows app: receiving, pairing, audio and routing
-│   ├── MoDi.Presentation/   # Shared ink-inspired UI, typography and design tokens
-│   └── MoDi.App.Contracts/  # Platform-independent contracts
+├── windows/                 # Windows (.NET 10 + Avalonia + C#)
+│   ├── MoDi.App.Contracts/  # Platform-independent public contracts (MoDi.Plugin.Sdk)
+│   ├── MoDi.Runtime/        # Microkernel host, lifecycle & owned resource scopes
+│   ├── MoDi.Plugin.Hosting/ # Static declaration parser, admission policy & collectible loader
+│   ├── MoDi.Peers|Sessions|State/ # Peer discovery facts, session topology & atomic store
+│   ├── MoDi.Protocol.Adapter/     # Pinned protocol binary 0.1.1 adapter
+│   ├── MoDi.Transports.*/   # LAN / Wi-Fi Direct / Bluetooth / USB transports
+│   ├── MoDi.Plugins.Audio*/ # Opus pipeline & Windows WASAPI capture/playback
+│   ├── MoDi.Presentation/   # Shared ink-inspired UI & view models
+│   └── MoDi.Desktop/        # Desktop composition root & entrypoint
 │
-├── android/
-│   └── app/src/main/        # Capture, encoding, connection methods and UI
+├── android/                 # Android (Jetpack Compose + Kotlin)
+│   ├── core-contracts|core-runtime|plugin-hosting|core-peers|core-sessions|core-state/
+│   ├── protocol-adapter/    # Protocol binary adapter
+│   ├── transport-*/         # LAN / Wi-Fi Direct / Bluetooth / USB modules
+│   ├── audio-*/             # Opus pipeline & Android capture/playback
+│   └── ui-* & app/          # Compose UI shell & Android application composition root
 │
 ├── content/                 # Shared Markdown content
-├── third_party/modi-protocol/
-│                            # MoDi Protocol 0.1.1 binaries and license files
-└── scripts/                 # Validation and release scripts
+├── examples/plugins/        # Standalone plugin SDK (0.1.30) examples
+├── third_party/modi-protocol/ # Pinned MoDi Protocol 0.1.1 binaries & licenses
+└── scripts/                 # Version, architecture gates, license checks & community packaging
 ```
 
 ---

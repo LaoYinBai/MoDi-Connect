@@ -16,6 +16,8 @@ public sealed class RepositoryHygieneTests
             "plugin-api.props", // Sole SDK/API metadata authority, independent of App version.json.
             "README.md",
             "README_EN.md",
+            "SECURITY.md",
+            "THIRD-PARTY-NOTICES.md",
             "version.json",
         ];
 

@@ -26,7 +26,7 @@
   - 系统音频 → 电脑虚拟麦克风
 - **低延迟音频链路**：Opus 编码 + JitterBuffer 抗抖动 + FEC 丢包恢复
 - **现代水墨风 UI**：Windows / Android 统一设计语言（五字体体系、深浅双主题）
-- **推流中热切换**：路线、链路随时切换，不断流
+- **受控热切换**：路线或链路切换采用先停止当前资源作用域、再按新链路建链（`stop → start`）的确定性生命周期管理
 
 ## 📸 截图
 
@@ -40,9 +40,9 @@
 
 ### Windows 端
 
-1. 从 [发布](https://github.com/LaoYinBai/MoDi-Connect/releases) 下载 `MoDi-Win-1.0.0-setup.exe`
+1. 从 [发布](https://github.com/LaoYinBai/MoDi-Connect/releases) 下载 `MoDi-Windows-x64-<ProductVersion>.exe`
 2. 运行安装（安装包已内置 .NET 运行时，无需预装任何环境）
-3. 如需要使用**虚拟麦克风**（路线 3 / 4），安装完成时勾选运行 **VB-CABLE 引导**（从官方渠道静默安装）
+3. 如需要使用**虚拟麦克风**（路线 3 / 4），可单独获取并安装官方 **VB-CABLE** 驱动后在应用内选用（安装包不会擅自修改系统驱动或捆绑第三方驱动安装包）
 
 ### Android 端
 
@@ -59,7 +59,7 @@
    - 手机声音放电脑音箱 → **扬声器**
    - 游戏/会议连麦 → **虚拟麦克风**
 3. 点击底部 **开始推流**
-4. 推流中可随时切换管线（热切换不断流）；"我的"页提供故事/赞助/技术支持/**官网**入口
+4. 如需切换路线或链路，"开始/停止"受控生命周期会先安全收口旧链路与资源租约再启用新目标（`stop → start`）；"我的"页提供故事/赞助/技术支持/**官网**入口
 
 **换链路**：左上角切换 `万能`（电脑端显示二维码→手机扫码配对，Wi-Fi Direct 直连）/ `蓝牙` / `USB`——推流中切换会自动先断开旧链路再连新链路。
 
@@ -75,12 +75,21 @@
 
 ## 🔧 从源码构建
 
+### 构建前置要求
+
+- **.NET 10 SDK**（Windows 桌面应用与全套架构/运行时单元测试）
+- **JDK 17+** 与 **Android SDK**（Android 端构建与单元测试）
+- **PowerShell 7 (`pwsh`)** 与 **Python 3**（Android `preBuild` 与 Windows `PrepareForBuild` 会自动执行版本注入、二进制卫生与字体锁校验）
+- 如需随包带上应用私有 USB ADB 运行时，构建时传入 `-p:MoDiUsbAdbRuntimeRoot=<含 adb.exe / AdbWinApi.dll / AdbWinUsbApi.dll 目录>`（运行期仅使用应用自身目录下的 `tools/adb/adb.exe`）
+
 ### Windows
 
-```bash
-dotnet publish windows/MoDi.Desktop/MoDi.Desktop.csproj \
-  -c Release -r win-x64 --self-contained true \
-  -p:DebugSymbols=false -p:DebugType=None
+```powershell
+# 运行全套 .NET 测试
+dotnet test windows/MoDi.slnx -c Release
+
+# 生成社区版自包含包
+pwsh -NoProfile -File scripts/community/Build-CommunityPackage.ps1
 ```
 
 ### Android
@@ -90,20 +99,31 @@ cd android
 ./gradlew :app:assembleRelease
 ```
 
-> 协议以固定版本二进制（0.1.1）引用，构建前请先放置于 `third_party/modi-protocol/`（见下）。
+> 协议以固定版本二进制（`0.1.1`）引用并锁死 SHA-256，源码仓内 `third_party/modi-protocol/` 已附带批准二进制与许可文本；公开插件 SDK 契约（当前 `0.1.30` / ABI `1`）位于 `examples/plugins/` 与 `plugin-api.props`。
 
-## 📁 项目结构
+## 📁 项目结构（NextCore 2.0）
 
 ```
-├── windows/          # Windows 端（Avalonia + C#）
-│   ├── MoDi.Desktop/        # 真实应用（接收/配对/音频/路由）
-│   ├── MoDi.Presentation/   # 共享水墨 UI（五字体/设计令牌/舞台）
-│   └── MoDi.App.Contracts/  # 平台无关契约
-├── android/          # Android 端（Jetpack Compose + Kotlin）
-│   └── app/src/main/        # 采集/编码/四链路/水墨 UI
-├── content/          # 双端共享 Markdown 内容（故事/支持/赞助）
-├── third_party/modi-protocol/  # 协议 0.1.1 二进制 + 许可文本
-└── scripts/          # 验证/发布脚本
+├── windows/                 # Windows 端（.NET 10 + Avalonia + C#）
+│   ├── MoDi.App.Contracts/  # 平台无关公共插件/连接/通道契约（MoDi.Plugin.Sdk）
+│   ├── MoDi.Runtime/        # 最小运行时、生命周期与受控资源作用域
+│   ├── MoDi.Plugin.Hosting/ # 静态包解析、准入策略与可回收插件加载器
+│   ├── MoDi.Peers|Sessions|State/ # 发现事实、会话拓扑与原子状态存储
+│   ├── MoDi.Protocol.Adapter/     # 协议二进制 0.1.1 受控适配层
+│   ├── MoDi.Transports.*/   # LAN / Wi-Fi Direct / Bluetooth / USB 独立链路实现
+│   ├── MoDi.Plugins.Audio*/ # Opus 编码管线与 WASAPI 平台采集/播放
+│   ├── MoDi.Presentation/   # 共享水墨 UI 与交互状态
+│   └── MoDi.Desktop/        # 桌面组合根、宿主平台服务与程序入口
+├── android/                 # Android 端（Jetpack Compose + Kotlin）
+│   ├── core-contracts|core-runtime|plugin-hosting|core-peers|core-sessions|core-state/
+│   ├── protocol-adapter/    # 协议二进制受控适配层
+│   ├── transport-*/         # LAN / Wi-Fi Direct / Bluetooth / USB 独立链路模块
+│   ├── audio-*/             # Opus 管线与 Android 采集适配
+│   ├── ui-* & app/          # Compose UI 壳层与 Android 组合根
+├── content/                 # 双端共享 Markdown 内容（故事/支持/赞助）
+├── examples/plugins/        # 独立公开插件 SDK（0.1.30）消费样例
+├── third_party/modi-protocol/  # 协议 0.1.1 锁定二进制与许可文本
+└── scripts/                 # 版本、架构门禁、许可证核验与社区打包脚本
 ```
 
 ## 📄 许可证
