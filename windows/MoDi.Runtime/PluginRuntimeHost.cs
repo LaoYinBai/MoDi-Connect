@@ -317,8 +317,21 @@ public sealed class PluginRuntimeHost
                 if (errors.Count == 0 && entry.Definition.ReleaseCode != null)
                     try { await entry.Definition.ReleaseCode(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { errors.Add(error); }
                 entry.InitializationCancellation.Dispose();
-                lock (_gate) entry.Snapshot = entry.Snapshot with { State = errors.Count == 0 ? PluginRuntimeState.Released : PluginRuntimeState.ReleaseFailed,
-                    Failure = errors.Count == 0 ? entry.Snapshot.Failure : new(PluginFailureCode.CleanupIncomplete, "Owned plugin cleanup failed") };
+                lock (_gate)
+                {
+                    if (errors.Count == 0)
+                    {
+                        entry.Implementation = null;
+                        entry.BusinessFactory = null;
+                        entry.Businesses.Clear();
+                        entry.ReleaseImplementation = null;
+                        entry.Initialization = null;
+                        entry.Resources = null;
+                        _activationOrder.Remove(entry);
+                    }
+                    entry.Snapshot = entry.Snapshot with { State = errors.Count == 0 ? PluginRuntimeState.Released : PluginRuntimeState.ReleaseFailed,
+                        Failure = errors.Count == 0 ? entry.Snapshot.Failure : new(PluginFailureCode.CleanupIncomplete, "Owned plugin cleanup failed") };
+                }
                 if (errors.Count > 0) throw new AggregateException(errors);
             });
         }

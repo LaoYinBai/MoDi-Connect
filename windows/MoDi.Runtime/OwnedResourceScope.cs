@@ -64,8 +64,17 @@ public sealed partial class OwnedResourceScope : IChildResourceScopeFactory
     }
     internal void ReportChildWorkFailure(Exception error)
     {
-        lock (_gate) _workFailures.Add(error);
-        WorkFaulted?.Invoke(error);
+        var sanitized = SanitizeCrossContextException(error);
+        lock (_gate) _workFailures.Add(sanitized);
+        WorkFaulted?.Invoke(sanitized);
+    }
+
+    internal static Exception SanitizeCrossContextException(Exception error)
+    {
+        var context = System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(error.GetType().Assembly);
+        return context is { IsCollectible: true }
+            ? new InvalidOperationException($"{error.GetType().FullName}: {error.Message}")
+            : error;
     }
 
     public void Defer(Func<ValueTask> cleanup)

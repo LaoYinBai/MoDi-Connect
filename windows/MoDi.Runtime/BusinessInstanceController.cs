@@ -141,11 +141,18 @@ public sealed class BusinessInstanceController
         errors.AddRange(await CleanupAsync(resources).ConfigureAwait(false));
         _startCancellation!.Dispose();
         lock (_gate)
+        {
+            if (errors.Count == 0)
+            {
+                _instance = null;
+                _resources = null;
+            }
             _snapshot = _snapshot with
             {
                 State = errors.Count == 0 ? BusinessInstanceState.Stopped : BusinessInstanceState.StopFailed,
                 Failure = errors.Count == 0 ? _snapshot.Failure : new(PluginFailureCode.CleanupIncomplete, "Owned cleanup failed"),
             };
+        }
         if (errors.Count > 0) throw new AggregateException(errors);
     }
 

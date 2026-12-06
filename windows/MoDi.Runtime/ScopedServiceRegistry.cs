@@ -256,7 +256,7 @@ public sealed class ScopedServiceRegistry
         {
             _facade = DispatchProxy.Create<T, ScopeCheckedServiceProxy>();
             ((ScopeCheckedServiceProxy)(object)_facade).Configure(target, EnterCall, CheckActive, Resources.StoppingToken,
-                error => Interlocked.CompareExchange(ref _cleanupFailure, error, null));
+                error => Interlocked.CompareExchange(ref _cleanupFailure, OwnedResourceScope.SanitizeCrossContextException(error), null));
         }
         public T Service { get { CheckActive(); return _facade ?? throw new ServiceAccessException(PluginFailureCode.Unavailable); } }
         public ValueTask DisposeAsync()
