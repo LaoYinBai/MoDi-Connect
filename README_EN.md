@@ -1,247 +1,144 @@
-# MoDi Connect
+<div align="center">
 
-[English](README_EN.md) | [简体中文](README.md)
+<img src="assets/app-icon-1024.png" alt="MoDi Logo" width="88" height="88" />
 
-> **Cross-device audio connectivity for Windows and Android** — making audio flow more naturally between your devices.
+# MoDi · 墨堤
 
-[![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
-[![Protocol](https://img.shields.io/badge/Protocol-0.1.1-orange)](https://github.com/LaoYinBai/MoDi-Connect-Protocol)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Android-green)]()
-[![网站](https://img.shields.io/badge/Website-modiconnect.cn-8a2be2)](https://modiconnect.cn)
+**Decentralized, local-first, zero-cloud-relay cross-ecosystem device collaboration and communication runtime**
 
-**[网站](https://modiconnect.cn)** ·
-**[Downloads](https://github.com/LaoYinBai/MoDi-Connect/releases)** ·
-**[Protocol Specification](https://github.com/LaoYinBai/MoDi-Connect-Protocol)**
+[简体中文](README.md) · [English](README_EN.md) · [Community Docs](https://github.com/LaoYinBai/MoDi-Docs-Community) · [Porting Guides](https://github.com/LaoYinBai/MoDi-Docs-Community/tree/main/porting) · [Security](SECURITY.md) · [Releases](https://github.com/LaoYinBai/MoDi-Connect/releases)
 
-MoDi Connect is an open-source cross-device audio connectivity application.
+[![License](https://img.shields.io/badge/License-GPL--3.0--or--later-2563eb?style=flat-square)](LICENSE)
+[![Architecture](https://img.shields.io/badge/Architecture-NextCore%202.0-0f172a?style=flat-square)](https://github.com/LaoYinBai/MoDi-Docs-Community/blob/main/architecture/ARCHITECTURE.md)
+[![Plugin SDK](https://img.shields.io/badge/Plugin%20SDK-0.1.30%20Preview-0d9488?style=flat-square)](https://github.com/LaoYinBai/MoDi-Docs-Community/blob/main/plugins/README.md)
+[![Protocol](https://img.shields.io/badge/Protocol-0.1.1%20Pinned%20%7C%200.2.0%20Ready-d97706?style=flat-square)](third_party/modi-protocol/protocol-artifacts.v1.json)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Android-16a34a?style=flat-square)](#cross-platform-matrix)
 
-It can transmit system audio or microphone audio from an Android device to a Windows PC in real time through **LAN / Wi-Fi Direct / Bluetooth / USB**.
-
-The received audio can either be played through the PC speakers or routed into a virtual microphone for use by games, meeting apps, streaming software, and other applications.
+</div>
 
 ---
 
-## ✨ Features
+## Overview & Versioning
 
-- **Four connection methods**
-  - **主页**: automatically discovers PCs on the local network via mDNS
-  - **Direct**: pair via QR code and connect directly through Wi-Fi Direct, with no router required
-  - **Bluetooth / USB**: traditional hardware links for environments without an available network
+**MoDi** is a local-first cross-device collaboration and communication platform. Each device runs an independent local microkernel with no central cloud relay, establishing authenticated sessions and business data channels across LAN, Wi-Fi Direct, Bluetooth, and USB transports (shipping with a low-latency cross-device audio pipeline as the built-in default workload).
 
-- **Four audio routes**
-  - System audio → PC speakers
-  - System audio + microphone → PC speakers
-  - Phone microphone → PC virtual microphone
-  - System audio → PC virtual microphone
-
-- **Low-latency audio transport**
-  - Opus codec
-  - JitterBuffer for network jitter handling
-  - FEC for packet-loss recovery
-
-- **Modern ink-inspired UI**
-  - A unified visual language across Windows and Android
-  - Five-font typography system
-  - Light and dark themes
-
-- **Controlled route & transport switching**
-  - Deterministic `stop → start` teardown and re-establishment across audio routes and physical links
+- **Architecture & Release Track**: The `main` branch now runs on the **NextCore 2.0** microkernel targeting **MoDi 1.1.0**. This milestone archives verified source code and documentation; official 1.1.0 release installers will be built separately. The single source of truth for version and build metadata is [`version.json`](version.json).
+- **Clean Break from `1.0.8`**: `NextCore 2.0 / 1.1.0` does **not** migrate legacy `1.0.8` monolithic state or pairing records. Stale or half-initialized local state directories are automatically quarantined (`nextcore2.abandoned-*`) and cleanly recreated on startup without crashing.
+- **UI Note**: Client UI is scheduled for a ground-up redesign; legacy UI screenshots have been intentionally removed from this README.
 
 ---
 
-## 📸 Screenshots
+## Cross-Platform Matrix
 
-| Windows · Main Interface (Dark) | Android · Main Interface |
-|:---:|:---:|
-| ![Windows UI](assets/screenshots/win-real-ui.png) | ![Android UI](assets/screenshots/android-main.png) |
+This repository is organized as a **flat platform-first monorepo** sharing `third_party/modi-protocol/`, `scripts/` architecture/connectivity vectors, and `version.json`.
 
----
-
-## 🚀 Quick Start
-
-### Windows
-
-1. Download `MoDi-Windows-x64-<ProductVersion>.exe` from [Releases](https://github.com/LaoYinBai/MoDi-Connect/releases).
-2. Run the installer. The .NET runtime is bundled with the package, so no additional runtime installation is required.
-3. If you want to use the **Virtual Microphone** routes, install the official **VB-CABLE** driver separately and select it in the app (the installer does not alter system drivers or bundle third-party driver setups).
-
-### Android
-
-The main screen contains:
-
-- **Top-left connection selector**
-  - `主页`
-  - `Direct`
-  - `Bluetooth`
-  - `USB`
-
-- **Top-right QR scanner**
-  - Used for Direct mode pairing
-
-- **Four audio route cards**
-  - **Speaker** — System audio → PC speakers
-  - **Mixed Audio** — System audio + microphone → PC speakers
-  - **Virtual Microphone** — Phone microphone → PC input
-  - **System-to-Mic** — System audio → PC input
-
-- **Bottom navigation**
-  - Audio Effects
-  - **Start Streaming**
-  - My
-
-### Connecting
-
-1. Open MoDi Connect. The app starts in **主页** mode by default and automatically discovers PCs on the local network using mDNS.
-
-2. Select an audio route.
-
-   For example:
-
-   - To play phone audio through your PC speakers → **Speaker**
-   - To use your phone as a microphone for games or meetings → **Virtual Microphone**
-
-3. Tap **Start Streaming**.
-
-4. Audio routes or transports can be switched explicitly via controlled `stop → start` lifecycle re-binding.
-
-The **My** page also provides access to project stories, support options, technical support, and the official website.
-
-### Switching Connection Methods
-
-Use the selector in the upper-left corner to switch between:
-
-- **Direct** — Scan the QR code shown on the PC and establish a Wi-Fi Direct connection
-- **Bluetooth**
-- **USB**
-
-If the connection method is changed during streaming, MoDi Connect will automatically disconnect the previous link before connecting through the new one.
+| Directory | Target Platform | Stack | Status | Community Porting Guide |
+| :--- | :--- | :--- | :--- | :--- |
+| `windows/` | Windows x64 Desktop | C# / .NET 10 / Avalonia 12 | Official mainline (full tests & boundary gates) | [Desktop Porting Guide (macOS / Linux)](https://github.com/LaoYinBai/MoDi-Docs-Community/blob/main/porting/DESKTOP-PORTING.md) |
+| `android/` | Android 10+ Mobile (API 29–36) | Kotlin 2.1 / Jetpack Compose / Gradle | Official mainline (full tests & build gates) | [Mobile Porting Guide (iOS / HarmonyOS)](https://github.com/LaoYinBai/MoDi-Docs-Community/blob/main/porting/MOBILE-PORTING.md) |
+| `harmonyos/` | HarmonyOS | ArkTS / N-API | Reserved top-level slot for external porting | [Mobile Porting Guide (iOS / HarmonyOS)](https://github.com/LaoYinBai/MoDi-Docs-Community/blob/main/porting/MOBILE-PORTING.md) |
 
 ---
 
-## 💡 Common Use Cases
+## Architecture: Dual-Core Boundary & NextCore 2.0 Microkernel
 
-| Use Case | Connection | Audio Route |
-|---|---|---|
-| Play phone audio through PC speakers |主页| Speaker |
-| Use phone microphone in games or meetings | Direct | Virtual Microphone |
-| Send phone system audio into streaming software | Bluetooth | System-to-Mic |
-
----
-
-## 🔧 Build from Source
-
-### Prerequisites
-
-- **.NET 10 SDK** (Windows desktop app, architecture/runtime tests)
-- **JDK 17+** & **Android SDK** (Android modules & APK build)
-- **PowerShell 7 (`pwsh`)** & **Python 3** (required by Gradle `preBuild` and MSBuild `PrepareForBuild` hygiene/font/protocol checks)
-- For Windows USB bundled ADB packaging, pass `-p:MoDiUsbAdbRuntimeRoot=<dir-with-adb.exe-and-dlls>` (runtime uses only its own `tools/adb/adb.exe`).
-
-### Windows
-
-```powershell
-dotnet test windows/MoDi.slnx -c Release
-pwsh -NoProfile -File scripts/community/Build-CommunityPackage.ps1
+```mermaid
+flowchart TD
+    UI["UI Shell (Avalonia / Jetpack Compose)"] --> Contracts["Contracts (Peer / Session / Channel / Plugin SDK 0.1.30)"]
+    Contracts --> Runtime["NextCore 2.0 Minimal Runtime (Lifecycle · Resource Scope · Service Leases)"]
+    Runtime --> Business["Business & CoreService Plugins (Built-in Audio Pipeline / External Plugins)"]
+    Runtime --> Adapter["Protocol Adapter (Wraps third_party/modi-protocol Sans-I/O Binary)"]
+    Adapter --> LAN["LAN (mDNS / TCP·UDP)"]
+    Adapter --> P2P["Wi-Fi Direct (P2P)"]
+    Adapter --> BT["Bluetooth (RFCOMM)"]
+    Adapter --> USB["USB (App-Private ADB / Loopback)"]
 ```
 
-### Android
+### 1. Precompiled Sans-I/O Protocol Binary (`third_party/modi-protocol/`)
+- The application repository never embeds proprietary protocol core source. Instead, it consumes verified precompiled Sans-I/O artifacts pinned by SHA-256 and legal notices in [`third_party/modi-protocol/protocol-artifacts.v1.json`](third_party/modi-protocol/protocol-artifacts.v1.json).
+- The currently pinned public binary baseline is **MoDi Protocol `0.1.1`**, while both platform `Protocol.Adapter` modules already align with the **MoDi Protocol `0.2.0`** candidate integration boundary (unapproved candidate profiles are blocked from publication by build gates).
+- **Discovery != Trust**: Passive discovery never implies authorization or connection; active links require explicit user confirmation.
+- **Orthogonal Transports & `stop → start` Switching**: `LAN`, `Wi-Fi Direct`, `Bluetooth`, and `USB` modules have zero cross-transport dependencies (enforced by `MoDi.Architecture.Tests` and `scripts/architecture/nextcore2-boundaries.json`). Switching transports follows deterministic **`stop → start`** resource ownership.
 
-```bash
-cd android
-./gradlew :app:assembleRelease
-```
-
-> MoDi Connect consumes pinned protocol `0.1.1` binaries verified by SHA-256 under `third_party/modi-protocol/`. Standalone plugin SDK (`0.1.30` / ABI `1`) examples live under `examples/plugins/` and `plugin-api.props`.
+### 2. NextCore 2.0 Plugin Host (`Plugin SDK 0.1.30` Preview)
+- **Minimal Runtime**: Manages plugin lifecycle, deterministic `IResourceScope` cleanup, lease-scoped service publishing (`IServicePublisher` / `IServiceResolver`), and atomic local state storage.
+- **Role Taxonomy**: Supports four active roles (`Business`, `Transport`, `CoreService`, `Ui`) and reserves three fail-closed future roles (`DataPipeline`, `Policy`, `ExternalBridge`) in [`plugin-api.props`](plugin-api.props) (`0.1.30`).
+- **Class-Loading Isolation**:
+  - **Windows**: External managed plugins run inside collectible `AssemblyLoadContext` instances; deactivation clears host strong references to allow physical GC unloading.
+  - **Android**: External `android-dex` packages undergo manifest and SHA-256 verification before loading into isolated `ClassLoader` instances (native `.so` binaries and duplicate SDK classes are rejected).
+- **Local Samples**: End-to-end buildable `local`, `provider`, and `peer` samples live in [`examples/plugins/README.md`](examples/plugins/README.md). See [Community Docs `plugins/README.md`](https://github.com/LaoYinBai/MoDi-Docs-Community/blob/main/plugins/README.md) for current preview scope and stability boundaries.
 
 ---
 
-## 📁 Project Structure (NextCore 2.0)
+## Repository Layout
 
 ```text
-├── windows/                 # Windows (.NET 10 + Avalonia + C#)
-│   ├── MoDi.App.Contracts/  # Platform-independent public contracts (MoDi.Plugin.Sdk)
-│   ├── MoDi.Runtime/        # Microkernel host, lifecycle & owned resource scopes
-│   ├── MoDi.Plugin.Hosting/ # Static declaration parser, admission policy & collectible loader
-│   ├── MoDi.Peers|Sessions|State/ # Peer discovery facts, session topology & atomic store
-│   ├── MoDi.Protocol.Adapter/     # Pinned protocol binary 0.1.1 adapter
-│   ├── MoDi.Transports.*/   # LAN / Wi-Fi Direct / Bluetooth / USB transports
-│   ├── MoDi.Plugins.Audio*/ # Opus pipeline & Windows WASAPI capture/playback
-│   ├── MoDi.Presentation/   # Shared ink-inspired UI & view models
-│   └── MoDi.Desktop/        # Desktop composition root & entrypoint
-│
-├── android/                 # Android (Jetpack Compose + Kotlin)
-│   ├── core-contracts|core-runtime|plugin-hosting|core-peers|core-sessions|core-state/
-│   ├── protocol-adapter/    # Protocol binary adapter
-│   ├── transport-*/         # LAN / Wi-Fi Direct / Bluetooth / USB modules
-│   ├── audio-*/             # Opus pipeline & Android capture/playback
-│   └── ui-* & app/          # Compose UI shell & Android application composition root
-│
-├── content/                 # Shared Markdown content
-├── examples/plugins/        # Standalone plugin SDK (0.1.30) examples
-├── third_party/modi-protocol/ # Pinned MoDi Protocol 0.1.1 binaries & licenses
-└── scripts/                 # Version, architecture gates, license checks & community packaging
+.
+├── windows/                 # Windows client (.NET 10 solution, microkernel, transports, Avalonia UI, tests)
+├── android/                 # Android client (Gradle multi-module, microkernel, transports, Compose UI, tests)
+├── third_party/
+│   └── modi-protocol/       # Approved precompiled protocol binaries, checksum manifest, and legal notices
+├── examples/plugins/        # Cross-platform Plugin SDK 0.1.30 sample packages (local / provider / peer)
+├── scripts/                 # Versioning, community packaging, license/hygiene/vector/negative-trace gates
+├── content/ & assets/       # Shared public content and locked font artifacts
+├── version.json             # Single source of truth for ProductVersion and Build (schemaVersion: 2)
+├── plugin-api.props         # Shared Plugin SDK version and ABI epoch
+├── license-map.v1.json      # File-level SPDX license inventory
+├── SECURITY.md              # Private vulnerability disclosure policy and plugin security boundary
+└── THIRD-PARTY-NOTICES.md   # Consolidated third-party library, font, and tool notices
 ```
 
 ---
 
-## 📄 License
+## Prerequisites, Build & Verification
 
-- **Application code in this repository**:
-  [GPL-3.0-or-later](LICENSE)
+### Prerequisites
+| Tool | Minimum Version | Purpose |
+| :--- | :--- | :--- |
+| **.NET SDK** | `10.0` | Windows build, unit tests, architecture tests, and self-contained publish |
+| **JDK** | `17` | Android Gradle build and JVM unit tests |
+| **PowerShell** | `7.0+` (`pwsh`) | Repository gate scripts, versioning, and standalone community packaging |
+| **Python** | `3.10+` | Font artifact verification (`scripts/fonts/verify_fonts.py`) |
 
-- **MoDi Protocol 0.1.1**:
-  Proprietary license.
+### 1. Build & Test
 
-  The application links against the protocol as a binary dependency.
-  Usage and redistribution are governed by:
+```powershell
+# Windows: Release build (warnings as errors) and full test suite (including MoDi.Architecture.Tests)
+dotnet build windows/MoDi.slnx -c Release -warnaserror
+dotnet test windows/MoDi.slnx -c Release --no-build
 
-  - `Licenses/MoDi.Protocol/BINARY-REDISTRIBUTION-GRANT.txt`
-  - `Licenses/MoDi.Protocol/MODI-PROTOCOL-BINARY-LINKING-EXCEPTION-1.0.txt`
+# Android: JVM and Debug unit tests across all modules
+./android/gradlew -p android test testDebugUnitTest
+```
 
----
+### 2. Standalone Community Packaging
 
-## 🏠 Community Edition and Official Edition
+```powershell
+# Stage self-contained Windows x64 community directory + release-manifest.json
+# Optionally pass -AdbRuntimeRoot <platform-tools dir> to bundle an app-private USB ADB runtime
+pwsh -NoProfile -File scripts/community/Build-CommunityPackage.ps1 -OutputRoot artifacts/community-package
 
-> **Important: GitHub distributes the Community Edition, which does not include the official automatic update service.**
+# Build Android community Release APK (unsigned when keystore.properties is absent)
+./android/gradlew -p android :app:assembleRelease
+```
 
-| | Community Edition | Official Edition |
-|---|---|---|
-| Distribution | GitHub source code + Releases | [modiconnect.cn](https://modiconnect.cn) |
-| Source Code | ✅ Fully available under GPL-3.0 | Based on the same source |
-| Installers | ✅ Setup.exe / APK available through Releases | Available from the official website |
-| Automatic Updates | ❌ Not included | ✅ Official update service |
-| Additional Services | — | See the official website |
+### 3. Repository & Architecture Gates
 
-### Community Edition
-
-Designed for developers, enthusiasts, and open-source users.
-
-The source code is available for building, studying, modifying, and redistributing under the applicable license.
-
-### Official Edition
-
-Designed for users who prefer a maintained distribution with services such as automatic updates and official technical support.
-
-The core application functionality is the same between the two editions.
-
-The primary differences are the official update service and additional support services.
-
-To learn more about the Official Edition, visit:
-
-**https://modiconnect.cn**
-
-Official services may be paid. Please refer to the website for the latest information.
+```powershell
+pwsh -NoProfile -File scripts/version.ps1 show
+pwsh -NoProfile -File scripts/protocol/Verify-ProtocolArtifacts.ps1
+pwsh -NoProfile -File scripts/repository/Test-RepositoryBinaryHygiene.ps1
+pwsh -NoProfile -File scripts/license/Verify-RepositoryLicenses.ps1
+pwsh -NoProfile -File scripts/architecture/Test-ConnectivityModelVectors.ps1
+pwsh -NoProfile -File scripts/repository/Test-CommunityNegativeTraces.ps1
+```
 
 ---
 
-## ⚠️ Disclaimer
+## Security & Licensing
 
-MoDi Connect is intended solely for lawful and authorized device-connectivity scenarios.
-
-Do not use the software for unauthorized recording, surveillance, monitoring, or any activity that infringes upon the privacy or rights of others.
-
-The developer assumes no responsibility for misuse of the software.
-
----
-
-**MoDi Connect** began with a simple idea: bridge audio between devices, and make sound flow more naturally from one device to another.
+- **Security Policy**: See [`SECURITY.md`](SECURITY.md). Report vulnerabilities privately via GitHub Private Vulnerability Reporting. In-process `AssemblyLoadContext` / `ClassLoader` isolation and static risk checks enforce lifecycle boundaries and are **not** an OS-level sandbox against malicious native code.
+- **License & Notices**:
+  - Application source code is licensed under [`LICENSE`](LICENSE) (**GNU General Public License v3.0 or later**).
+  - Precompiled protocol binary redistribution and GPL linking exception terms are located under [`third_party/modi-protocol/`](third_party/modi-protocol/MODI-PROTOCOL-BINARY-LINKING-EXCEPTION-1.0.txt).
+  - Full third-party dependency, font, and bundled tool notices are consolidated in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
