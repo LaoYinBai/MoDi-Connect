@@ -145,13 +145,49 @@ if (-not [string]::IsNullOrWhiteSpace($WindowsSetupExe)) {
 $av = 0
 if (-not [string]::IsNullOrWhiteSpace($AndroidApkPath) -and (Test-Path -LiteralPath $AndroidApkPath -PathType Leaf)) {
     Write-Host "APK: $AndroidApkPath"
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('modi-negscan-apk-' + [guid]::NewGuid().ToString('N'))
+    Write-Host '===== Android community APK (dex/resources/so/jar) ====='
+    $apkExts = @('.dex','.xml','.arsc','.kotlin_module','.properties','.txt','.json','.so','.jar')
+    $apkTotal = 0
+    $apkZip = [IO.Compression.ZipFile]::OpenRead($AndroidApkPath)
     try {
-        [IO.Compression.ZipFile]::ExtractToDirectory($AndroidApkPath, $tmp)
-        $av = Scan-Tree $tmp 'Android community APK (dex/resources/so/jar)' @('.dex','.xml','.arsc','.kotlin_module','.properties','.txt','.json','.so','.jar')
-    } finally {
-        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
-    }
+        foreach ($entry in $apkZip.Entries) {
+            if ($entry.Length -le 0) { continue }
+            $ext = [IO.Path]::GetExtension($entry.FullName).ToLowerInvariant()
+            if ($ext -notin $apkExts) { continue }
+            $apkTotal++
+            $ms = [IO.MemoryStream]::new()
+            try {
+                $s = $entry.Open()
+                try { $s.CopyTo($ms) } finally { $s.Dispose() }
+                if ($ext -eq '.jar') {
+                    $ms.Position = 0
+                    $jarZip = [IO.Compression.ZipArchive]::new($ms, [IO.Compression.ZipArchiveMode]::Read, $true)
+                    try {
+                        foreach ($je in $jarZip.Entries) {
+                            if ($je.Length -le 0) { continue }
+                            $jms = [IO.MemoryStream]::new()
+                            try {
+                                $js = $je.Open()
+                                try { $js.CopyTo($jms) } finally { $js.Dispose() }
+                                $hits = Find-Markers $jms.ToArray()
+                                if ($hits.Count -gt 0) {
+                                    $av++
+                                    Write-Host ("VIOLATION {0}!/{1}: {2}" -f $entry.FullName, $je.FullName, ($hits -join ', '))
+                                }
+                            } finally { $jms.Dispose() }
+                        }
+                    } finally { $jarZip.Dispose() }
+                } else {
+                    $hits = Find-Markers $ms.ToArray()
+                    if ($hits.Count -gt 0) {
+                        $av++
+                        Write-Host ("VIOLATION {0}: {1}" -f $entry.FullName, ($hits -join ', '))
+                    }
+                }
+            } finally { $ms.Dispose() }
+        }
+    } finally { $apkZip.Dispose() }
+    Write-Host ("scanned={0} files, violations={1}" -f $apkTotal, $av)
 }
 
 Write-Host ("SUMMARY: windows_violations={0} android_violations={1}" -f $wv, $av)
