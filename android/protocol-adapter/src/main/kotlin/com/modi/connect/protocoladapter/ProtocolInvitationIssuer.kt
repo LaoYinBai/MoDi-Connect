@@ -2,6 +2,7 @@ package com.modi.connect.protocoladapter
 
 import com.modi.connect.core.connectivity.PeerId
 import com.modi.connect.core.plugins.IResourceScope
+import com.modi.connect.core.protocols.ProtocolAuthorizationMode
 import com.modi.connect.core.protocols.ProtocolInvitationDocument
 import com.modi.connect.core.protocols.ProtocolInvitationEndpoint
 import kotlinx.coroutines.delay
@@ -16,19 +17,21 @@ internal class ProtocolInvitationIssuer(
     private val readPublicKey: () -> ByteArray,
     private val clock: () -> Instant,
 ) {
-    private class Entry(val carrier: ByteArray, val expiry: Long)
+    private class Entry(val carrier: ByteArray, val expiry: Long, val mode: Byte)
     private val gate = Any()
     private val entries = mutableMapOf<String, Entry>()
     private val random = SecureRandom()
 
-    fun issue(endpoints: List<ProtocolInvitationEndpoint>, expires: Instant, scope: IResourceScope): ProtocolInvitationDocument {
+    fun issue(endpoints: List<ProtocolInvitationEndpoint>, expires: Instant, scope: IResourceScope,
+        mode: ProtocolAuthorizationMode = ProtocolAuthorizationMode.LongTerm): ProtocolInvitationDocument {
         val now = clock().epochSecond
         val expiry = expires.epochSecond
         require(expiry > now && expiry - now <= 600) { "Invalid invitation expiry" }
+        val modeByte: Byte = if (mode == ProtocolAuthorizationMode.Temporary) 2 else 1
         val id = ByteArray(16).also(random::nextBytes)
         val secret = ByteArray(32).also(random::nextBytes)
         val key = ProtocolHostPairingMaterial.hex(id)
-        val carrier = try { ProtocolInvitationCarrier.encode(peer, readPublicKey(), id, secret, expiry, endpoints) }
+        val carrier = try { ProtocolInvitationCarrier.encode(peer, readPublicKey(), id, secret, expiry, endpoints, modeByte) }
         finally { secret.fill(0) }
 
         return synchronized(gate) {
@@ -41,7 +44,7 @@ internal class ProtocolInvitationIssuer(
                     finally { revoke(key) }
                 }
                 val presentation = ProtocolInvitationCarrier.present(carrier)
-                check(entries.putIfAbsent(key, Entry(carrier, expiry)) == null) { "Duplicate invitation ID" }
+                check(entries.putIfAbsent(key, Entry(carrier, expiry, modeByte)) == null) { "Duplicate invitation ID" }
                 ProtocolInvitationDocument(presentation, Instant.ofEpochSecond(expiry))
             } catch (error: Throwable) {
                 carrier.fill(0)
@@ -50,10 +53,10 @@ internal class ProtocolInvitationIssuer(
         }
     }
 
-    fun borrowMaterial(registration: String): ByteArray? = synchronized(gate) {
+    fun borrowMaterial(registration: String, expectedMode: Byte? = null): ByteArray? = synchronized(gate) {
         val now = clock().epochSecond
         prune(now)
-        entries[registration]?.let { entry ->
+        entries[registration]?.takeIf { expectedMode == null || it.mode == expectedMode }?.let { entry ->
             ByteBuffer.allocate(Long.SIZE_BYTES + entry.carrier.size).order(ByteOrder.LITTLE_ENDIAN)
                 .putLong(now).put(entry.carrier).array()
         }

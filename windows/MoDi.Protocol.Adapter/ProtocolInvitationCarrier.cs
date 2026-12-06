@@ -12,11 +12,11 @@ internal static class ProtocolInvitationCarrier
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     internal static byte[] Encode(PeerId peer, byte[] publicKey, byte[] id, byte[] secret, long expires,
-        IReadOnlyList<ProtocolInvitationEndpoint> endpoints)
+        IReadOnlyList<ProtocolInvitationEndpoint> endpoints, byte mode = 1)
     {
         byte[] target = Convert.FromHexString(peer.Value);
         if (target.Length != 32 || publicKey.Length != 32 || id.Length != 16 || secret.Length != 32 ||
-            expires <= 0 || endpoints.Count is < 1 or > 8 || endpoints.Distinct().Count() != endpoints.Count)
+            expires <= 0 || mode is not (1 or 2) || endpoints.Count is < 1 or > 8 || endpoints.Distinct().Count() != endpoints.Count)
             throw new ArgumentException("Invalid invitation fields");
         var hints = endpoints.Select(item => (
             Provider: Utf8.GetBytes(item.Provider.Value),
@@ -39,7 +39,7 @@ internal static class ProtocolInvitationCarrier
             writer.Write(id);
             writer.Write(secret);
             writer.Write(expires);
-            writer.Write((byte)1);
+            writer.Write(mode);
             writer.Write((byte)hints.Length);
             foreach (var (provider, address) in hints)
             {

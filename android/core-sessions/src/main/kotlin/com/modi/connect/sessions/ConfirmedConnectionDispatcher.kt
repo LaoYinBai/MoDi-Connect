@@ -32,8 +32,164 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     }
     suspend fun connect(caller: PluginInstanceId, confirmation: UUID): ProtocolSessionOwner =
         connectCore(caller, { requireExplicitTarget(caller, confirmation, null) }, ConnectionIntent.ExplicitTarget)
-    private suspend fun connectCore(caller: PluginInstanceId, authorize: () -> ConfirmedPeerTarget, intent: ConnectionIntent,
-        invitationPresentation: String? = null): ProtocolSessionOwner {
+
+    suspend fun connectSas(caller: PluginInstanceId, confirmation: UUID, mode: ProtocolAuthorizationMode): ProtocolSessionOwner =
+        connectCore(caller, { requireExplicitTarget(caller, confirmation, null) }, ConnectionIntent.ExplicitTarget, sasMode = mode)
+
+    suspend fun connectPake(
+        caller: PluginInstanceId,
+        confirmation: UUID,
+        parameters: ByteArray,
+        code: PakeSecretCode,
+        mode: ProtocolAuthorizationMode,
+    ): ProtocolSessionOwner {
+        require(parameters.size in 46..301 && parameters.copyOfRange(0, 16).any { it != 0.toByte() }) {
+            "Invalid PAKE prover parameters"
+        }
+        return connectCore(
+            caller,
+            { requireExplicitTarget(caller, confirmation, null) },
+            ConnectionIntent.ExplicitTarget,
+            pakeMode = mode,
+            pakeParameters = parameters.copyOf(),
+            pakeSecret = code,
+        )
+    }
+
+    suspend fun attachSessionPath(
+        caller: PluginInstanceId,
+        session: com.modi.connect.core.connectivity.SessionId,
+        confirmation: UUID,
+    ): ProtocolVerifiedPathSnapshot {
+        currentCoroutineContext().ensureActive()
+        val target = requireExplicitTarget(caller, confirmation, null)
+        val owner = sessions.findAuthenticatedSession(session)
+        val sessionPeer = owner.getSnapshot().binding.expectedPeer
+        if (target.expectedPeer != null && target.expectedPeer != sessionPeer) {
+            throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        }
+        val call = synchronized(gate) {
+            if (closing || resources == null || pending.size >= 128 || confirmation in pending) {
+                throw ServiceAccessException(PluginFailureCode.Unavailable)
+            }
+            resources!!.createChild().also { pending[confirmation] = it }
+        }
+        var attached: ProtocolVerifiedPathSnapshot? = null
+        var failure: Throwable? = null
+        try {
+            val work = call.resources.launch {
+                var wire: ITransportConnection? = null
+                var registered: ConnectionLeasePool.ConnectionOwner? = null
+                try {
+                    if (requireExplicitTarget(caller, confirmation, null) != target) {
+                        throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                    }
+                    val attemptGeneration = ExecutionGeneration.from(generation.incrementAndGet())
+                    wire = transports.connect(
+                        target.provider,
+                        TransportConnectRequest(sessionPeer, target.endpoint, ConnectionIntent.ExplicitTarget, attemptGeneration),
+                    )
+                    currentCoroutineContext().ensureActive()
+                    if (requireExplicitTarget(caller, confirmation, null) != target) {
+                        throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                    }
+                    registered = pool.register(sessionPeer, wire)
+                    wire = null
+                    attached = owner.attachPath(registered)
+                } catch (error: Throwable) {
+                    failure = error
+                    withContext(NonCancellable) {
+                        if (registered != null) registered.revoke(PluginFailure(PluginFailureCode.Unavailable, "Candidate path attach failed"))
+                        else wire?.close()
+                    }
+                }
+            }
+            try { work.awaitCompletion() }
+            finally { withContext(NonCancellable) { call.release() } }
+            failure?.let { throw it }
+            return checkNotNull(attached)
+        } finally {
+            withContext(NonCancellable) { call.release() }
+            synchronized(gate) { pending.remove(confirmation) }
+        }
+    }
+
+    suspend fun acceptSessionPath(
+        caller: PluginInstanceId,
+        session: com.modi.connect.core.connectivity.SessionId,
+        provider: TransportProviderId,
+    ): ProtocolVerifiedPathSnapshot {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        val owner = sessions.findAuthenticatedSession(session)
+        val sessionPeer = owner.getSnapshot().binding.expectedPeer
+        val id = UUID.randomUUID()
+        val call = synchronized(gate) {
+            if (closing || resources == null || pending.size >= 128) throw ServiceAccessException(PluginFailureCode.Unavailable)
+            resources!!.createChild().also { pending[id] = it }
+        }
+        var attached: ProtocolVerifiedPathSnapshot? = null
+        var failure: Throwable? = null
+        try {
+            val work = call.resources.launch {
+                try {
+                    var acceptedFirst = false
+                    transports.accept(provider).collect { wire ->
+                        if (acceptedFirst) {
+                            withContext(NonCancellable) { wire.close() }
+                            return@collect
+                        }
+                        acceptedFirst = true
+                        var registered: ConnectionLeasePool.ConnectionOwner? = null
+                        try {
+                            if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+                            registered = pool.register(sessionPeer, wire)
+                            attached = owner.attachPath(registered)
+                        } catch (error: Throwable) {
+                            failure = error
+                            withContext(NonCancellable) {
+                                if (registered != null) registered.revoke(PluginFailure(PluginFailureCode.Unavailable, "Incoming candidate path attach failed"))
+                                else wire.close()
+                            }
+                        }
+                        throw CancellationException("First candidate path handled")
+                    }
+                    if (!acceptedFirst) failure = java.io.EOFException("Transport listener ended before accepting a candidate path")
+                } catch (done: CancellationException) {
+                    if (done.message != "First candidate path handled") throw done
+                }
+            }
+            try { work.awaitCompletion() }
+            finally { withContext(NonCancellable) { call.release() } }
+            failure?.let { throw it }
+            return checkNotNull(attached)
+        } finally {
+            withContext(NonCancellable) { call.release() }
+            synchronized(gate) { pending.remove(id) }
+        }
+    }
+
+    suspend fun detachSessionPath(
+        caller: PluginInstanceId,
+        session: com.modi.connect.core.connectivity.SessionId,
+        connectionId: ConnectionId,
+    ): Boolean {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrentCaller(caller)) throw ServiceAccessException(PluginFailureCode.Unauthorized)
+        val owner = sessions.findAuthenticatedSession(session)
+        return owner.detachPath(connectionId)
+    }
+
+    private suspend fun connectCore(
+        caller: PluginInstanceId,
+        authorize: () -> ConfirmedPeerTarget,
+        intent: ConnectionIntent,
+        invitationPresentation: String? = null,
+        sasMode: ProtocolAuthorizationMode? = null,
+        pakeMode: ProtocolAuthorizationMode? = null,
+        pakeParameters: ByteArray? = null,
+        pakeSecret: PakeSecretCode? = null,
+    ): ProtocolSessionOwner {
         currentCoroutineContext().ensureActive(); val target = authorize(); val confirmation = target.confirmationId; val expectedPeer = target.expectedPeer; val status = protocol.getSnapshot()
         val qr = invitationPresentation != null
         fun supports(id: String) = status.supportedFeatures.any { it.capabilityId.value == id && it.contractVersion == "0.1.0" }
@@ -62,7 +218,10 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
                     } else {
                         val admissionWire = wire
                         wire = null // Admission now owns failed-attempt cleanup.
-                        opened = sessions.admitConnection(admissionWire, expectedPeer, attemptGeneration, false, invitationPresentation)
+                        opened = sessions.admitConnection(
+                            admissionWire, expectedPeer, attemptGeneration, false,
+                            invitationPresentation, sasMode, pakeMode, pakeParameters, pakeSecret,
+                        )
                     }
                     currentCoroutineContext().ensureActive()
                     if (authorize() != target) throw ServiceAccessException(PluginFailureCode.Unauthorized)
@@ -126,12 +285,12 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
     suspend fun readInvitation(caller: PluginInstanceId, presentation: String): ProtocolInvitationTarget =
         (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).read(caller, presentation)
     suspend fun prepareInvitation(caller: PluginInstanceId, localPeer: com.modi.connect.core.connectivity.PeerId,
-        providers: List<TransportProviderId>): OwnedInvitation {
+        providers: List<TransportProviderId>, mode: ProtocolAuthorizationMode = ProtocolAuthorizationMode.LongTerm): OwnedInvitation {
         val consumer = pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
         consumer.checkAvailable(caller) // No Group/radio creation when the approved protocol lacks invitations.
         require(providers.size in 1..8 && providers.distinct().size == providers.size)
         val endpoints = providers.flatMap { provider -> transports.prepareLocalEndpoints(provider).map { ProtocolInvitationEndpoint(provider, it) } }
-        return consumer.create(caller, localPeer, endpoints)
+        return consumer.create(caller, localPeer, endpoints, mode)
     }
     suspend fun confirmInvitation(caller: PluginInstanceId, presentation: String, selected: ProtocolInvitationEndpoint): UUID {
         val consumer = pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)
@@ -167,8 +326,8 @@ class ConfirmedConnectionDispatcher(private val peers: IPeerDirectory, private v
         target
     }
     suspend fun createInvitation(caller: PluginInstanceId, localPeer: com.modi.connect.core.connectivity.PeerId,
-        endpoints: List<ProtocolInvitationEndpoint>): OwnedInvitation =
-        (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).create(caller, localPeer, endpoints)
+        endpoints: List<ProtocolInvitationEndpoint>, mode: ProtocolAuthorizationMode = ProtocolAuthorizationMode.LongTerm): OwnedInvitation =
+        (pairing ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).create(caller, localPeer, endpoints, mode)
     private val listeners = mutableSetOf<TransportProviderId>()
     private val listenerFailures = ArrayDeque<PluginFailure>()
     fun getListenerFailures(): List<PluginFailure> = synchronized(gate) { listenerFailures.toList() }

@@ -45,6 +45,7 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     private val catalog = MutableStateFlow(PluginCatalogUiState())
     override val pluginCatalog = object : IPluginCatalogView { override val snapshots = catalog.asStateFlow() }
     override val connections get() = core().peerConnections
+    override val pairingAdmission get() = core().pairingAdmission
     override val businessInstances get() = core().businessInstances
     override val pluginImports get() = context?.let { core().pluginImports }
     override val pluginCommands get() = context?.let { core().pluginManagement }
@@ -110,6 +111,13 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     private suspend fun detachSelectedSession() {
         val old = session ?: return
         old.tryCloseIdle() // Busy Sessions remain core-owned for other businesses; no forced close.
+        if (session === old) session = null
+    }
+    private suspend fun disconnectSelectedSession() {
+        val old = session ?: return
+        val binding = old.getSnapshot().binding
+        core().admissionAuthority?.revokeTemporaryPeer(binding.expectedPeer)
+        core().sessionControl.closeSession(binding.sessionId)
         if (session === old) session = null
     }
     private fun clearConfirmation() {
@@ -221,9 +229,9 @@ internal class NextCoreAndroidClient(private val context: Context?, private val 
     override fun setStreamVolume(value: Float): Float { val changed = core().audioCapture.setVolume(value); publish(); return changed }
     override fun adjustStreamVolumeUp(): Boolean = prepared != null && run { setStreamVolume(core().audioCapture.selectedVolume + 1f/15); true }
     override fun adjustStreamVolumeDown(): Boolean = prepared != null && run { setStreamVolume(core().audioCapture.selectedVolume - 1f/15); true }
-    override fun clearPairing(): String { requestAudioStop(); action { stopRecoveryOwner(true); stopOwned(); detachSelectedSession(); clearConfirmation(); selectedObservation = null; selectedInvitation = null; generation++; publish() }; return "已请求清除当前连接目标" }
+    override fun clearPairing(): String { requestAudioStop(); action { stopRecoveryOwner(true); stopOwned(); disconnectSelectedSession(); clearConfirmation(); selectedObservation = null; selectedInvitation = null; generation++; publish() }; return "已请求清除当前连接目标" }
     override fun dismissKeepAliveGuide() { states.value = states.value.copy(showKeepAliveGuide = false) }
-    override fun resetConfiguration(): String { requestAudioStop(); action { stopRecoveryOwner(true); stopOwned(); detachSelectedSession(); clearConfirmation(); selectedObservation = null; selectedInvitation = null; selectedRoute = 0; core().audioCapture.selectRoute(1); core().audioCapture.setVolume(1f); generation++; publish() }; return "已请求重置墨堤配置" }
+    override fun resetConfiguration(): String { requestAudioStop(); action { stopRecoveryOwner(true); stopOwned(); disconnectSelectedSession(); clearConfirmation(); selectedObservation = null; selectedInvitation = null; selectedRoute = 0; core().audioCapture.selectRoute(1); core().audioCapture.setVolume(1f); generation++; publish() }; return "已请求重置墨堤配置" }
     override fun forceDisconnect() = clearPairing()
     override fun networkDiagnostics() = "已发现设备：${core().peers.getSnapshot().observations.size}；当前状态：${states.value.statusMessage}"
     override fun diagnosticsText(): String {

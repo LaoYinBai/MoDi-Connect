@@ -111,7 +111,8 @@ internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposit
             if (_closing) return OperationResult.Failure("CLIENT_STOPPED", "应用正在退出");
             var core = product();
             // An explicit QR command authorizes a local invitation/listener, never nearby-device trial connections.
-            var next = await core.ConnectionControl.PrepareInvitationAsync(_owner, core.LocalPeer, [TransportProviderId.Parse("transport.lan")], token).ConfigureAwait(false);
+            var mode = core.PairingAdmission.GetSnapshot().SelectedMode;
+            var next = await core.ConnectionControl.PrepareInvitationAsync(_owner, core.LocalPeer, [TransportProviderId.Parse("transport.lan")], mode, token).ConfigureAwait(false);
             try {
                 if (_invitation != null) await _invitation.DisposeAsync().ConfigureAwait(false);
                 _invitation = next;
@@ -143,7 +144,8 @@ internal sealed partial class NextCoreWindowsClient(Func<NextCoreProductComposit
         var metrics = core.AudioClient.Prepared is { } request ? core.AudioRoot.GetMetrics(request) : null;
         var session = _session?.GetSnapshot(); var authenticated = session?.Phase == ProtocolSessionPhase.Authenticated;
         var state = _recovery?.IsRunning == true ? ReceiverState.Reconnecting : _connecting ? ReceiverState.Connecting : authenticated ? metrics?.IsReceiving == true ? ReceiverState.Streaming : ReceiverState.Connected : ReceiverState.Idle;
-        var provider = core.Sessions.GetSnapshot().Sessions.FirstOrDefault(item => item.Id == session?.Binding.SessionId)?.Connections.FirstOrDefault(item => item.Id == session?.Binding.ConnectionId)?.Provider;
+        var provider = session?.ActivePaths.FirstOrDefault()?.ProviderId
+            ?? core.Sessions.GetSnapshot().Sessions.FirstOrDefault(item => item.Id == session?.Binding.SessionId)?.Connections.FirstOrDefault(item => item.Id == session?.Binding.ConnectionId)?.Provider;
         var code = _error ?? (loadFailure ? ProtocolArtifactLoadFailure :
             missing ? "PROTOCOL_CAPABILITY_UNAVAILABLE" : core.AudioClient.Failure?.Code.ToString());
         var links = core.Transports.GetProviders().Select(provider => new LinkStatusSnapshot(MapLink(provider.Id), LinkAvailability.Inactive, provider.Id.Value,

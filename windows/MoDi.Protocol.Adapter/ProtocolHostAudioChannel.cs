@@ -26,15 +26,18 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
         string Purpose,
         byte Directions,
         ulong InitialCredit,
+        IReadOnlyList<string> ProposedProviders,
         bool Valid);
 
-    internal byte[] Open(Guid business, string service, string version, string purpose, byte directions)
+    internal byte[] Open(Guid business, string service, string version, string purpose, byte directions,
+        IReadOnlyList<string>? providers = null)
     {
         if (business == Guid.Empty || directions is 0 or > 3)
             throw new ArgumentException("Invalid outgoing Channel parameters");
         byte[] serviceBytes = EncodeIdentifier(service);
         byte[] versionBytes = EncodeIdentifier(version);
         byte[] purposeBytes = EncodeIdentifier(purpose);
+        var encodedProviders = EncodeProviders(providers ?? [provider]);
         ulong receiveCredit = (directions & _receiveMask) != 0 ? ReceiveCredit : 0UL;
 
         using var stream = new MemoryStream();
@@ -48,8 +51,8 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
         writer.Write((uint)MaximumMessage);
         writer.Write(0u);
         writer.Write(receiveCredit);
-        writer.Write((byte)1);
-        WriteField(writer, _provider);
+        writer.Write((byte)encodedProviders.Count);
+        foreach (byte[] item in encodedProviders) WriteField(writer, item);
         writer.Write(Guid.NewGuid().ToByteArray(bigEndian: true));
         writer.Write(1UL);
         writer.Write((ushort)0);
@@ -70,7 +73,7 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
         return io.Command(4, body);
     }
 
-    internal Proposal ReadProposal(byte[] output)
+    internal Proposal ReadProposal(byte[] output, Func<string, bool>? isProviderAllowed = null)
     {
         var body = ReadOutput(5, output);
         using var stream = new MemoryStream(body.ToArray(), writable: false);
@@ -95,9 +98,17 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
         uint ttl = reader.ReadUInt32();
         ulong initialCredit = reader.ReadUInt64();
         int providers = reader.ReadByte();
-        bool matchesProvider = false;
+        var proposed = new List<string>(providers);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        bool uniqueProviders = providers is >= 1 and <= 16;
         for (int i = 0; i < providers; i++)
-            matchesProvider |= ReadIdentifier(reader) == provider;
+        {
+            string entry = ReadIdentifier(reader);
+            proposed.Add(entry);
+            if (!seen.Add(entry)) uniqueProviders = false;
+        }
+        var allow = isProviderAllowed ?? (entry => entry == provider);
+        bool matchesProvider = uniqueProviders && proposed.Any(allow);
         int properties = reader.ReadUInt16();
         if (properties != stream.Length - stream.Position)
             throw new InvalidDataException("Invalid incoming Channel properties");
@@ -105,10 +116,12 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
         bool validCredit = (directions & _sendMask) != 0 ? initialCredit <= ReceiveCredit : initialCredit == 0;
         bool valid = directions is >= 1 and <= 3 && delivery == 1 && maximum == MaximumMessage &&
             ttl == 0 && validCredit && matchesProvider && properties == 0;
-        return new(request, alias, open, service, version, purpose, directions, initialCredit, valid);
+        return new(request, alias, open, service, version, purpose, directions, initialCredit,
+            Array.AsReadOnly(proposed.ToArray()), valid);
     }
 
-    internal byte[] Decide(Proposal proposal, Guid? business, byte acceptedDirections = 0)
+    internal byte[] Decide(Proposal proposal, Guid? business, byte acceptedDirections = 0,
+        IReadOnlyList<string>? acceptedProviders = null)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
@@ -120,6 +133,11 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
             if (!proposal.Valid || id == Guid.Empty || acceptedDirections is 0 or > 3 ||
                 (proposal.Directions & acceptedDirections) != acceptedDirections)
                 throw new InvalidOperationException("Invalid Channel decision owner or directions");
+            IReadOnlyList<string> selected = acceptedProviders ??
+                (proposal.ProposedProviders.Contains(provider, StringComparer.Ordinal) ? [provider] : []);
+            var encodedProviders = EncodeProviders(selected);
+            if (selected.Any(item => !proposal.ProposedProviders.Contains(item, StringComparer.Ordinal)))
+                throw new InvalidOperationException("Accepted Channel providers must be a subset of proposed providers");
             bool acceptsReceive = (acceptedDirections & _receiveMask) != 0;
             bool acceptsSend = (acceptedDirections & _sendMask) != 0;
             ulong localCredit = acceptsReceive ? ReceiveCredit : 0UL;
@@ -132,9 +150,8 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
             writer.Write(Guid.NewGuid().ToByteArray(bigEndian: true));
             writer.Write(1UL);
             writer.Write(acceptedDirections);
-            writer.Write((byte)1);
-            writer.Write(checked((ushort)_provider.Length));
-            writer.Write(_provider);
+            writer.Write((byte)encodedProviders.Count);
+            foreach (byte[] item in encodedProviders) WriteField(writer, item);
             writer.Write(credit0);
             writer.Write(credit1);
             writer.Write((ushort)0);
@@ -213,6 +230,21 @@ internal sealed class ProtocolHostAudioChannel(ProtocolHostIo io, string provide
         if (bytes.Length is < 1 or > 128)
             throw new ArgumentException("Invalid Channel identifier length");
         return bytes;
+    }
+
+    private static List<byte[]> EncodeProviders(IReadOnlyList<string> providers)
+    {
+        if (providers is null || providers.Count is < 1 or > 16)
+            throw new ArgumentException("Channel requires 1 to 16 unique providers", nameof(providers));
+        var encoded = new List<byte[]>(providers.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string item in providers)
+        {
+            if (!seen.Add(item))
+                throw new ArgumentException("Duplicate Channel provider", nameof(providers));
+            encoded.Add(EncodeIdentifier(item));
+        }
+        return encoded;
     }
 
     private static void WriteField(BinaryWriter writer, byte[] bytes)

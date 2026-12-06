@@ -15,14 +15,25 @@ public sealed partial class ProtocolSessionOwner
     {
         lock (_gate)
         {
-            if (_closing || _closed || _failure != null || _bytes?.IsActive != true || _lease == null ||
+            if (_closing || _closed || _failure != null || _bytes == null || !HasActiveTransportUsageLocked() || _lease == null ||
                 !_protocol.IsCurrentAuthenticated(_bytes.Binding)) throw new InvalidOperationException("Current protocol Channel authority is unavailable");
         }
     }
     /// <summary>Native broker only. Owner/request come from the host-created business context; never a caller's role claim.
     /// Returned SDK lease has no session/physical close authority.</summary>
-    public async Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
-        CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken cancellationToken)
+    public Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
+        CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken cancellationToken) =>
+        OpenChannelCoreAsync(owner, request, channel, purpose, direction, allowedProviders: null, resources, cancellationToken);
+    public Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
+        CapabilityId purpose, ChannelFlowDirection direction, IReadOnlyList<TransportProviderId> allowedProviders,
+        IResourceScope resources, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(allowedProviders);
+        return OpenChannelCoreAsync(owner, request, channel, purpose, direction, allowedProviders, resources, cancellationToken);
+    }
+    private async Task<IChannelLease> OpenChannelCoreAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
+        CapabilityId purpose, ChannelFlowDirection direction, IReadOnlyList<TransportProviderId>? allowedProviders,
+        IResourceScope resources, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(resources); RequireChannelAuthority();
         if (owner.Value == Guid.Empty || request.Id.Value == Guid.Empty || request.Generation.Value <= 0 ||
@@ -41,9 +52,13 @@ public sealed partial class ProtocolSessionOwner
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
             linked.Token.ThrowIfCancellationRequested();
-            use = await _connection.AcquireAsync(resources, _session, owner, request, purpose).ConfigureAwait(false);
+            ConnectionLeasePool.ConnectionOwner activeConnection;
+            lock (_gate) activeConnection = SelectActiveConnectionOwnerLocked();
+            use = await activeConnection.AcquireAsync(resources, _session, owner, request, purpose).ConfigureAwait(false);
             _session.AttachBusiness(owner, request, channel); attached = true; // Topology reservation, not business Ready.
-            underlying = await _lease!.OpenChannelAsync(owner, request, channel, purpose, direction, resources, linked.Token).ConfigureAwait(false);
+            underlying = allowedProviders is null
+                ? await _lease!.OpenChannelAsync(owner, request, channel, purpose, direction, resources, linked.Token).ConfigureAwait(false)
+                : await _lease!.OpenChannelAsync(owner, request, channel, purpose, direction, allowedProviders, resources, linked.Token).ConfigureAwait(false);
             if (underlying.OwnerId != request.Id || underlying.Generation != request.Generation || underlying.ChannelId != channel || underlying.SessionId != _bytes!.Binding.SessionId)
             {
                 // A foreign identity does not transfer release authority. Quarantine this protocol

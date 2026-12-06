@@ -17,6 +17,7 @@
     <ProjectReference Include="../MoDi.Plugins.Audio.Business/MoDi.Plugins.Audio.Business.csproj" />
     <Compile Include="../MoDi.Desktop/Composition/BusinessInstancesPlugin.cs" Link="BusinessInstancesPlugin.cs" />
     <Compile Include="../../examples/plugins/windows/SamplePlugins.cs" Link="SamplePlugins.cs" />
+    <Compile Include="../MoDi.Protocol.Adapter/ProtocolIntegrationAdmission.cs" Link="ProtocolIntegrationAdmission.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolIntegrationSession.cs" Link="ProtocolIntegrationSession.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolIntegrationSession.Audio.cs" Link="ProtocolIntegrationSession.Audio.cs" />
     <Compile Include="../MoDi.Protocol.Adapter/ProtocolHostAudioChannel.cs" Link="ProtocolHostAudioChannel.cs" />

@@ -1,3 +1,4 @@
+using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Peers;
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
@@ -28,8 +29,143 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
     }
     public Task<ProtocolSessionOwner> ConnectAsync(PluginInstanceId caller, Guid confirmation, CancellationToken token) =>
         ConnectCoreAsync(caller, () => RequireExplicitTarget(caller, confirmation, null), ConnectionIntent.ExplicitTarget, token);
+    public Task<ProtocolSessionOwner> ConnectSasAsync(PluginInstanceId caller, Guid confirmation,
+        ProtocolAuthorizationMode mode, CancellationToken token) =>
+        ConnectCoreAsync(caller, () => RequireExplicitTarget(caller, confirmation, null), ConnectionIntent.ExplicitTarget, token,
+            sasMode: mode);
+    public Task<ProtocolSessionOwner> ConnectPakeAsync(PluginInstanceId caller, Guid confirmation,
+        ReadOnlyMemory<byte> parameters, PakeSecretCode code, ProtocolAuthorizationMode mode, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        if (parameters.Length is < 46 or > 301 || parameters.Span[..16].IndexOfAnyExcept((byte)0) < 0)
+            throw new ArgumentException("Invalid PAKE prover parameters", nameof(parameters));
+        return ConnectCoreAsync(caller, () => RequireExplicitTarget(caller, confirmation, null), ConnectionIntent.ExplicitTarget, token,
+            pakeMode: mode, pakeParameters: parameters, pakeSecret: code);
+    }
+    public async Task<ProtocolVerifiedPathSnapshot> AttachSessionPathAsync(PluginInstanceId caller, SessionId session,
+        Guid confirmation, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var target = RequireExplicitTarget(caller, confirmation, null);
+        var owner = sessions.FindAuthenticatedSession(session);
+        var sessionPeer = owner.GetSnapshot().Binding.ExpectedPeer;
+        if (target.ExpectedPeer is { } expected && expected != sessionPeer)
+            throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        IChildResourceScope call;
+        lock (_gate)
+        {
+            if (_closing || _resources == null || _pending.Count >= 128 || _pending.ContainsKey(confirmation))
+                throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            call = _resources.CreateChild();
+            _pending.Add(confirmation, call);
+        }
+        try
+        {
+            ProtocolVerifiedPathSnapshot? attached = null;
+            Exception? failure = null;
+            var work = call.Resources.Run(async owned =>
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(owned, token);
+                ITransportConnection? wire = null;
+                ConnectionLeasePool.ConnectionOwner? registered = null;
+                try
+                {
+                    if (RequireExplicitTarget(caller, confirmation, null) != target)
+                        throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    var attemptGeneration = ExecutionGeneration.From(Interlocked.Increment(ref _generation));
+                    wire = await transports.ConnectAsync(target.Provider, new(sessionPeer, target.Endpoint,
+                        ConnectionIntent.ExplicitTarget, attemptGeneration), linked.Token).ConfigureAwait(false);
+                    linked.Token.ThrowIfCancellationRequested();
+                    if (RequireExplicitTarget(caller, confirmation, null) != target)
+                        throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                    registered = pool.Register(sessionPeer, wire);
+                    wire = null;
+                    attached = await owner.AttachPathAsync(registered, linked.Token).ConfigureAwait(false);
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                    if (registered != null) await registered.RevokeAsync(new(PluginFailureCode.Unavailable, "Candidate path attach failed"), default).ConfigureAwait(false);
+                    else if (wire != null) await wire.CloseAsync(default).ConfigureAwait(false);
+                }
+            });
+            await work.Completion.ConfigureAwait(false);
+            if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            return attached ?? throw new InvalidOperationException("Missing verified path snapshot");
+        }
+        finally
+        {
+            await call.DisposeAsync().ConfigureAwait(false);
+            lock (_gate) _pending.Remove(confirmation);
+        }
+    }
+    public async Task<ProtocolVerifiedPathSnapshot> AcceptSessionPathAsync(PluginInstanceId caller, SessionId session,
+        TransportProviderId provider, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        var owner = sessions.FindAuthenticatedSession(session);
+        var sessionPeer = owner.GetSnapshot().Binding.ExpectedPeer;
+        var id = Guid.NewGuid();
+        IChildResourceScope call;
+        lock (_gate)
+        {
+            if (_closing || _resources == null || _pending.Count >= 128)
+                throw new ServiceAccessException(PluginFailureCode.Unavailable);
+            call = _resources.CreateChild();
+            _pending.Add(id, call);
+        }
+        try
+        {
+            ProtocolVerifiedPathSnapshot? attached = null;
+            Exception? failure = null;
+            var work = call.Resources.Run(async owned =>
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(owned, token);
+                await foreach (var wire in transports.AcceptAsync(provider, linked.Token).WithCancellation(linked.Token).ConfigureAwait(false))
+                {
+                    ConnectionLeasePool.ConnectionOwner? registered = null;
+                    try
+                    {
+                        if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+                        registered = pool.Register(sessionPeer, wire);
+                        attached = await owner.AttachPathAsync(registered, linked.Token).ConfigureAwait(false);
+                        return;
+                    }
+                    catch (Exception error)
+                    {
+                        failure = error;
+                        if (registered != null) await registered.RevokeAsync(new(PluginFailureCode.Unavailable, "Incoming candidate path attach failed"), default).ConfigureAwait(false);
+                        else await wire.CloseAsync(default).ConfigureAwait(false);
+                        return;
+                    }
+                }
+                failure = new EndOfStreamException("Transport listener ended before accepting a candidate path");
+            });
+            await work.Completion.ConfigureAwait(false);
+            if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            return attached ?? throw new InvalidOperationException("Missing accepted verified path snapshot");
+        }
+        finally
+        {
+            await call.DisposeAsync().ConfigureAwait(false);
+            lock (_gate) _pending.Remove(id);
+        }
+    }
+    public Task<bool> DetachSessionPathAsync(PluginInstanceId caller, SessionId session, ConnectionId connectionId,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!isCurrentCaller(caller)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        var owner = sessions.FindAuthenticatedSession(session);
+        return owner.DetachPathAsync(connectionId, token);
+    }
     private async Task<ProtocolSessionOwner> ConnectCoreAsync(PluginInstanceId caller, Func<ConfirmedPeerTarget> authorize, ConnectionIntent intent, CancellationToken token,
-        string? invitationPresentation = null)
+        string? invitationPresentation = null,
+        ProtocolAuthorizationMode? sasMode = null,
+        ProtocolAuthorizationMode? pakeMode = null,
+        ReadOnlyMemory<byte> pakeParameters = default,
+        PakeSecretCode? pakeSecret = null)
     {
         token.ThrowIfCancellationRequested(); var target = authorize(); var confirmation = target.ConfirmationId;
         var status = protocol.GetSnapshot();
@@ -66,7 +202,7 @@ public sealed partial class ConfirmedConnectionDispatcher(IPeerDirectory peers, 
                     } else {
                         var admissionWire = wire; wire = null; // Admission now owns failed-attempt cleanup.
                         opened = await sessions.AdmitConnectionAsync(admissionWire, target.ExpectedPeer, attemptGeneration, false,
-                            linked.Token, invitationPresentation).ConfigureAwait(false);
+                            linked.Token, invitationPresentation, sasMode, pakeMode, pakeParameters, pakeSecret).ConfigureAwait(false);
                     }
                     linked.Token.ThrowIfCancellationRequested();
                     if (authorize() != target) throw new ServiceAccessException(PluginFailureCode.Unauthorized);

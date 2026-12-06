@@ -1,16 +1,35 @@
 #if MODI_PROTOCOL_INTEGRATION
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using MoDi.App.Contracts.Channels;
 using MoDi.App.Contracts.Connectivity;
 using MoDi.App.Contracts.Plugins;
 using MoDi.App.Contracts.Protocols;
+using MoDi.App.Contracts.Transports;
 
 namespace MoDi.Protocol.Adapter;
 
-/// <summary>Keeps one native owner and record reader across the provisional and bound usages.</summary>
+/// <summary>Keeps one native owner and per-path single record readers across provisional and bound usages.</summary>
 internal sealed partial class ProtocolIntegrationSession
-    : IProtocolSessionLease, IProtocolAuthorizationStatus, IProtocolLocalCapabilities, IProtocolCompanionSession
+    : IProtocolSessionLease, IProtocolAuthorizationStatus, IProtocolLocalCapabilities, IProtocolCompanionSession, IProtocolSessionMultiPathControl
 {
+    private sealed class AttachedPath
+    {
+        public required uint Alias { get; init; }
+        public required byte[] UsageId { get; init; }
+        public required ulong IoGeneration { get; init; }
+        public required ConnectionId ConnectionId { get; init; }
+        public required TransportProviderId ProviderId { get; init; }
+        public required ExecutionGeneration ConnectionGeneration { get; init; }
+        public required ProtocolHostIo Io { get; init; }
+        public required Func<CancellationToken, Task> ReleaseUsage { get; init; }
+        public required CancellationTokenSource Stop { get; init; }
+        public Task? ReaderTask { get; set; }
+        public RecordCursor? Cursor { get; set; }
+        public volatile bool Detaching;
+    }
+
     private readonly ProtocolSession _native;
     private readonly ProtocolHostIo _io;
     private readonly ProtocolHostDriver _driver;
@@ -19,11 +38,22 @@ internal sealed partial class ProtocolIntegrationSession
     private readonly ProtocolRecordReader _reader;
     private readonly Func<ulong> _now;
     private readonly CancellationTokenSource _stop = new();
+    private readonly CancellationTokenSource _primaryStop;
     private readonly object _gate = new();
+    private readonly object _pathGate = new();
+    private readonly Dictionary<uint, AttachedPath> _pathsByAlias = [];
     private readonly SemaphoreSlim _commands = new(1, 1);
     private readonly SemaphoreSlim _transfer = new(1, 1);
     private readonly Action<ProtocolIntegrationSession> _unregister;
     private readonly bool _incoming;
+    private readonly PluginInstanceId _ownerId;
+    private readonly byte[] _nativeInstance;
+    private readonly ulong _initialIoGeneration;
+    private readonly string _primaryProvider;
+    private readonly Func<IReadOnlyList<TransportProviderDescriptor>>? _transportProviders;
+    private uint _nextPathAlias = 1;
+    private string _cachedPathSignature = "";
+    private IReadOnlyList<ProtocolVerifiedPathSnapshot> _cachedActivePaths = [];
     private ulong _capabilitiesRevision;
     private IReadOnlyList<ProvidedService> _localCapabilities = [];
     private bool _localCapabilitiesPublished;
@@ -35,7 +65,9 @@ internal sealed partial class ProtocolIntegrationSession
 
     internal ProtocolIntegrationSession(ProtocolSession native, ProtocolHostIo io, ProtocolHostDriver driver,
         ProtocolHostSessionState state, ProtocolUsageHandoff handoff, ProtocolRecordReader reader, Func<ulong> now,
-        bool incoming, string provider, Action<ProtocolIntegrationSession> unregister)
+        bool incoming, string provider, Action<ProtocolIntegrationSession> unregister,
+        PluginInstanceId ownerId = default, byte[]? nativeInstance = null, ulong initialIoGeneration = 1,
+        Func<IReadOnlyList<TransportProviderDescriptor>>? transportProviders = null)
     {
         _native = native;
         _io = io;
@@ -45,16 +77,33 @@ internal sealed partial class ProtocolIntegrationSession
         _reader = reader;
         _now = now;
         _incoming = incoming;
+        _ownerId = ownerId;
+        _nativeInstance = nativeInstance?.ToArray() ?? new byte[16];
+        _initialIoGeneration = initialIoGeneration;
+        _primaryProvider = provider;
+        _transportProviders = transportProviders;
+        _primaryStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         _audioCommands = new(io, provider, incoming);
         _unregister = unregister;
     }
+
+    internal ProtocolHostIo? ResolveUsage(uint alias, ulong generation)
+    {
+        if (alias == 1 && generation == _initialIoGeneration) return _io;
+        lock (_pathGate)
+        {
+            return _pathsByAlias.TryGetValue(alias, out var path) && path.IoGeneration == generation ? path.Io : null;
+        }
+    }
+
+    internal Task SubmitControlAsync(Func<byte[]> build, CancellationToken token) => SubmitAsync(build, token);
 
     internal async Task AuthenticateAsync(byte[] path, byte[]? firstOffer, RecordCursor records,
         CancellationToken token)
     {
         await SubmitAsync(() => path, token).ConfigureAwait(false);
         if (firstOffer is not null) await SubmitAsync(() => _io.Receive(firstOffer), token).ConfigureAwait(false);
-        await ReceiveAsync(records, provisional: true, token).ConfigureAwait(false);
+        await ReceiveAsync(records, _io, provisional: true, token).ConfigureAwait(false);
         _prefetched = await records.StopAsync().ConfigureAwait(false);
     }
 
@@ -66,33 +115,99 @@ internal sealed partial class ProtocolIntegrationSession
             try
             {
                 if (_closing) throw new InvalidOperationException("Native Session is closing");
-                await _handoff.TransferAsync(bound.SendAsync, bound.ReleaseAsync, token).ConfigureAwait(false);
+                async Task ReleasePrimaryUsageAsync(CancellationToken releaseToken)
+                {
+                    await StopPathCursorAsync(1).ConfigureAwait(false);
+                    await bound.ReleaseAsync(releaseToken).ConfigureAwait(false);
+                }
+                await _handoff.TransferAsync(bound.SendAsync, ReleasePrimaryUsageAsync, token).ConfigureAwait(false);
                 _binding = bound.Binding;
-                _receiver = Task.Run(() => MonitorAsync(bound));
+                lock (_pathGate)
+                {
+                    _pathsByAlias[1] = new AttachedPath
+                    {
+                        Alias = 1,
+                        UsageId = _nativeInstance,
+                        IoGeneration = _initialIoGeneration,
+                        ConnectionId = bound.Binding.ConnectionId,
+                        ProviderId = bound.Descriptor.Id,
+                        ConnectionGeneration = bound.Binding.ConnectionGeneration,
+                        Io = _io,
+                        ReleaseUsage = ReleasePrimaryUsageAsync,
+                        Stop = _primaryStop,
+                    };
+                }
+                _receiver = Task.Run(() => MonitorPathAsync(bound, _reader, _io, 1, _primaryStop, isPrimary: true));
+                lock (_pathGate)
+                {
+                    if (_pathsByAlias.TryGetValue(1, out var primary)) primary.ReaderTask = _receiver;
+                }
                 return this;
             }
             finally { _transfer.Release(); }
         }, () => CloseAsync(default));
     }
 
-    private async Task MonitorAsync(IProtocolConnectionUsage bound)
+    private async Task MonitorPathAsync(IProtocolConnectionUsage bound, ProtocolRecordReader reader, ProtocolHostIo pathIo,
+        uint alias, CancellationTokenSource pathStop, bool isPrimary)
     {
+        var records = new RecordCursor(reader, bound.ReceiveAsync, pathStop.Token, provisional: false);
+        lock (_pathGate)
+        {
+            if (_pathsByAlias.TryGetValue(alias, out var registered))
+                registered.Cursor = records;
+        }
         try
         {
-            await using var records = new RecordCursor(_reader, bound.ReceiveAsync, _stop.Token, provisional: false);
-            if (Interlocked.Exchange(ref _prefetched, null) is { } prefetched)
-                await ReceiveRecordAsync(prefetched, provisional: false, _stop.Token).ConfigureAwait(false);
-            await ReceiveAsync(records, provisional: false, _stop.Token).ConfigureAwait(false);
+            await using (records.ConfigureAwait(false))
+            {
+                if (isPrimary && Interlocked.Exchange(ref _prefetched, null) is { } prefetched)
+                    await ReceiveRecordAsync(prefetched, pathIo, provisional: false, pathStop.Token).ConfigureAwait(false);
+                await ReceiveAsync(records, pathIo, provisional: false, pathStop.Token).ConfigureAwait(false);
+            }
         }
-        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested || pathStop.IsCancellationRequested || records.IsStopped) { }
         catch (Exception error)
         {
+            lock (_pathGate)
+            {
+                if (_pathsByAlias.TryGetValue(alias, out var entry)) entry.Detaching = true;
+            }
+            try
+            {
+                await TryRevokePathOnNativeAsync(alias, pathIo, reason: 1, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch { /* Best-effort path revocation on physical stream loss. */ }
+
+            if (_closing || _closed || _state.Phase == ProtocolSessionPhase.Authenticated || _state.Phase == ProtocolSessionPhase.Closed)
+                return;
+
             _failure = new(PluginFailureCode.Unavailable, "protocol-receive:" + error.GetType().Name);
             _companionEvents.Writer.TryComplete(error);
         }
+        finally
+        {
+            lock (_pathGate)
+            {
+                if (_pathsByAlias.TryGetValue(alias, out var registered) && ReferenceEquals(registered.Cursor, records))
+                    registered.Cursor = null;
+            }
+        }
     }
 
-    private async Task ReceiveAsync(RecordCursor records, bool provisional, CancellationToken token)
+    private async Task StopPathCursorAsync(uint alias)
+    {
+        RecordCursor? cursor = null;
+        lock (_pathGate)
+        {
+            if (_pathsByAlias.TryGetValue(alias, out var attached))
+                cursor = attached.Cursor;
+        }
+        if (cursor is not null)
+            await cursor.StopAsync().ConfigureAwait(false);
+    }
+
+    private async Task ReceiveAsync(RecordCursor records, ProtocolHostIo pathIo, bool provisional, CancellationToken token)
     {
         while (true)
         {
@@ -108,7 +223,7 @@ internal sealed partial class ProtocolIntegrationSession
                 ulong now = _now();
                 ulong due = _native.GetSnapshot().NextDeadlineUs ?? ulong.MaxValue;
                 int delay = due > now ? (int)Math.Clamp((due - now) / 1000, 1UL, 250UL) : 1;
-                // Keep the same in-flight read while waking for native deadlines.
+                if (_hasPendingClosingDeliveries && delay > 10) delay = 10;
                 using var wake = CancellationTokenSource.CreateLinkedTokenSource(token);
                 var timer = Task.Delay(delay, wake.Token);
                 if (await Task.WhenAny(read, timer).ConfigureAwait(false) == timer)
@@ -116,11 +231,11 @@ internal sealed partial class ProtocolIntegrationSession
                 await wake.CancelAsync().ConfigureAwait(false);
             }
             var record = await records.TakeAsync().ConfigureAwait(false);
-            await ReceiveRecordAsync(record, provisional, token).ConfigureAwait(false);
+            await ReceiveRecordAsync(record, pathIo, provisional, token).ConfigureAwait(false);
         }
     }
 
-    private async Task ReceiveRecordAsync(byte[] record, bool provisional, CancellationToken token)
+    private async Task ReceiveRecordAsync(byte[] record, ProtocolHostIo pathIo, bool provisional, CancellationToken token)
     {
         for (int attempt = 0; attempt < 100; attempt++)
         {
@@ -128,16 +243,17 @@ internal sealed partial class ProtocolIntegrationSession
             try
             {
                 if (_closing) throw new OperationCanceledException("Native session is closing");
-                byte[] cmd = _io.Receive(record);
-                var result = await _native.DriveAsync(cmd, _now(), 32, token).ConfigureAwait(false);
+                var ioToken = !provisional ? _stop.Token : token;
+                byte[] cmd = pathIo.Receive(record);
+                var result = await _native.DriveAsync(cmd, _now(), 32, ioToken).ConfigureAwait(false);
                 if (result.Status == NativeStatus.WrongState && !provisional && _state.Phase == ProtocolSessionPhase.Authenticated)
                 {
-                    await DriveAsync([], token).ConfigureAwait(false);
+                    await DriveAsync([], ioToken).ConfigureAwait(false);
                     return;
                 }
                 if (result.Status == NativeStatus.Backpressure)
                 {
-                    await DriveAsync([], token).ConfigureAwait(false);
+                    await DriveAsync([], ioToken).ConfigureAwait(false);
                 }
                 else if (result.Status != NativeStatus.Ok)
                 {
@@ -145,9 +261,12 @@ internal sealed partial class ProtocolIntegrationSession
                 }
                 else
                 {
-                    await _driver.DrainAsync(64, token).ConfigureAwait(false);
-                    if (_native.GetSnapshot().WorkRemaining)
-                        await DriveAsync([], token).ConfigureAwait(false);
+                    _releasedClosingDelivery = false;
+                    bool more = await _driver.DrainAsync(64, ioToken).ConfigureAwait(false);
+                    CompleteClosingChannelsIfNoActivePaths();
+                    if (more || _releasedClosingDelivery || _native.GetSnapshot().WorkRemaining)
+                        await DriveAsync([], ioToken).ConfigureAwait(false);
+                    CompleteClosingChannelsIfNoActivePaths();
                     return;
                 }
             }
@@ -157,52 +276,273 @@ internal sealed partial class ProtocolIntegrationSession
         throw new IOException("Native protocol receive backpressure did not clear");
     }
 
+    public async Task<ProtocolVerifiedPathSnapshot> AttachPathAsync(IProtocolConnectionUsage usage, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(usage);
+        token.ThrowIfCancellationRequested();
+        var sessionBinding = Binding;
+        if (_closing || _closed || GetSnapshot().Phase != ProtocolSessionPhase.Authenticated)
+            throw new InvalidOperationException("Authenticated Session is required before attaching a candidate path");
+        if (!usage.IsActive || (_ownerId.Value != Guid.Empty && usage.OwnerId != _ownerId))
+            throw new ArgumentException("Candidate path usage is inactive or belongs to another protocol owner", nameof(usage));
+        if (usage.Binding.SessionId != sessionBinding.SessionId ||
+            usage.Binding.LocalPeer != sessionBinding.LocalPeer ||
+            usage.Binding.ExpectedPeer != sessionBinding.ExpectedPeer ||
+            usage.Binding.ConnectionId.Value == Guid.Empty ||
+            usage.Binding.ConnectionGeneration.Value <= 0)
+            throw new ArgumentException("Candidate path binding does not match this authenticated Session", nameof(usage));
+        int maxRecordBytes = Math.Min(usage.Descriptor.MaximumSendBytes, 65_575);
+        if (maxRecordBytes < 296)
+            throw new ArgumentException("Candidate transport lacks minimum protocol record capacity (296 bytes)", nameof(usage));
+        if (_nativeInstance.AsSpan().IndexOfAnyExcept((byte)0) < 0)
+            throw new InvalidOperationException("Session does not support multi-path attachment");
+
+        AttachedPath entry;
+        byte[] addCommand;
+        lock (_pathGate)
+        {
+            if (_pathsByAlias.Values.Any(existing => !existing.Detaching && existing.ConnectionId == usage.Binding.ConnectionId))
+                throw new InvalidOperationException("Connection is already attached to this Session");
+            if (_pathsByAlias.Count >= 32)
+                throw new InvalidOperationException("Session path budget exceeded");
+            uint alias = checked(++_nextPathAlias);
+            ulong ioGeneration = checked((ulong)usage.Binding.ConnectionGeneration.Value);
+            byte[] usageNonce = Guid.NewGuid().ToByteArray(bigEndian: true);
+            byte[] pathGrant = Guid.NewGuid().ToByteArray(bigEndian: true);
+            var pathStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            async Task ReleaseAttachedUsageAsync(CancellationToken releaseToken)
+            {
+                await StopPathCursorAsync(alias).ConfigureAwait(false);
+                await usage.ReleaseAsync(releaseToken).ConfigureAwait(false);
+            }
+            var pathIo = new ProtocolHostIo(_nativeInstance, alias, ioGeneration, usage.SendAsync, ReleaseAttachedUsageAsync);
+            byte[] endpoint = new byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(endpoint, alias);
+            addCommand = pathIo.AddPath(usageNonce, usage.Binding.ConnectionId.Value, usage.Descriptor, endpoint, pathGrant, 1, probeSeedBytes: 256);
+            entry = new AttachedPath
+            {
+                Alias = alias,
+                UsageId = usageNonce,
+                IoGeneration = ioGeneration,
+                ConnectionId = usage.Binding.ConnectionId,
+                ProviderId = usage.Descriptor.Id,
+                ConnectionGeneration = usage.Binding.ConnectionGeneration,
+                Io = pathIo,
+                ReleaseUsage = ReleaseAttachedUsageAsync,
+                Stop = pathStop,
+            };
+            _pathsByAlias[alias] = entry;
+        }
+
+        var pathReader = new ProtocolRecordReader(usage.Descriptor.DeliveryMode, maxRecordBytes, (bytes, stream) =>
+        {
+            var hint = ProtocolSession.InspectRecord(bytes.Span, stream);
+            return new(hint.Status switch
+            {
+                NativeStatus.Ok => ProtocolRecordStatus.Complete,
+                NativeStatus.WouldBlock => ProtocolRecordStatus.NeedMore,
+                _ => ProtocolRecordStatus.Invalid,
+            }, checked((int)hint.Bytes));
+        });
+        entry.ReaderTask = Task.Run(() => MonitorPathAsync(usage, pathReader, entry.Io, entry.Alias, entry.Stop, isPrimary: false));
+
+        using var validationWindow = CancellationTokenSource.CreateLinkedTokenSource(token, _stop.Token);
+        validationWindow.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            await SubmitAsync(() => addCommand, validationWindow.Token).ConfigureAwait(false);
+            while (true)
+            {
+                validationWindow.Token.ThrowIfCancellationRequested();
+                if (_closing || _closed || GetSnapshot().Phase != ProtocolSessionPhase.Authenticated)
+                    throw new IOException("Session left Authenticated before candidate path reached verified state");
+                if (IsPathVerified(entry))
+                {
+                    return new ProtocolVerifiedPathSnapshot(
+                        checked((int)entry.Alias),
+                        entry.ConnectionId,
+                        entry.ProviderId,
+                        entry.ConnectionGeneration);
+                }
+                if (entry.Detaching)
+                    throw new IOException("Candidate path closed before native reachability validation completed");
+                await SubmitAsync(() => [], validationWindow.Token).ConfigureAwait(false);
+                await Task.Delay(20, validationWindow.Token).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            await DetachPathEntryAsync(entry, releaseDirectlyIfUnaccepted: true, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async Task<bool> DetachPathAsync(ConnectionId connectionId, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        AttachedPath? target;
+        lock (_pathGate)
+        {
+            target = _pathsByAlias.Values.FirstOrDefault(item => !item.Detaching && item.ConnectionId == connectionId);
+            if (target is null) return false;
+            target.Detaching = true;
+        }
+        await DetachPathEntryAsync(target, releaseDirectlyIfUnaccepted: false, token).ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task RequestRekeyAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (_closing || _closed || GetSnapshot().Phase != ProtocolSessionPhase.Authenticated)
+            throw new InvalidOperationException("Authenticated Session is required for key epoch rotation");
+        byte[] body = new byte[17];
+        body[0] = _incoming ? (byte)1 : (byte)0;
+        RandomNumberGenerator.Fill(body.AsSpan(1, 16));
+        await SubmitAsync(() => _io.Command(13, body), token).ConfigureAwait(false);
+    }
+
+    private bool IsPathVerified(AttachedPath entry) =>
+        _state.GetActivePathScopes().Any(active =>
+            active.Alias == entry.Alias &&
+            active.Generation == entry.IoGeneration &&
+            active.UsageId.AsSpan().SequenceEqual(entry.UsageId));
+
+    private async Task DetachPathEntryAsync(AttachedPath entry, bool releaseDirectlyIfUnaccepted, CancellationToken token)
+    {
+        entry.Detaching = true;
+        await entry.Stop.CancelAsync().ConfigureAwait(false);
+        bool revokedOnNative = false;
+        if (!_closing && !_closed)
+        {
+            revokedOnNative = await TryRevokePathOnNativeAsync(entry.Alias, entry.Io, reason: 0, token).ConfigureAwait(false);
+        }
+        if (entry.ReaderTask is not null)
+        {
+            try { await entry.ReaderTask.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            catch { }
+        }
+        if (!revokedOnNative && releaseDirectlyIfUnaccepted)
+        {
+            try { await entry.ReleaseUsage(CancellationToken.None).ConfigureAwait(false); }
+            catch { }
+            lock (_pathGate)
+            {
+                if (_state.TryGetPathBindingNonce(entry.Alias) is null)
+                    _pathsByAlias.Remove(entry.Alias);
+            }
+        }
+        entry.Stop.Dispose();
+    }
+
+    private async Task<bool> TryRevokePathOnNativeAsync(uint alias, ProtocolHostIo pathIo, ushort reason, CancellationToken token)
+    {
+        if (_state.TryGetPathBindingNonce(alias) is not { Length: 16 } nonce) return false;
+        byte[] body = new byte[22];
+        BinaryPrimitives.WriteUInt32LittleEndian(body, alias);
+        nonce.CopyTo(body, 4);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(20), reason);
+        await SubmitAsync(() => pathIo.Command(3, body), token).ConfigureAwait(false);
+        return true;
+    }
+
     internal sealed class RecordCursor : IAsyncDisposable
     {
+        private readonly object _readGate = new();
+        private readonly SemaphoreSlim _cursorGate = new(1, 1);
         private readonly CancellationTokenSource _stop;
         private readonly IAsyncEnumerator<byte[]> _records;
-        private Task<bool>? _read;
+        private readonly bool _provisional;
+        private Task<byte[]?>? _read;
+        private volatile bool _stopped;
         private bool _disposed;
 
         internal RecordCursor(ProtocolRecordReader reader,
             Func<CancellationToken, IAsyncEnumerable<ReadOnlyMemory<byte>>> receive, CancellationToken token, bool provisional)
         {
+            _provisional = provisional;
             _stop = CancellationTokenSource.CreateLinkedTokenSource(token);
             _records = reader.ReadAsync(receive(_stop.Token), _stop.Token, endsConnection: !provisional).GetAsyncEnumerator();
         }
 
-        internal Task<bool> StartRead() => _read ??= _records.MoveNextAsync().AsTask();
+        internal bool IsStopped => _stopped;
+
+        private async Task<byte[]?> MoveNextRecordAsync()
+        {
+            if (_stopped) throw new OperationCanceledException();
+            try { await _cursorGate.WaitAsync(_stop.Token).ConfigureAwait(false); }
+            catch (ObjectDisposedException) { throw new OperationCanceledException(); }
+            try
+            {
+                if (_disposed || _stopped) throw new OperationCanceledException();
+                if (!await _records.MoveNextAsync().ConfigureAwait(false))
+                    return null;
+                return _records.Current;
+            }
+            finally { _cursorGate.Release(); }
+        }
+
+        internal Task<byte[]?> StartRead()
+        {
+            lock (_readGate) return _read ??= MoveNextRecordAsync();
+        }
 
         internal async Task<byte[]> TakeAsync()
         {
             var pending = StartRead();
             try
             {
-                if (!await pending.ConfigureAwait(false))
-                    throw new EndOfStreamException("Physical protocol input ended");
-                return _records.Current;
+                return await pending.ConfigureAwait(false)
+                    ?? throw new EndOfStreamException("Physical protocol input ended");
             }
-            finally { _read = null; }
+            finally
+            {
+                lock (_readGate)
+                {
+                    if (ReferenceEquals(_read, pending)) _read = null;
+                }
+            }
         }
 
         internal async Task<byte[]?> StopAsync()
         {
-            if (_disposed) return null;
-            _disposed = true;
+            _stopped = true;
+            try { await _stop.CancelAsync().ConfigureAwait(false); }
+            catch (ObjectDisposedException) { }
+            await _cursorGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                await _stop.CancelAsync().ConfigureAwait(false);
-                return _read is not null && await _read.ConfigureAwait(false) ? _records.Current : null;
+                if (_disposed) return null;
+                _disposed = true;
+                Task<byte[]?>? pending;
+                lock (_readGate) { pending = _read; _read = null; }
+                byte[]? buffered = null;
+                try
+                {
+                    if (pending is not null)
+                    {
+                        try { buffered = await pending.ConfigureAwait(false); }
+                        catch (OperationCanceledException) when (_stop.IsCancellationRequested || _stopped) { }
+                        catch when (!_provisional) { }
+                    }
+                }
+                finally
+                {
+                    try { await _records.DisposeAsync().ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (_stop.IsCancellationRequested || _stopped) { }
+                    catch when (!_provisional) { }
+                }
+                return buffered;
             }
-            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return null; }
             finally
             {
-                try { await _records.DisposeAsync().ConfigureAwait(false); }
-                finally { _stop.Dispose(); }
+                _cursorGate.Release();
+                try { _stop.Dispose(); } catch (ObjectDisposedException) { }
             }
         }
 
-        public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+        public ValueTask DisposeAsync() => new(StopAsync());
     }
 
     private async Task SubmitAsync(Func<byte[]> build, CancellationToken token)
@@ -228,21 +568,27 @@ internal sealed partial class ProtocolIntegrationSession
         bool flushedBackpressure = false;
         for (int attempt = 0; attempt < 64; attempt++)
         {
-            token.ThrowIfCancellationRequested();
-            var result = await _native.DriveAsync(command, _now(), 32, token).ConfigureAwait(false);
+            if (attempt == 0) token.ThrowIfCancellationRequested();
+            var ioToken = _closing ? token : (_binding is not null ? _stop.Token : token);
+            ioToken.ThrowIfCancellationRequested();
+            var result = await _native.DriveAsync(command, _now(), 32, ioToken).ConfigureAwait(false);
             if (result.Status is not (NativeStatus.Ok or NativeStatus.Backpressure))
                 throw new ProtocolException(result.Status);
-            bool more = await _driver.DrainAsync(64, token).ConfigureAwait(false);
-            if (result.Status == NativeStatus.Ok && !more && !_native.GetSnapshot().WorkRemaining) return true;
+            _releasedClosingDelivery = false;
+            bool more = await _driver.DrainAsync(64, ioToken).ConfigureAwait(false);
+            CompleteClosingChannelsIfNoActivePaths();
+            if (result.Status == NativeStatus.Ok && !more && !_releasedClosingDelivery &&
+                !_native.GetSnapshot().WorkRemaining) return true;
             if (result.Status == NativeStatus.Backpressure && command.Length > 0)
             {
-                if (!flushedBackpressure)
+                if (!yieldOnBackpressure || !flushedBackpressure)
                 {
                     flushedBackpressure = true;
-                    var flush = await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, _now(), 32, token).ConfigureAwait(false);
+                    var flush = await _native.DriveAsync(ReadOnlyMemory<byte>.Empty, _now(), 32, ioToken).ConfigureAwait(false);
                     if (flush.Status is not (NativeStatus.Ok or NativeStatus.Backpressure))
                         throw new ProtocolException(flush.Status);
-                    await _driver.DrainAsync(64, token).ConfigureAwait(false);
+                    await _driver.DrainAsync(64, ioToken).ConfigureAwait(false);
+                    CompleteClosingChannelsIfNoActivePaths();
                     continue;
                 }
                 if (yieldOnBackpressure) return false;
@@ -257,7 +603,39 @@ internal sealed partial class ProtocolIntegrationSession
         var binding = _binding ?? throw new InvalidOperationException("Session usage has not been bound");
         var phase = _closed ? ProtocolSessionPhase.Closed : _failure is not null ? ProtocolSessionPhase.Failed :
             _closing ? ProtocolSessionPhase.Closing : _state.Phase;
-        return new(binding, phase, phase == ProtocolSessionPhase.Authenticated ? _state.PeerCapabilities : [], _failure);
+        var activePaths = phase == ProtocolSessionPhase.Authenticated ? ReadActivePathSnapshots() : [];
+        return new(binding, phase, phase == ProtocolSessionPhase.Authenticated ? _state.PeerCapabilities : [], _failure, activePaths);
+    }
+
+    private IReadOnlyList<ProtocolVerifiedPathSnapshot> ReadActivePathSnapshots()
+    {
+        var scopes = _state.GetActivePathScopes();
+        if (scopes.Count == 0) return [];
+        lock (_pathGate)
+        {
+            var list = new List<ProtocolVerifiedPathSnapshot>(scopes.Count);
+            foreach (var scope in scopes)
+            {
+                if (_pathsByAlias.TryGetValue(scope.Alias, out var registered) &&
+                    registered.IoGeneration == scope.Generation &&
+                    registered.UsageId.AsSpan().SequenceEqual(scope.UsageId))
+                {
+                    list.Add(new ProtocolVerifiedPathSnapshot(
+                        checked((int)scope.Alias),
+                        registered.ConnectionId,
+                        registered.ProviderId,
+                        registered.ConnectionGeneration));
+                }
+            }
+            if (list.Count == 0) return [];
+            string sig = string.Join('|', list.Select(p => $"{p.PathAlias}:{p.ConnectionId.Value}:{p.ProviderId.Value}:{p.ConnectionGeneration.Value}"));
+            if (sig != _cachedPathSignature)
+            {
+                _cachedPathSignature = sig;
+                _cachedActivePaths = Array.AsReadOnly(list.ToArray());
+            }
+            return _cachedActivePaths;
+        }
     }
 
     public async IAsyncEnumerable<ProtocolSessionSnapshot> WatchAsync([EnumeratorCancellation] CancellationToken token)
@@ -280,6 +658,9 @@ internal sealed partial class ProtocolIntegrationSession
 
     public ProtocolAuthorizationMode? GetCurrentAuthorizationMode(ProtocolSessionBinding binding) =>
         IsCurrent(binding) ? _state.AuthorizationMode : null;
+
+    public long? GetTemporaryDeadlineMonotonicUs(ProtocolSessionBinding binding) =>
+        IsCurrent(binding) ? _state.TemporaryDeadlineMonotonicUs : null;
 
     public ProtocolSessionBinding Binding => _binding ?? throw new InvalidOperationException("Session usage has not been bound");
 
@@ -325,15 +706,38 @@ internal sealed partial class ProtocolIntegrationSession
         _companionEvents.Writer.TryComplete();
         await _transfer.WaitAsync().ConfigureAwait(false);
         _transfer.Release();
+        AttachedPath[] attached;
+        lock (_pathGate) attached = _pathsByAlias.Values.ToArray();
+        foreach (var path in attached)
+        {
+            try { await path.Stop.CancelAsync().ConfigureAwait(false); } catch { }
+        }
         if (_receiver is not null) await _receiver.ConfigureAwait(false);
+        foreach (var path in attached)
+        {
+            if (path.ReaderTask is not null && !ReferenceEquals(path.ReaderTask, _receiver))
+            {
+                try { await path.ReaderTask.ConfigureAwait(false); } catch { }
+            }
+        }
         await _commands.WaitAsync().ConfigureAwait(false);
         try
         {
             await CloseAllChannelsBeforeStopAsync().ConfigureAwait(false);
-            await StopNativeAsync().ConfigureAwait(false);
-            ClearAllChannelsAfterStop();
+            try
+            {
+                await StopNativeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                ClearAllChannelsAfterStop();
+            }
         }
         finally { _commands.Release(); }
+        foreach (var path in attached)
+        {
+            try { path.Stop.Dispose(); } catch { }
+        }
     }
 
     private async Task StopNativeAsync()
@@ -347,10 +751,15 @@ internal sealed partial class ProtocolIntegrationSession
         for (int turn = 0; turn < 64; turn++)
         {
             await _driver.DrainAsync(64, default).ConfigureAwait(false);
-            if (ReleaseClosingChannelMessage() is { } release)
+            if (ReleaseClosingChannelMessage(out ulong releaseLease) is { } release)
             {
-                await DriveAsync(release.Command, default).ConfigureAwait(false);
-                release.Accepted?.Invoke();
+                _inFlightReleaseLease = releaseLease;
+                try
+                {
+                    await DriveAsync(release.Command, default).ConfigureAwait(false);
+                    release.Accepted?.Invoke();
+                }
+                finally { _inFlightReleaseLease = null; }
                 continue;
             }
             if (_native.GetSnapshot().Phase == 10)
@@ -359,6 +768,7 @@ internal sealed partial class ProtocolIntegrationSession
                 await _driver.DisposeAsync().ConfigureAwait(false);
                 _closed = true;
                 _unregister(this);
+                _primaryStop.Dispose();
                 _stop.Dispose();
                 return;
             }

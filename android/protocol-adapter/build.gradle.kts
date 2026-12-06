@@ -62,7 +62,8 @@ val generateApprovedMetadata = tasks.register("generateApprovedMetadata") {
     fun integrationIdentityCrypto(): ApprovedProtocolPlugin.IdentityCrypto = error("Integration identity unavailable")
     @Suppress("UNUSED_PARAMETER")
     fun createAdmission(peer: PeerId, authority: IProtocolAdmissionAuthority, issuer: ProtocolInvitationIssuer,
-        resources: IResourceScope, now: () -> Long): ProtocolIntegrationAdmission? = null
+        resources: IResourceScope, now: () -> Long, wallClock: () -> java.time.Instant = java.time.Instant::now,
+        transportProviders: () -> List<com.modi.connect.core.transports.TransportProviderDescriptor> = ::emptyList): ProtocolIntegrationAdmission? = null
     @Suppress("UNUSED_PARAMETER")
     fun previewInvitation(presentation: String, now: java.time.Instant): ProtocolInvitationTarget = error("Integration invitation unavailable")
 """ else {
@@ -79,7 +80,9 @@ val generateApprovedMetadata = tasks.register("generateApprovedMetadata") {
         return true
     }
     fun createAdmission(peer: PeerId, authority: IProtocolAdmissionAuthority, issuer: ProtocolInvitationIssuer,
-        resources: IResourceScope, now: () -> Long): ProtocolIntegrationAdmission = NativeAdmission(peer, authority, issuer, resources, now)
+        resources: IResourceScope, now: () -> Long, wallClock: () -> java.time.Instant = java.time.Instant::now,
+        transportProviders: () -> List<com.modi.connect.core.transports.TransportProviderDescriptor> = ::emptyList): ProtocolIntegrationAdmission =
+        NativeAdmission(peer, authority, issuer, resources, now, wallClock, transportProviders)
     fun integrationIdentityCrypto() = ApprovedProtocolPlugin.IdentityCrypto(
         cn.modiconnect.protocol.HostIdentityCrypto::publicKey,
         cn.modiconnect.protocol.HostIdentityCrypto::initialPeerId,
@@ -89,7 +92,7 @@ val generateApprovedMetadata = tasks.register("generateApprovedMetadata") {
         val preview = cn.modiconnect.protocol.ProtocolSession.inspectInvitationPresentation(presentation, now.epochSecond, 600)
         val key = preview.identityKey()
         val peer = preview.targetPeer()
-        require(preview.identityAlgorithm == 1 && key.size == 32 &&
+        require(preview.identityAlgorithm == 1 && key.size == 32 && preview.mode in 1..2 &&
             cn.modiconnect.protocol.HostIdentityCrypto.initialPeerId(key).contentEquals(peer)) {
             "Invitation target does not match its initial identity"
         }
@@ -100,7 +103,9 @@ val generateApprovedMetadata = tasks.register("generateApprovedMetadata") {
                 TransportEndpoint.parse(endpoint))
         }
         require(endpoints.isNotEmpty() && endpoints.toSet().size == endpoints.size) { "Invitation requires unique endpoints" }
-        return ProtocolInvitationTarget(peer.toProtocolPeerId(), endpoints, java.time.Instant.ofEpochSecond(preview.expiresUnixSeconds))
+        val mode = if (preview.mode == 2) com.modi.connect.core.protocols.ProtocolAuthorizationMode.Temporary
+            else com.modi.connect.core.protocols.ProtocolAuthorizationMode.LongTerm
+        return ProtocolInvitationTarget(peer.toProtocolPeerId(), endpoints, java.time.Instant.ofEpochSecond(preview.expiresUnixSeconds), mode)
     }"""
         }
         check(Regex("[0-9A-Za-z.+-]{1,128}").matches(version) && Regex("[0-9a-f]{40}").matches(commit) && Regex("[0-9a-f]{64}").matches(vectors))
@@ -172,6 +177,7 @@ providers.gradleProperty("modiProtocolCandidateRoot").orNull?.let { path ->
     dependencies.add("testImplementation", files(rootProject.file("app/libs/concentus-1.0.1.jar")))
     kotlin.sourceSets.test {
         kotlin.srcDir("src/candidateTest/kotlin")
+        kotlin.srcDir(rootProject.file("app/src/main/java/com/modi/connect/platform/admission"))
         kotlin.srcDir(rootProject.file("../examples/plugins/android/src/main/kotlin"))
     }
     tasks.named<Test>("test") {

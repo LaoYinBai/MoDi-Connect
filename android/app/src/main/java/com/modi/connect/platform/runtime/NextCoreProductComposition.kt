@@ -21,22 +21,31 @@ internal class NextCoreProductComposition private constructor(
     context: Context?,
     productDefinitions: List<HostPluginDefinition>,
     identity: ProtectedLocalIdentity?,
+    identityProtection: com.modi.connect.platform.storage.AndroidIdentityProtection? = null,
 ) {
     val localPeer = PeerId.parse(state.getSnapshot().localPeer)
     val peers = PeerDirectory(StatePeerMemoryStore(state))
     val sessions = SessionRegistry(localPeer)
     val connections = ConnectionLeasePool(sessions)
-    val protocol = if (identity == null) ApprovedProtocolPlugin() else
-        ApprovedProtocolPlugin(localPeer, ProductProtocolAdmissionAuthority(state, identity)) {
+    val admissionAuthority: ProductProtocolAdmissionAuthority? = if (identity == null) null else
+        ProductProtocolAdmissionAuthority(
+            state = state,
+            identity = identity,
+            monotonicClockUs = { android.os.SystemClock.elapsedRealtimeNanos() / 1_000 },
+            protect = identityProtection?.let { it::protect },
+            unprotect = identityProtection?.let { it::unprotect },
+        )
+    val protocol = if (admissionAuthority == null) ApprovedProtocolPlugin() else
+        ApprovedProtocolPlugin(localPeer, admissionAuthority, {
             android.os.SystemClock.elapsedRealtimeNanos() / 1_000
-        }
+        }, java.time.Instant::now, { transports.getProviders() })
     val transports: TransportRuntime = TransportRuntime { host.isCurrentPlugin(it) }
     val sessionControl: SessionDirectoryPlugin = SessionDirectoryPlugin(sessions, connections, protocol,
         { host.snapshots.single { it.id.value == "core.protocol" && it.state == PluginRuntimeState.Initialized }.instanceId },
         { binding -> plugins?.companionExchange?.closeRoute(binding); plugins?.companions?.revokeBinding(binding); Unit },
         { session, resources -> session.publishLocalCapabilities(host::getPublishedCapabilities, resources); session.getCompanionSession()?.let { plugins?.companionExchange?.attach(session.getSnapshot().binding, it, resources) }; Unit })
     val connectionControl: ConfirmedConnectionDispatcher = ConfirmedConnectionDispatcher(peers, transports, connections, sessionControl, protocol, confirmInvitation = peers::confirmInvitationTarget) { host.isCurrentPlugin(it) }
-    val businessChannels = BusinessChannelServicesPlugin({ host.isCurrentPlugin(it) }, ::authorizeBusinessChannel)
+    val businessChannels = BusinessChannelServicesPlugin({ host.isCurrentPlugin(it) }, ::authorizeBusinessChannel, transports::getProviders)
     private fun authorizeBusinessChannel(owner: com.modi.connect.core.plugins.PluginInstanceId, purpose: com.modi.connect.core.plugins.CapabilityId, session: com.modi.connect.core.protocols.ProtocolSessionSnapshot): Boolean {
         val identity = host.snapshots.singleOrNull { it.instanceId == owner && it.state == PluginRuntimeState.Initialized } ?: return false
         val manifest = host.declarations.singleOrNull { it.id == identity.id } ?: return false
@@ -50,7 +59,9 @@ internal class NextCoreProductComposition private constructor(
     val audioClient: ProductBusinessPlugin = ProductBusinessPlugin({ host }, businessChannels, com.modi.connect.plugins.audio.AudioPlugin.declaration.id,
         prepareNative = audioCapture::prepare, prepareIntent = audioCapture::register)
     val businessInstances: IBusinessInstanceCommands = BusinessInstancesPlugin({ host }, sessionControl, businessChannels) { it == com.modi.connect.plugins.audio.AudioPlugin.declaration.id }
-    val peerConnections: com.modi.connect.core.peers.IPeerConnectionCommands = PeerConnectionsPlugin { this }
+    private val peerConnectionsOwner = PeerConnectionsPlugin { this }
+    val peerConnections: com.modi.connect.core.peers.IPeerConnectionCommands = peerConnectionsOwner
+    val pairingAdmission: com.modi.connect.core.peers.IPairingAdmissionCommands = peerConnectionsOwner.createBorrowedPairingAdmission()
     private val identityCrypto = if (context != null && com.modi.connect.BuildConfig.PROTOCOL_INTEGRATION) {
         ApprovedProtocolPlugin.getIntegrationIdentityCrypto()
     } else null
@@ -74,7 +85,7 @@ internal class NextCoreProductComposition private constructor(
     val host: PluginRuntimeHost = PluginRuntimeHost(listOf(
         HostPluginDefinition(BusinessChannelServicesPlugin.declaration, { businessChannels }),
         HostPluginDefinition(BusinessInstancesPlugin.declaration, { businessInstances as BusinessInstancesPlugin }),
-        HostPluginDefinition(PeerConnectionsPlugin.declaration, { peerConnections as PeerConnectionsPlugin }),
+        HostPluginDefinition(PeerConnectionsPlugin.declaration, { peerConnectionsOwner }),
         HostPluginDefinition(TrustCorePlugin.declaration, { trustControl }),
         HostPluginDefinition(com.modi.connect.audio.platform.AndroidAudioServicesPlugin.declaration, { audioPlatform }),
         HostPluginDefinition(AndroidCaptureOwnerPlugin.declaration, { audioCapture }),
@@ -157,17 +168,20 @@ internal class NextCoreProductComposition private constructor(
         }
         private fun openCore(ownedProfileRoot: File, context: Context?, productDefinitions: List<HostPluginDefinition>): NextCoreProductComposition {
             val identity: ProtectedLocalIdentity?
+            val identityProtection: com.modi.connect.platform.storage.AndroidIdentityProtection?
             val state = if (context != null && com.modi.connect.BuildConfig.PROTOCOL_INTEGRATION) {
                 val crypto = ApprovedProtocolPlugin.getIntegrationIdentityCrypto()
                 val protection = com.modi.connect.platform.storage.AndroidIdentityProtection()
+                identityProtection = protection
                 identity = ProtectedLocalIdentity(ownedProfileRoot, protection::protect, protection::unprotect,
                     crypto.publicKey, crypto.sign)
                 NextCoreStateStore.openBound(ownedProfileRoot, identity, crypto.initialPeerId)
             } else {
                 identity = null
+                identityProtection = null
                 NextCoreStateStore.open(ownedProfileRoot)
             }
-            return try { NextCoreProductComposition(state, ownedProfileRoot, context, productDefinitions, identity) }
+            return try { NextCoreProductComposition(state, ownedProfileRoot, context, productDefinitions, identity, identityProtection) }
             catch (error: Throwable) { state.close(); throw error }
         }
     }

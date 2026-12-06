@@ -15,14 +15,23 @@ public sealed partial class ProtocolSessionOwner
     private readonly ConnectionLeasePool.ConnectionOwner _connection;
     private readonly Func<ProtocolSessionBinding, CancellationToken, Task> _revokeCompanions;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly List<(ConnectionLeasePool.ConnectionOwner Connection, IProtocolConnectionUsage Usage)> _additionalPaths = [];
+    private PluginInstanceId _protocolOwner;
+    private IResourceScope? _sessionResources;
     private IProtocolConnectionUsage? _bytes;
     private IProtocolSessionLease? _lease;
     private Task? _opening, _monitor, _close;
     private bool _closing, _closed;
     private PluginFailure? _failure;
+
     private ProtocolSessionOwner(SessionRegistry.SessionHandle session, ConnectionLeasePool.ConnectionOwner connection, IProtocolControl protocol,
         Func<ProtocolSessionBinding, CancellationToken, Task> revokeCompanions)
-    { _session = session; _connection = connection; _protocol = protocol; _revokeCompanions = revokeCompanions; }
+    {
+        _session = session;
+        _connection = connection;
+        _protocol = protocol;
+        _revokeCompanions = revokeCompanions;
+    }
 
     public static async Task<ProtocolSessionOwner> OpenAsync(SessionRegistry sessions, ConnectionLeasePool.ConnectionOwner connection,
         PeerId remote, PluginInstanceId sessionOwner, PluginInstanceId protocolOwner, IProtocolControl protocol, IResourceScope resources,
@@ -42,6 +51,17 @@ public sealed partial class ProtocolSessionOwner
             throw;
         }
     }
+
+    private bool HasActiveTransportUsageLocked() =>
+        _bytes?.IsActive == true || _additionalPaths.Any(path => path.Usage.IsActive);
+
+    private ConnectionLeasePool.ConnectionOwner SelectActiveConnectionOwnerLocked()
+    {
+        if (_bytes?.IsActive == true) return _connection;
+        var active = _additionalPaths.FirstOrDefault(path => path.Usage.IsActive);
+        return active.Connection ?? _connection;
+    }
+
     private async Task OpenCoreAsync(ConnectionLeasePool.ConnectionOwner connection, PluginInstanceId protocolOwner,
         IResourceScope resources, CancellationToken caller,
         Func<ProtocolSessionBinding, IProtocolConnectionUsage, CancellationToken, Task<IProtocolSessionLease>>? bind)
@@ -49,7 +69,12 @@ public sealed partial class ProtocolSessionOwner
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller, _lifetime.Token);
         linked.Token.ThrowIfCancellationRequested();
         var bytes = await connection.AcquireProtocolUsageAsync(resources, _session, protocolOwner).ConfigureAwait(false);
-        lock (_gate) _bytes = bytes;
+        lock (_gate)
+        {
+            _bytes = bytes;
+            _protocolOwner = protocolOwner;
+            _sessionResources = resources;
+        }
         resources.Defer(() => new ValueTask(CloseAsync(CancellationToken.None))); // LIFO before byte release.
         linked.Token.ThrowIfCancellationRequested();
         var lease = await (bind ?? _protocol.OpenSessionAsync)(bytes.Binding, bytes, linked.Token).ConfigureAwait(false);
@@ -60,6 +85,7 @@ public sealed partial class ProtocolSessionOwner
         linked.Token.ThrowIfCancellationRequested();
         lock (_gate) _monitor = Task.Run(() => ObserveAsync(lease, bytes.Binding));
     }
+
     public ProtocolSessionSnapshot GetSnapshot()
     {
         lock (_gate)
@@ -70,12 +96,38 @@ public sealed partial class ProtocolSessionOwner
             if (_closing) return new(_bytes.Binding, ProtocolSessionPhase.Closing, []);
             var snapshot = _lease?.GetSnapshot();
             if (snapshot == null || snapshot.Binding != _bytes.Binding) return new(_bytes.Binding, ProtocolSessionPhase.Authenticating, []);
-            if (snapshot.Phase == ProtocolSessionPhase.Authenticated && (!_bytes.IsActive || !_protocol.IsCurrentAuthenticated(_bytes.Binding)))
+            if (snapshot.Phase == ProtocolSessionPhase.Authenticated && (!HasActiveTransportUsageLocked() || !_protocol.IsCurrentAuthenticated(_bytes.Binding)))
                 return new(_bytes.Binding, ProtocolSessionPhase.Revoked, [], new(PluginFailureCode.Unauthorized, "Protocol authority revoked"));
-            // Detach foreign collections. Only approved binary state/live authority can report Authenticated.
-            return snapshot with { PeerCapabilities = Array.AsReadOnly(snapshot.PeerCapabilities.ToArray()) };
+            return snapshot with
+            {
+                PeerCapabilities = Array.AsReadOnly(snapshot.PeerCapabilities.ToArray()),
+                ActivePaths = Array.AsReadOnly(snapshot.ActivePaths.ToArray()),
+            };
         }
     }
+
+    public ProtocolAuthorizationMode? GetAuthorizationMode()
+    {
+        lock (_gate)
+        {
+            var snapshot = GetSnapshot();
+            return snapshot.Phase == ProtocolSessionPhase.Authenticated && _lease is IProtocolAuthorizationStatus authorization
+                ? authorization.GetCurrentAuthorizationMode(snapshot.Binding)
+                : null;
+        }
+    }
+
+    public long? GetTemporaryDeadlineMonotonicUs()
+    {
+        lock (_gate)
+        {
+            var snapshot = GetSnapshot();
+            return snapshot.Phase == ProtocolSessionPhase.Authenticated && _lease is IProtocolAuthorizationStatus authorization
+                ? authorization.GetTemporaryDeadlineMonotonicUs(snapshot.Binding)
+                : null;
+        }
+    }
+
     public PeerId? GetLongTermPeer()
     {
         lock (_gate)
@@ -89,6 +141,76 @@ public sealed partial class ProtocolSessionOwner
         }
     }
 
+    public async Task<ProtocolVerifiedPathSnapshot> AttachPathAsync(ConnectionLeasePool.ConnectionOwner candidateConnection,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(candidateConnection);
+        cancellationToken.ThrowIfCancellationRequested();
+        IProtocolSessionMultiPathControl multiPath;
+        IResourceScope resources;
+        PluginInstanceId protocolOwner;
+        lock (_gate)
+        {
+            RequireChannelAuthority();
+            if (_lease is not IProtocolSessionMultiPathControl control || control.Binding != _bytes!.Binding)
+                throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_MULTIPATH");
+            if (_sessionResources is null)
+                throw new InvalidOperationException("Session resource scope is unavailable");
+            multiPath = control;
+            resources = _sessionResources;
+            protocolOwner = _protocolOwner;
+        }
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        var usage = await candidateConnection.AcquireProtocolUsageAsync(resources, _session, protocolOwner).ConfigureAwait(false);
+        try
+        {
+            var verified = await multiPath.AttachPathAsync(usage, linked.Token).ConfigureAwait(false);
+            lock (_gate)
+            {
+                _additionalPaths.RemoveAll(item => !item.Usage.IsActive);
+                _additionalPaths.Add((candidateConnection, usage));
+            }
+            return verified;
+        }
+        catch
+        {
+            try { await usage.ReleaseAsync(CancellationToken.None).ConfigureAwait(false); } catch { }
+            throw;
+        }
+    }
+
+    public async Task<bool> DetachPathAsync(ConnectionId connectionId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IProtocolSessionMultiPathControl multiPath;
+        lock (_gate)
+        {
+            if (_closing || _closed || _lease is not IProtocolSessionMultiPathControl control || _bytes is null || control.Binding != _bytes.Binding)
+                return false;
+            multiPath = control;
+        }
+        bool detached = await multiPath.DetachPathAsync(connectionId, cancellationToken).ConfigureAwait(false);
+        lock (_gate)
+        {
+            _additionalPaths.RemoveAll(item => item.Usage.Binding.ConnectionId == connectionId || !item.Usage.IsActive);
+        }
+        return detached;
+    }
+
+    public Task RequestRekeyAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IProtocolSessionMultiPathControl multiPath;
+        lock (_gate)
+        {
+            RequireChannelAuthority();
+            if (_lease is not IProtocolSessionMultiPathControl control || control.Binding != _bytes!.Binding)
+                throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_REKEY");
+            multiPath = control;
+        }
+        return multiPath.RequestRekeyAsync(cancellationToken);
+    }
+
     public IProtocolCompanionSession? GetCompanionSession()
     {
         var snapshot = GetSnapshot();
@@ -100,6 +222,7 @@ public sealed partial class ProtocolSessionOwner
             return profile;
         }
     }
+
     private async Task ObserveAsync(IProtocolSessionLease lease, ProtocolSessionBinding binding)
     {
         try
@@ -120,8 +243,8 @@ public sealed partial class ProtocolSessionOwner
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error)
         { lock (_gate) _failure = new(PluginFailureCode.InternalFailure, "protocol-state:" + error.GetType().Name); _ = CloseAsync(CancellationToken.None); }
-        // Never await our own close here: the retained close task joins this observer.
     }
+
     public Task CloseAsync(CancellationToken cancellationToken,
         Func<ProtocolSessionBinding, IProtocolConnectionUsage, CancellationToken, Task<IProtocolSessionLease>>? bind = null)
     {
@@ -129,18 +252,29 @@ public sealed partial class ProtocolSessionOwner
         lock (_gate) { _closing = true; operation = _close ??= Task.Run(CloseCoreAsync); }
         return cancellationToken.CanBeCanceled ? operation.WaitAsync(cancellationToken) : operation;
     }
+
     private async Task CloseCoreAsync()
     {
         var failures = new List<Exception>();
         try { await _lifetime.CancelAsync().ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
-        if (_opening != null) try { await _opening.ConfigureAwait(false); } catch { /* Startup failure is separate from cleanup outcome. */ }
-        if (_capabilityOpening != null) try { await _capabilityOpening.ConfigureAwait(false); } catch { /* Admission observes initial publication failure; cleanup still joins it. */ }
+        if (_opening != null) try { await _opening.ConfigureAwait(false); } catch { }
+        if (_capabilityOpening != null) try { await _capabilityOpening.ConfigureAwait(false); } catch { }
         if (_capabilityPublication != null) try { await _capabilityPublication.Completion.ConfigureAwait(false); } catch (OperationCanceledException) { } catch (Exception error) { failures.Add(error); }
         if (_monitor != null) try { await _monitor.ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
         if (_bytes != null)
             try { await _revokeCompanions(_bytes.Binding, CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
         failures.AddRange(await CloseChannelsAsync().ConfigureAwait(false));
         if (_lease != null) try { await _lease.CloseAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
+        IProtocolConnectionUsage[] extraUsages;
+        lock (_gate)
+        {
+            extraUsages = _additionalPaths.Select(item => item.Usage).ToArray();
+            _additionalPaths.Clear();
+        }
+        foreach (var extra in extraUsages)
+        {
+            try { await extra.ReleaseAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
+        }
         if (_bytes != null) try { await _bytes.ReleaseAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
         if (failures.Count > 0)
         {

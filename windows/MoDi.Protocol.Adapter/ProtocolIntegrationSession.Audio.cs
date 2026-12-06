@@ -25,9 +25,63 @@ internal sealed partial class ProtocolIntegrationSession
     private readonly Guid _companionRxOwner = Guid.NewGuid();
     private NativeChannelLease? _companionTx;
     private NativeChannelLease? _companionRx;
+    private bool _releasedClosingDelivery;
+    private volatile bool _hasPendingClosingDeliveries;
+    private ulong? _inFlightReleaseLease;
 
-    public async Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
-        CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken token)
+    private IReadOnlyList<string> ResolveDefaultAllowedProviders()
+    {
+        var list = new List<string>(16);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void Add(string? candidate)
+        {
+            if (list.Count >= 16 || string.IsNullOrEmpty(candidate) || candidate.Any(char.IsControl) ||
+                System.Text.Encoding.UTF8.GetByteCount(candidate) > 128)
+                return;
+            if (seen.Add(candidate)) list.Add(candidate);
+        }
+        Add(_primaryProvider);
+        lock (_pathGate)
+        {
+            foreach (var attached in _pathsByAlias.Values)
+                if (!attached.Detaching) Add(attached.ProviderId.Value);
+        }
+        if (_transportProviders is not null)
+        {
+            foreach (var descriptor in _transportProviders())
+                if (descriptor.MaximumSendBytes >= 296)
+                    Add(descriptor.Id.Value);
+        }
+        return Array.AsReadOnly(list.ToArray());
+    }
+
+    private IReadOnlyList<string> ResolveRequestedProviders(IReadOnlyList<TransportProviderId>? requested)
+    {
+        var hostAllowed = ResolveDefaultAllowedProviders();
+        if (requested is null) return hostAllowed;
+        if (requested.Count is < 1 or > 16 || requested.Distinct().Count() != requested.Count)
+            throw new ArgumentException("Channel requires 1 to 16 unique providers", nameof(requested));
+        var hostSet = new HashSet<string>(hostAllowed, StringComparer.Ordinal);
+        if (requested.Any(item => !hostSet.Contains(item.Value)))
+            throw new InvalidOperationException("Channel provider is not authorized or lacks minimum protocol record capacity");
+        return Array.AsReadOnly(requested.Select(item => item.Value).ToArray());
+    }
+
+    public Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
+        CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken token) =>
+        OpenChannelCoreAsync(owner, request, channel, purpose, direction, allowedProviders: null, resources, token);
+
+    public Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
+        CapabilityId purpose, ChannelFlowDirection direction, IReadOnlyList<TransportProviderId> allowedProviders,
+        IResourceScope resources, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(allowedProviders);
+        return OpenChannelCoreAsync(owner, request, channel, purpose, direction, allowedProviders, resources, token);
+    }
+
+    private async Task<IChannelLease> OpenChannelCoreAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
+        CapabilityId purpose, ChannelFlowDirection direction, IReadOnlyList<TransportProviderId>? allowedProviders,
+        IResourceScope resources, CancellationToken token)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _stop.Token);
         lifetime.CancelAfter(TimeSpan.FromSeconds(30));
@@ -42,6 +96,7 @@ internal sealed partial class ProtocolIntegrationSession
                     scope.PeerId != Binding.ExpectedPeer || owner.Value == Guid.Empty || request.Id.Value == Guid.Empty)
                     throw new InvalidOperationException("Channel has no current authorization");
 
+                var resolvedProviders = ResolveRequestedProviders(allowedProviders);
                 var spec = ProtocolHostCapabilities.ResolveWireChannel(
                     purpose, channel, direction, _incoming, _localCapabilities, _state.PeerCapabilities);
 
@@ -49,7 +104,7 @@ internal sealed partial class ProtocolIntegrationSession
                     throw new InvalidOperationException("Business Channel is already bound");
 
                 lease ??= new NativeChannelLease(this, request.Id, request.Generation, channel, direction,
-                    spec.Service, spec.Version, spec.Purpose, spec.Directions, isCompanion: false);
+                    spec.Service, spec.Version, spec.Purpose, spec.Directions, resolvedProviders, isCompanion: false);
 
                 if (spec.Proposes)
                 {
@@ -57,7 +112,7 @@ internal sealed partial class ProtocolIntegrationSession
                     try
                     {
                         bool accepted = await DriveAsync(
-                            _audioCommands.Open(request.Id.Value, spec.Service, spec.Version, spec.Purpose, spec.Directions),
+                            _audioCommands.Open(request.Id.Value, spec.Service, spec.Version, spec.Purpose, spec.Directions, lease.AllowedProviders),
                             lifetime.Token, yieldOnBackpressure: true).ConfigureAwait(false);
                         if (!accepted)
                         {
@@ -72,14 +127,16 @@ internal sealed partial class ProtocolIntegrationSession
                         throw;
                     }
                 }
-                else if (TryTakePendingProposal(spec.Service, spec.Version, spec.Purpose, spec.Directions) is { } proposal)
+                else if (TryTakePendingProposal(spec.Service, spec.Version, spec.Purpose, spec.Directions, lease.AllowedProviders) is { } proposal)
                 {
+                    var leaseProviderSet = new HashSet<string>(lease.AllowedProviders, StringComparer.Ordinal);
+                    var acceptedProviders = proposal.ProposedProviders.Where(leaseProviderSet.Contains).ToArray();
                     lease.Alias = proposal.Alias;
                     _channelsByAlias[proposal.Alias] = lease;
                     try
                     {
                         bool accepted = await DriveAsync(
-                            _audioCommands.Decide(proposal, lease.OwnerId.Value, spec.Directions),
+                            _audioCommands.Decide(proposal, lease.OwnerId.Value, spec.Directions, acceptedProviders),
                             lifetime.Token, yieldOnBackpressure: true).ConfigureAwait(false);
                         if (!accepted)
                         {
@@ -176,17 +233,18 @@ internal sealed partial class ProtocolIntegrationSession
                     lease = active;
                     break;
                 }
+                var allowedProviders = ResolveDefaultAllowedProviders();
                 var created = new NativeChannelLease(this, new(_companionTxOwner), ExecutionGeneration.From(1),
                     ChannelId.Parse("companion/control"), ChannelFlowDirection.SendOnly,
                     ProtocolHostCapabilities.CompanionService, ProtocolHostCapabilities.CompanionVersion,
-                    ProtocolHostCapabilities.CompanionPurpose, _audioCommands.SendMask, isCompanion: true);
+                    ProtocolHostCapabilities.CompanionPurpose, _audioCommands.SendMask, allowedProviders, isCompanion: true);
                 _companionTx = created;
                 _openingLease = created;
                 try
                 {
                     bool accepted = await DriveAsync(_audioCommands.Open(_companionTxOwner,
                         ProtocolHostCapabilities.CompanionService, ProtocolHostCapabilities.CompanionVersion,
-                        ProtocolHostCapabilities.CompanionPurpose, _audioCommands.SendMask),
+                        ProtocolHostCapabilities.CompanionPurpose, _audioCommands.SendMask, allowedProviders),
                         openTimeout.Token, yieldOnBackpressure: true).ConfigureAwait(false);
                     if (!accepted)
                     {
@@ -219,10 +277,13 @@ internal sealed partial class ProtocolIntegrationSession
         _waitingChannels.Any(item => !item.Closing && (item.ChannelId == channel || (item.OwnerId == ownerId && item.ChannelId == channel))) ||
         _channelsByAlias.Values.Any(item => !item.IsCompanion && !item.Closing && item.ChannelId == channel);
 
-    private ProtocolHostAudioChannel.Proposal? TryTakePendingProposal(string service, string version, string purpose, byte directions)
+    private ProtocolHostAudioChannel.Proposal? TryTakePendingProposal(string service, string version, string purpose, byte directions,
+        IReadOnlyList<string> allowedProviders)
     {
+        var allowedSet = new HashSet<string>(allowedProviders, StringComparer.Ordinal);
         int index = _pendingProposals.FindIndex(item =>
-            item.Service == service && item.Version == version && item.Purpose == purpose && item.Directions == directions);
+            item.Service == service && item.Version == version && item.Purpose == purpose && item.Directions == directions &&
+            item.ProposedProviders.Any(allowedSet.Contains));
         if (index < 0) return null;
         var matched = _pendingProposals[index];
         _pendingProposals.RemoveAt(index);
@@ -248,7 +309,9 @@ internal sealed partial class ProtocolIntegrationSession
         {
             case 5:
             {
-                var proposal = _audioCommands.ReadProposal(output);
+                var defaultAllowed = ResolveDefaultAllowedProviders();
+                var defaultSet = new HashSet<string>(defaultAllowed, StringComparer.Ordinal);
+                var proposal = _audioCommands.ReadProposal(output, defaultSet.Contains);
                 if (!proposal.Valid || _binding is not { } bound || !IsCurrent(bound))
                     return new(_audioCommands.Decide(proposal, null));
 
@@ -258,28 +321,34 @@ internal sealed partial class ProtocolIntegrationSession
                     proposal.Directions == _audioCommands.ReceiveMask &&
                     _localCapabilitiesPublished && _companionRx is null)
                 {
+                    var acceptedProviders = proposal.ProposedProviders.Where(defaultSet.Contains).ToArray();
+                    if (acceptedProviders.Length == 0)
+                        return new(_audioCommands.Decide(proposal, null));
                     var rx = new NativeChannelLease(this, new(_companionRxOwner), ExecutionGeneration.From(1),
                         ChannelId.Parse("companion/control"), ChannelFlowDirection.ReceiveOnly,
-                        proposal.Service, proposal.Version, proposal.Purpose, proposal.Directions, isCompanion: true)
+                        proposal.Service, proposal.Version, proposal.Purpose, proposal.Directions, acceptedProviders, isCompanion: true)
                     {
                         Alias = proposal.Alias,
                     };
                     _companionRx = rx;
                     _channelsByAlias[proposal.Alias] = rx;
-                    return new(_audioCommands.Decide(proposal, _companionRxOwner, proposal.Directions));
+                    return new(_audioCommands.Decide(proposal, _companionRxOwner, proposal.Directions, acceptedProviders));
                 }
 
                 int waitingIndex = _waitingChannels.FindIndex(item =>
                     !item.Closing && item.Alias == 0 &&
                     item.WireService == proposal.Service && item.WireVersion == proposal.Version &&
-                    item.WirePurpose == proposal.Purpose && item.WireDirections == proposal.Directions);
+                    item.WirePurpose == proposal.Purpose && item.WireDirections == proposal.Directions &&
+                    proposal.ProposedProviders.Any(p => item.AllowedProviders.Contains(p, StringComparer.Ordinal)));
                 if (waitingIndex >= 0)
                 {
                     var waiting = _waitingChannels[waitingIndex];
                     _waitingChannels.RemoveAt(waitingIndex);
                     waiting.Alias = proposal.Alias;
                     _channelsByAlias[proposal.Alias] = waiting;
-                    return new(_audioCommands.Decide(proposal, waiting.OwnerId.Value, waiting.WireDirections));
+                    var waitingSet = new HashSet<string>(waiting.AllowedProviders, StringComparer.Ordinal);
+                    var acceptedProviders = proposal.ProposedProviders.Where(waitingSet.Contains).ToArray();
+                    return new(_audioCommands.Decide(proposal, waiting.OwnerId.Value, waiting.WireDirections, acceptedProviders));
                 }
 
                 if (CanBufferProposal(proposal))
@@ -299,7 +368,7 @@ internal sealed partial class ProtocolIntegrationSession
                     throw new InvalidDataException("Unowned native Channel message");
                 lease.MessageOwner ??= _audioCommands.MessageOwner(output, lease.Alias, lease.OwnerId.Value);
                 var delivery = lease.MessageOwner.Read(output);
-                if (lease.Closing) return new(lease.MessageOwner.Release(delivery));
+                if (lease.Closing) return new(lease.MessageOwner.Release(delivery), () => _releasedClosingDelivery = true);
 
                 if (lease.IsCompanion)
                 {
@@ -397,20 +466,29 @@ internal sealed partial class ProtocolIntegrationSession
         if (ReferenceEquals(_companionRx, lease)) _companionRx = null;
     }
 
-    internal ProtocolHostReceipt? ReleaseClosingChannelMessage()
+    internal ProtocolHostReceipt? ReleaseClosingChannelMessage() =>
+        ReleaseClosingChannelMessage(out _);
+
+    internal ProtocolHostReceipt? ReleaseClosingChannelMessage(out ulong deliveryLease)
     {
         foreach (var lease in _channelsByAlias.Values)
         {
             if (!lease.Closing || lease.Deliveries.Count == 0) continue;
-            var delivery = lease.Deliveries.Values.First();
-            return ReleaseChannelMessage(lease, delivery);
+            foreach (var delivery in lease.Deliveries.Values)
+            {
+                if (_inFlightReleaseLease == delivery.Lease) continue;
+                deliveryLease = delivery.Lease;
+                return ReleaseChannelMessage(lease, delivery);
+            }
         }
+        deliveryLease = 0;
         return null;
     }
 
     private ProtocolHostReceipt ReleaseChannelMessage(NativeChannelLease lease, ProtocolHostMessage.Delivery delivery) =>
         new(delivery.Owner.Release(delivery), () =>
         {
+            _releasedClosingDelivery = true;
             lease.Deliveries.Remove(delivery.Lease);
             if (lease.Closed.Task.IsCompleted && lease.Deliveries.Count == 0)
                 RemoveChannelReference(lease);
@@ -449,10 +527,15 @@ internal sealed partial class ProtocolIntegrationSession
                 lease.Properties.Writer.TryComplete();
                 _waitingChannels.Remove(lease);
                 if (ReferenceEquals(_openingLease, lease)) _openingLease = null;
-                if (_closing || _failure is not null || lease.Alias == 0 ||
+                if (_closing || _failure is not null ||
+                    _native.GetSnapshot().Phase is 7 or 8 or 9 or 10 or 11 ||
+                    _state.Phase is ProtocolSessionPhase.Recovering or ProtocolSessionPhase.Revoked or ProtocolSessionPhase.Closed or ProtocolSessionPhase.Failed ||
+                    _state.GetActivePathScopes().Count == 0 ||
+                    lease.Alias == 0 ||
                     !_channelsByAlias.TryGetValue(lease.Alias, out var current) || !ReferenceEquals(current, lease))
                 {
-                    RemoveChannelReference(lease);
+                    if (lease.Deliveries.Count == 0) RemoveChannelReference(lease);
+                    lease.Closed.TrySetResult();
                     return;
                 }
                 waitClose = true;
@@ -469,7 +552,20 @@ internal sealed partial class ProtocolIntegrationSession
                 catch (ProtocolException error) when (error.Status == NativeStatus.WrongState)
                 {
                     await DriveAsync([], default).ConfigureAwait(false);
+                    if (_closing || _failure is not null || _native.GetSnapshot().Phase is 7 or 8 or 9 or 10 or 11 ||
+                        _state.Phase != ProtocolSessionPhase.Authenticated || _state.GetActivePathScopes().Count == 0)
+                    {
+                        if (lease.Deliveries.Count == 0) RemoveChannelReference(lease);
+                        lease.Closed.TrySetResult();
+                        return;
+                    }
                     break;
+                }
+                catch (ProtocolException error) when (error.Status == NativeStatus.AuthenticationFailed)
+                {
+                    RemoveChannelReference(lease);
+                    lease.Closed.TrySetResult();
+                    return;
                 }
             }
             finally { _commands.Release(); }
@@ -479,6 +575,30 @@ internal sealed partial class ProtocolIntegrationSession
             await lease.Closed.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
     }
 
+    private void UpdatePendingClosingDeliveriesFlag()
+    {
+        _hasPendingClosingDeliveries = _channelsByAlias.Values.Any(item => item.Closing && item.Deliveries.Count > 0);
+    }
+
+    private void CompleteClosingChannelsIfNoActivePaths()
+    {
+        if (!_closing && _failure is null &&
+            _native.GetSnapshot().Phase is not (7 or 8 or 9 or 10 or 11) &&
+            _state.Phase is not (ProtocolSessionPhase.Recovering or ProtocolSessionPhase.Revoked or ProtocolSessionPhase.Closed or ProtocolSessionPhase.Failed) &&
+            _state.GetActivePathScopes().Count > 0)
+        {
+            UpdatePendingClosingDeliveriesFlag();
+            return;
+        }
+        foreach (var lease in _channelsByAlias.Values.ToArray())
+        {
+            if (!lease.Closing) continue;
+            if (lease.Deliveries.Count == 0) RemoveChannelReference(lease);
+            lease.Closed.TrySetResult();
+        }
+        UpdatePendingClosingDeliveriesFlag();
+    }
+
     private async Task ReceiveChannelMessageAsync(NativeChannelLease lease, ProtocolHostMessage.Delivery delivery, CancellationToken token)
     {
         for (int retry = 0; retry < 200; retry++)
@@ -486,14 +606,21 @@ internal sealed partial class ProtocolIntegrationSession
             await _commands.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                if (_closing || lease.Closing || !_channelsByAlias.TryGetValue(lease.Alias, out var current) || !ReferenceEquals(current, lease))
+                if (_closing || (lease.Closing && !lease.RemoteClosing) || !_channelsByAlias.TryGetValue(lease.Alias, out var current) || !ReferenceEquals(current, lease))
                     throw new IOException("Channel has closed");
-                var release = ReleaseChannelMessage(lease, delivery);
-                if (await DriveAsync(release.Command, _stop.Token, yieldOnBackpressure: true).ConfigureAwait(false))
-                {
-                    release.Accepted?.Invoke();
+                if (!lease.Deliveries.ContainsKey(delivery.Lease))
                     return;
+                var release = ReleaseChannelMessage(lease, delivery);
+                _inFlightReleaseLease = delivery.Lease;
+                try
+                {
+                    if (await DriveAsync(release.Command, _closing ? CancellationToken.None : _stop.Token, yieldOnBackpressure: true).ConfigureAwait(false))
+                    {
+                        release.Accepted?.Invoke();
+                        return;
+                    }
                 }
+                finally { _inFlightReleaseLease = null; }
             }
             finally { _commands.Release(); }
             await Task.Delay(5, token).ConfigureAwait(false);
@@ -556,6 +683,7 @@ internal sealed partial class ProtocolIntegrationSession
         string wireVersion,
         string wirePurpose,
         byte wireDirections,
+        IReadOnlyList<string> allowedProviders,
         bool isCompanion)
         : IChannelMessageLease
     {
@@ -569,6 +697,7 @@ internal sealed partial class ProtocolIntegrationSession
         internal string WireVersion => wireVersion;
         internal string WirePurpose => wirePurpose;
         internal byte WireDirections => wireDirections;
+        internal IReadOnlyList<string> AllowedProviders => allowedProviders;
         internal bool IsCompanion => isCompanion;
         internal uint Alias;
         internal bool Accepted, Closing, RemoteClosing;

@@ -8,7 +8,8 @@ namespace MoDi.Sessions;
 /// <summary>Core Channel service, outside minimal Runtime. Native business orchestration binds an exact Session;
 /// community business consumers use only the scoped SDK factory. No Peer-only implicit Session selection.</summary>
 public sealed class BusinessChannelServicesPlugin(Func<PluginInstanceId, bool> isCurrent,
-    Func<PluginInstanceId, CapabilityId, ProtocolSessionSnapshot, bool> authorize) : IPlugin, IServicePlugin
+    Func<PluginInstanceId, CapabilityId, ProtocolSessionSnapshot, bool> authorize,
+    Func<IReadOnlyList<MoDi.App.Contracts.Transports.TransportProviderDescriptor>>? transportProviders = null) : IPlugin, IServicePlugin
 {
     public static CapabilityId FactoryCapability => CapabilityId.Parse("channel.factory");
     public static PluginManifest Declaration => new() {
@@ -36,7 +37,8 @@ public sealed class BusinessChannelServicesPlugin(Func<PluginInstanceId, bool> i
             return new Reservation(this, binding);
         }
     }
-    private Binding Require(IServiceBindingContext context, CapabilityId purpose)
+    private Binding Require(IServiceBindingContext context, CapabilityId purpose,
+        IReadOnlyList<TransportProviderId>? allowedProviders = null)
     {
         Binding binding;
         lock (_gate) {
@@ -47,6 +49,18 @@ public sealed class BusinessChannelServicesPlugin(Func<PluginInstanceId, bool> i
         var snapshot = binding.Session.GetSnapshot();
         if (!isCurrent(context.InstanceId) || snapshot.Phase != ProtocolSessionPhase.Authenticated || !authorize(context.InstanceId, purpose, snapshot))
             throw new ServiceAccessException(PluginFailureCode.Incompatible);
+        if (allowedProviders is not null)
+        {
+            if (allowedProviders.Count is < 1 or > 16 || allowedProviders.Distinct().Count() != allowedProviders.Count)
+                throw new ArgumentException("Channel requires 1 to 16 unique allowed providers.", nameof(allowedProviders));
+            var hostAuthorized = new HashSet<TransportProviderId>(snapshot.ActivePaths.Select(p => p.ProviderId));
+            if (transportProviders is not null)
+                foreach (var descriptor in transportProviders())
+                    if (descriptor.MaximumSendBytes >= 296)
+                        hostAuthorized.Add(descriptor.Id);
+            if (allowedProviders.Any(p => !hostAuthorized.Contains(p)))
+                throw new ServiceAccessException(PluginFailureCode.Unauthorized);
+        }
         lock (_gate) if (!_active || !_bindings.TryGetValue(binding.Request.Id, out var current) || !ReferenceEquals(current, binding)) throw new ServiceAccessException(PluginFailureCode.Unauthorized);
         return binding;
     }
@@ -62,9 +76,22 @@ public sealed class BusinessChannelServicesPlugin(Func<PluginInstanceId, bool> i
     }
     private sealed class Factory(BusinessChannelServicesPlugin host, IServiceBindingContext context) : IChannelFactory
     {
-        public async Task<IChannelLease> OpenAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction, CancellationToken token) {
-            var binding = host.Require(context, purpose);
-            var lease = await binding.Session.OpenChannelAsync(binding.Owner, binding.Request, channel, purpose, direction, context.Resources, token).ConfigureAwait(false);
+        public Task<IChannelLease> OpenAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction, CancellationToken token) =>
+            OpenCoreAsync(channel, purpose, direction, allowedProviders: null, token);
+
+        public Task<IChannelLease> OpenAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction,
+            IReadOnlyList<TransportProviderId> allowedProviders, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(allowedProviders);
+            return OpenCoreAsync(channel, purpose, direction, allowedProviders, token);
+        }
+
+        private async Task<IChannelLease> OpenCoreAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction,
+            IReadOnlyList<TransportProviderId>? allowedProviders, CancellationToken token) {
+            var binding = host.Require(context, purpose, allowedProviders);
+            var lease = allowedProviders is null
+                ? await binding.Session.OpenChannelAsync(binding.Owner, binding.Request, channel, purpose, direction, context.Resources, token).ConfigureAwait(false)
+                : await binding.Session.OpenChannelAsync(binding.Owner, binding.Request, channel, purpose, direction, allowedProviders, context.Resources, token).ConfigureAwait(false);
             try {
                 void Check() { if (!ReferenceEquals(host.Require(context, purpose), binding)) throw new ServiceAccessException(PluginFailureCode.Unauthorized); }
                 token.ThrowIfCancellationRequested(); Check();
@@ -74,6 +101,13 @@ public sealed class BusinessChannelServicesPlugin(Func<PluginInstanceId, bool> i
         }
         public async Task<IChannelMessageLease> OpenMessagesAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction, CancellationToken token) {
             var lease = await OpenAsync(channel, purpose, direction, token).ConfigureAwait(false);
+            if (lease is IChannelMessageLease messages) return messages;
+            await lease.ReleaseAsync(default).ConfigureAwait(false);
+            throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_CHANNEL_METADATA");
+        }
+        public async Task<IChannelMessageLease> OpenMessagesAsync(ChannelId channel, CapabilityId purpose, ChannelFlowDirection direction,
+            IReadOnlyList<TransportProviderId> allowedProviders, CancellationToken token) {
+            var lease = await OpenAsync(channel, purpose, direction, allowedProviders, token).ConfigureAwait(false);
             if (lease is IChannelMessageLease messages) return messages;
             await lease.ReleaseAsync(default).ConfigureAwait(false);
             throw new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_CHANNEL_METADATA");

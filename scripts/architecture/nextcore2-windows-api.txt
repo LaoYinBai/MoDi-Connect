@@ -42,7 +42,9 @@ MoDi.App.Contracts.Channels.ChannelSequence
   Property Int32 BitWidth
   Property UInt64 Value
 MoDi.App.Contracts.Channels.IChannelFactory
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelLease] OpenAsync(MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.TransportProviderId], System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelLease] OpenAsync(MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelMessageLease] OpenMessagesAsync(MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.TransportProviderId], System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelMessageLease] OpenMessagesAsync(MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, System.Threading.CancellationToken)
 MoDi.App.Contracts.Channels.IChannelLease
   Method MoDi.App.Contracts.Connectivity.ChannelId get_ChannelId()
@@ -94,6 +96,20 @@ MoDi.App.Contracts.Peers.ConfirmedPeerTarget
   Property System.Guid ConfirmationId
   Property System.Guid ObservationId
   Property System.Nullable`1[MoDi.App.Contracts.Connectivity.PeerId] ExpectedPeer
+MoDi.App.Contracts.Peers.IPairingAdmissionCommands
+  Method MoDi.App.Contracts.Peers.PairingAdmissionSnapshot GetSnapshot()
+  Method MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot OpenPakeWindow(System.String, MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode, Int32, Int32)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Peers.IPeerInvitationLease] CreateInvitationWithModeAsync(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.TransportProviderId], MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot] ConnectPakeObservationAsync(System.Guid, System.ReadOnlyMemory`1[System.Byte], MoDi.App.Contracts.Peers.PakeSecretCode, MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot] ConnectSasObservationAsync(System.Guid, MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot] AcceptSessionPathAsync(MoDi.App.Contracts.Connectivity.SessionId, MoDi.App.Contracts.Plugins.TransportProviderId, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot] AttachSessionPathAsync(MoDi.App.Contracts.Connectivity.SessionId, System.Guid, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[System.Boolean] ConfirmSasAsync(System.Guid, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[System.Boolean] DetachSessionPathAsync(MoDi.App.Contracts.Connectivity.SessionId, MoDi.App.Contracts.Plugins.ConnectionId, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[System.Boolean] DisconnectSessionAsync(MoDi.App.Contracts.Connectivity.SessionId, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[System.Boolean] RejectSasAsync(System.Guid, System.Threading.CancellationToken)
+  Method Void ProvisionPakeVerifier(System.ReadOnlyMemory`1[System.Byte], MoDi.App.Contracts.Peers.PakeVerifierSecret)
+  Method Void SetSelectedMode(MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode)
 MoDi.App.Contracts.Peers.IPeerConnectionCommands
   Method MoDi.App.Contracts.Peers.PeerDirectorySnapshot GetPeers()
   Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot] GetSessions()
@@ -138,6 +154,74 @@ MoDi.App.Contracts.Peers.KnownPeerSnapshot
   Property MoDi.App.Contracts.Connectivity.PeerId Id
   Property MoDi.App.Contracts.Peers.PeerTrustState Trust
   Property System.String Alias
+MoDi.App.Contracts.Peers.PairingAdmissionSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot])
+  Method Boolean Equals(MoDi.App.Contracts.Peers.PairingAdmissionSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.PairingAdmissionSnapshot, MoDi.App.Contracts.Peers.PairingAdmissionSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.PairingAdmissionSnapshot, MoDi.App.Contracts.Peers.PairingAdmissionSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Peers.PairingAdmissionSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode get_SelectedMode()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot] get_ActivePakeWindows()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot] get_PendingSasPrompts()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot] get_SessionAuthorizations()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot] get_TemporaryAuthorizations()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot] ByRef)
+  Method Void set_ActivePakeWindows(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot])
+  Method Void set_PendingSasPrompts(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot])
+  Method Void set_SelectedMode(MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode)
+  Method Void set_SessionAuthorizations(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot])
+  Method Void set_TemporaryAuthorizations(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot])
+  Property MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode SelectedMode
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot] ActivePakeWindows
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot] PendingSasPrompts
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot] SessionAuthorizations
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot] TemporaryAuthorizations
+MoDi.App.Contracts.Peers.PairingEntryKind
+  Field Int32 value__
+  Field MoDi.App.Contracts.Peers.PairingEntryKind AuthorizedRecovery
+  Field MoDi.App.Contracts.Peers.PairingEntryKind PakeCode
+  Field MoDi.App.Contracts.Peers.PairingEntryKind QrInvitation
+  Field MoDi.App.Contracts.Peers.PairingEntryKind SasConfirmation
+MoDi.App.Contracts.Peers.PakeSecretCode
+  Method MoDi.App.Contracts.Peers.PakeSecretCode FromBytes(System.ReadOnlySpan`1[System.Byte])
+  Method MoDi.App.Contracts.Peers.PakeSecretCode FromChars(System.ReadOnlySpan`1[System.Char])
+  Method System.String ToString()
+  Method T UseBytes[T](System.Func`2[System.ReadOnlySpan`1[System.Byte],T])
+  Method Void Dispose()
+MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot
+  Constructor Void .ctor(System.String, System.String, MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode, Int64, Int32)
+  Method Boolean Equals(MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot, MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot, MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot)
+  Method Int32 GetHashCode()
+  Method Int32 get_MaxAttempts()
+  Method Int64 get_ExpiresUnixSeconds()
+  Method MoDi.App.Contracts.Peers.PakeVerificationWindowSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode get_AllowedMode()
+  Method System.String ToString()
+  Method System.String get_RegistrationId()
+  Method System.String get_WindowId()
+  Method Void Deconstruct(System.String ByRef, System.String ByRef, MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode ByRef, Int64 ByRef, Int32 ByRef)
+  Method Void set_AllowedMode(MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode)
+  Method Void set_ExpiresUnixSeconds(Int64)
+  Method Void set_MaxAttempts(Int32)
+  Method Void set_RegistrationId(System.String)
+  Method Void set_WindowId(System.String)
+  Property Int32 MaxAttempts
+  Property Int64 ExpiresUnixSeconds
+  Property MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode AllowedMode
+  Property System.String RegistrationId
+  Property System.String WindowId
+MoDi.App.Contracts.Peers.PakeVerifierSecret
+  Field Int32 VerifierRecordBytes
+  Method MoDi.App.Contracts.Peers.PakeVerifierSecret FromRecordBytes(System.ReadOnlySpan`1[System.Byte])
+  Method System.String ToString()
+  Method T UseRecordBytes[T](System.Func`2[System.ReadOnlySpan`1[System.Byte],T])
+  Method Void Dispose()
 MoDi.App.Contracts.Peers.PeerDirectorySnapshot
   Constructor Void .ctor(Int64, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.KnownPeerSnapshot], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.PeerObservationSnapshot], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Peers.ConfirmedPeerTarget])
   Method Boolean Equals(MoDi.App.Contracts.Peers.PeerDirectorySnapshot)
@@ -217,10 +301,103 @@ MoDi.App.Contracts.Peers.PeerTrustState
   Field Int32 value__
   Field MoDi.App.Contracts.Peers.PeerTrustState Remembered
   Field MoDi.App.Contracts.Peers.PeerTrustState Revoked
+MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot
+  Constructor Void .ctor(System.Guid, MoDi.App.Contracts.Connectivity.PeerId, System.String, Int32, Int32, Int32, MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode, Boolean, Boolean)
+  Method Boolean Equals(MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_Incoming()
+  Method Boolean get_LocalConfirmed()
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot, MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot, MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot)
+  Method Int32 GetHashCode()
+  Method Int32 get_FirstGroup()
+  Method Int32 get_SecondGroup()
+  Method Int32 get_ThirdGroup()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_VerifiedPeer()
+  Method MoDi.App.Contracts.Peers.SasConfirmationPromptSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode get_AuthorizationMode()
+  Method System.Guid get_PromptId()
+  Method System.String ToString()
+  Method System.String get_VerificationDigits()
+  Method Void Deconstruct(System.Guid ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, System.String ByRef, Int32 ByRef, Int32 ByRef, Int32 ByRef, MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode ByRef, Boolean ByRef, Boolean ByRef)
+  Method Void set_AuthorizationMode(MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode)
+  Method Void set_FirstGroup(Int32)
+  Method Void set_Incoming(Boolean)
+  Method Void set_LocalConfirmed(Boolean)
+  Method Void set_PromptId(System.Guid)
+  Method Void set_SecondGroup(Int32)
+  Method Void set_ThirdGroup(Int32)
+  Method Void set_VerificationDigits(System.String)
+  Method Void set_VerifiedPeer(MoDi.App.Contracts.Connectivity.PeerId)
+  Property Boolean Incoming
+  Property Boolean LocalConfirmed
+  Property Int32 FirstGroup
+  Property Int32 SecondGroup
+  Property Int32 ThirdGroup
+  Property MoDi.App.Contracts.Connectivity.PeerId VerifiedPeer
+  Property MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode AuthorizationMode
+  Property System.Guid PromptId
+  Property System.String VerificationDigits
+MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.SessionId, MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Protocols.ProtocolSessionPhase, System.Nullable`1[MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode], System.Nullable`1[System.Int64], System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot])
+  Method Boolean Equals(MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot, MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot, MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_PeerId()
+  Method MoDi.App.Contracts.Connectivity.SessionId get_SessionId()
+  Method MoDi.App.Contracts.Peers.SessionAuthorizationProjectionSnapshot <Clone>$()
+  Method MoDi.App.Contracts.Protocols.ProtocolSessionPhase get_Phase()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot] get_ActivePaths()
+  Method System.Nullable`1[MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode] get_AuthorizationMode()
+  Method System.Nullable`1[System.Int64] get_TemporaryDeadlineMonotonicUs()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.SessionId ByRef, MoDi.App.Contracts.Connectivity.PeerId ByRef, MoDi.App.Contracts.Protocols.ProtocolSessionPhase ByRef, System.Nullable`1[MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode] ByRef, System.Nullable`1[System.Int64] ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot] ByRef)
+  Method Void set_ActivePaths(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot])
+  Method Void set_AuthorizationMode(System.Nullable`1[MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode])
+  Method Void set_PeerId(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_Phase(MoDi.App.Contracts.Protocols.ProtocolSessionPhase)
+  Method Void set_SessionId(MoDi.App.Contracts.Connectivity.SessionId)
+  Method Void set_TemporaryDeadlineMonotonicUs(System.Nullable`1[System.Int64])
+  Property MoDi.App.Contracts.Connectivity.PeerId PeerId
+  Property MoDi.App.Contracts.Connectivity.SessionId SessionId
+  Property MoDi.App.Contracts.Protocols.ProtocolSessionPhase Phase
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot] ActivePaths
+  Property System.Nullable`1[MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode] AuthorizationMode
+  Property System.Nullable`1[System.Int64] TemporaryDeadlineMonotonicUs
 MoDi.App.Contracts.Peers.TargetAvailability
   Field Int32 value__
   Field MoDi.App.Contracts.Peers.TargetAvailability Available
   Field MoDi.App.Contracts.Peers.TargetAvailability Unavailable
+MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, MoDi.App.Contracts.Connectivity.SessionId, Boolean, Boolean, System.Nullable`1[System.Int64], System.Nullable`1[System.Int64])
+  Method Boolean Equals(MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean get_IsActive()
+  Method Boolean get_ReconnectWindowStarted()
+  Method Boolean op_Equality(MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot, MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot, MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot)
+  Method Int32 GetHashCode()
+  Method MoDi.App.Contracts.Connectivity.PeerId get_PeerId()
+  Method MoDi.App.Contracts.Connectivity.SessionId get_LogicalSessionId()
+  Method MoDi.App.Contracts.Peers.TemporaryPeerAuthorizationSnapshot <Clone>$()
+  Method System.Nullable`1[System.Int64] get_DeadlineMonotonicUs()
+  Method System.Nullable`1[System.Int64] get_RemainingMicroseconds()
+  Method System.String ToString()
+  Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, MoDi.App.Contracts.Connectivity.SessionId ByRef, Boolean ByRef, Boolean ByRef, System.Nullable`1[System.Int64] ByRef, System.Nullable`1[System.Int64] ByRef)
+  Method Void set_DeadlineMonotonicUs(System.Nullable`1[System.Int64])
+  Method Void set_IsActive(Boolean)
+  Method Void set_LogicalSessionId(MoDi.App.Contracts.Connectivity.SessionId)
+  Method Void set_PeerId(MoDi.App.Contracts.Connectivity.PeerId)
+  Method Void set_ReconnectWindowStarted(Boolean)
+  Method Void set_RemainingMicroseconds(System.Nullable`1[System.Int64])
+  Property Boolean IsActive
+  Property Boolean ReconnectWindowStarted
+  Property MoDi.App.Contracts.Connectivity.PeerId PeerId
+  Property MoDi.App.Contracts.Connectivity.SessionId LogicalSessionId
+  Property System.Nullable`1[System.Int64] DeadlineMonotonicUs
+  Property System.Nullable`1[System.Int64] RemainingMicroseconds
 MoDi.App.Contracts.Plugins.BusinessInstanceId
   Constructor Void .ctor(System.Guid)
   Method Boolean Equals(MoDi.App.Contracts.Plugins.BusinessInstanceId)
@@ -764,6 +941,7 @@ MoDi.App.Contracts.Protocols.IProtocolAdmissionUsage
   Property MoDi.App.Contracts.Transports.TransportProviderDescriptor Descriptor
 MoDi.App.Contracts.Protocols.IProtocolAuthorizationStatus
   Method System.Nullable`1[MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode] GetCurrentAuthorizationMode(MoDi.App.Contracts.Protocols.ProtocolSessionBinding)
+  Method System.Nullable`1[System.Int64] GetTemporaryDeadlineMonotonicUs(MoDi.App.Contracts.Protocols.ProtocolSessionBinding)
 MoDi.App.Contracts.Protocols.IProtocolCompanionSession
   Method MoDi.App.Contracts.Protocols.ProtocolSessionBinding get_Binding()
   Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Protocols.ProtocolCompanionEvent] ReceiveEventsAsync(System.Threading.CancellationToken)
@@ -794,12 +972,26 @@ MoDi.App.Contracts.Protocols.IProtocolLocalCapabilities
   Property MoDi.App.Contracts.Protocols.ProtocolSessionBinding Binding
 MoDi.App.Contracts.Protocols.IProtocolPairingControl
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolInvitationDocument] CreateInvitationAsync(MoDi.App.Contracts.Connectivity.PeerId, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint], System.DateTimeOffset, MoDi.App.Contracts.Plugins.IResourceScope, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolInvitationDocument] CreateInvitationAsync(MoDi.App.Contracts.Connectivity.PeerId, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint], System.DateTimeOffset, MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode, MoDi.App.Contracts.Plugins.IResourceScope, System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolInvitationTarget] ReadInvitationAsync(System.String, System.Threading.CancellationToken)
+MoDi.App.Contracts.Protocols.IProtocolPakeAdmissionUsage
+  Method Boolean UsePakeSecret(System.Func`2[System.ReadOnlySpan`1[System.Byte],System.Boolean])
+  Method System.Nullable`1[MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode] GetPakeAuthorizationMode()
+  Method System.ReadOnlyMemory`1[System.Byte] GetPakeParameters()
+MoDi.App.Contracts.Protocols.IProtocolSasAdmissionUsage
+  Method System.Nullable`1[MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode] GetSasAuthorizationMode()
 MoDi.App.Contracts.Protocols.IProtocolSessionLease
   Method MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot GetSnapshot()
   Method System.Collections.Generic.IAsyncEnumerable`1[MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot] WatchAsync(System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task CloseAsync(System.Threading.CancellationToken)
   Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelLease] OpenChannelAsync(MoDi.App.Contracts.Plugins.PluginInstanceId, MoDi.App.Contracts.Plugins.BusinessInstanceRequest, MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, MoDi.App.Contracts.Plugins.IResourceScope, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Channels.IChannelLease] OpenChannelAsync(MoDi.App.Contracts.Plugins.PluginInstanceId, MoDi.App.Contracts.Plugins.BusinessInstanceRequest, MoDi.App.Contracts.Connectivity.ChannelId, MoDi.App.Contracts.Plugins.CapabilityId, MoDi.App.Contracts.Channels.ChannelFlowDirection, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.TransportProviderId], MoDi.App.Contracts.Plugins.IResourceScope, System.Threading.CancellationToken)
+MoDi.App.Contracts.Protocols.IProtocolSessionMultiPathControl
+  Method MoDi.App.Contracts.Protocols.ProtocolSessionBinding get_Binding()
+  Method System.Threading.Tasks.Task RequestRekeyAsync(System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot] AttachPathAsync(MoDi.App.Contracts.Protocols.IProtocolConnectionUsage, System.Threading.CancellationToken)
+  Method System.Threading.Tasks.Task`1[System.Boolean] DetachPathAsync(MoDi.App.Contracts.Plugins.ConnectionId, System.Threading.CancellationToken)
+  Property MoDi.App.Contracts.Protocols.ProtocolSessionBinding Binding
 MoDi.App.Contracts.Protocols.IProtocolStatus
   Method MoDi.App.Contracts.Protocols.ProtocolAvailability GetSnapshot()
 MoDi.App.Contracts.Protocols.ProtocolAdmissionBinding
@@ -946,21 +1138,25 @@ MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint
   Property MoDi.App.Contracts.Plugins.TransportProviderId Provider
 MoDi.App.Contracts.Protocols.ProtocolInvitationTarget
   Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint], System.DateTimeOffset)
+  Constructor Void .ctor(MoDi.App.Contracts.Connectivity.PeerId, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint], System.DateTimeOffset, MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode)
   Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolInvitationTarget)
   Method Boolean Equals(System.Object)
   Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolInvitationTarget, MoDi.App.Contracts.Protocols.ProtocolInvitationTarget)
   Method Boolean op_Inequality(MoDi.App.Contracts.Protocols.ProtocolInvitationTarget, MoDi.App.Contracts.Protocols.ProtocolInvitationTarget)
   Method Int32 GetHashCode()
   Method MoDi.App.Contracts.Connectivity.PeerId get_ExpectedPeer()
+  Method MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode get_AuthorizationMode()
   Method MoDi.App.Contracts.Protocols.ProtocolInvitationTarget <Clone>$()
   Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint] get_Endpoints()
   Method System.DateTimeOffset get_ExpiresAt()
   Method System.String ToString()
   Method Void Deconstruct(MoDi.App.Contracts.Connectivity.PeerId ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint] ByRef, System.DateTimeOffset ByRef)
+  Method Void set_AuthorizationMode(MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode)
   Method Void set_Endpoints(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint])
   Method Void set_ExpectedPeer(MoDi.App.Contracts.Connectivity.PeerId)
   Method Void set_ExpiresAt(System.DateTimeOffset)
   Property MoDi.App.Contracts.Connectivity.PeerId ExpectedPeer
+  Property MoDi.App.Contracts.Protocols.ProtocolAuthorizationMode AuthorizationMode
   Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolInvitationEndpoint] Endpoints
   Property System.DateTimeOffset ExpiresAt
 MoDi.App.Contracts.Protocols.ProtocolSessionBinding
@@ -999,6 +1195,7 @@ MoDi.App.Contracts.Protocols.ProtocolSessionPhase
   Field MoDi.App.Contracts.Protocols.ProtocolSessionPhase Revoked
 MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot
   Constructor Void .ctor(MoDi.App.Contracts.Protocols.ProtocolSessionBinding, MoDi.App.Contracts.Protocols.ProtocolSessionPhase, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService], MoDi.App.Contracts.Plugins.PluginFailure)
+  Constructor Void .ctor(MoDi.App.Contracts.Protocols.ProtocolSessionBinding, MoDi.App.Contracts.Protocols.ProtocolSessionPhase, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService], MoDi.App.Contracts.Plugins.PluginFailure, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot])
   Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot)
   Method Boolean Equals(System.Object)
   Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot, MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot)
@@ -1009,8 +1206,10 @@ MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot
   Method MoDi.App.Contracts.Protocols.ProtocolSessionPhase get_Phase()
   Method MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot <Clone>$()
   Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService] get_PeerCapabilities()
+  Method System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot] get_ActivePaths()
   Method System.String ToString()
   Method Void Deconstruct(MoDi.App.Contracts.Protocols.ProtocolSessionBinding ByRef, MoDi.App.Contracts.Protocols.ProtocolSessionPhase ByRef, System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService] ByRef, MoDi.App.Contracts.Plugins.PluginFailure ByRef)
+  Method Void set_ActivePaths(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot])
   Method Void set_Binding(MoDi.App.Contracts.Protocols.ProtocolSessionBinding)
   Method Void set_Failure(MoDi.App.Contracts.Plugins.PluginFailure)
   Method Void set_PeerCapabilities(System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService])
@@ -1019,6 +1218,29 @@ MoDi.App.Contracts.Protocols.ProtocolSessionSnapshot
   Property MoDi.App.Contracts.Protocols.ProtocolSessionBinding Binding
   Property MoDi.App.Contracts.Protocols.ProtocolSessionPhase Phase
   Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Plugins.ProvidedService] PeerCapabilities
+  Property System.Collections.Generic.IReadOnlyList`1[MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot] ActivePaths
+MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot
+  Constructor Void .ctor(Int32, MoDi.App.Contracts.Plugins.ConnectionId, MoDi.App.Contracts.Plugins.TransportProviderId, MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Boolean Equals(MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot)
+  Method Boolean Equals(System.Object)
+  Method Boolean op_Equality(MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot, MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot)
+  Method Boolean op_Inequality(MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot, MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot)
+  Method Int32 GetHashCode()
+  Method Int32 get_PathAlias()
+  Method MoDi.App.Contracts.Plugins.ConnectionId get_ConnectionId()
+  Method MoDi.App.Contracts.Plugins.ExecutionGeneration get_ConnectionGeneration()
+  Method MoDi.App.Contracts.Plugins.TransportProviderId get_ProviderId()
+  Method MoDi.App.Contracts.Protocols.ProtocolVerifiedPathSnapshot <Clone>$()
+  Method System.String ToString()
+  Method Void Deconstruct(Int32 ByRef, MoDi.App.Contracts.Plugins.ConnectionId ByRef, MoDi.App.Contracts.Plugins.TransportProviderId ByRef, MoDi.App.Contracts.Plugins.ExecutionGeneration ByRef)
+  Method Void set_ConnectionGeneration(MoDi.App.Contracts.Plugins.ExecutionGeneration)
+  Method Void set_ConnectionId(MoDi.App.Contracts.Plugins.ConnectionId)
+  Method Void set_PathAlias(Int32)
+  Method Void set_ProviderId(MoDi.App.Contracts.Plugins.TransportProviderId)
+  Property Int32 PathAlias
+  Property MoDi.App.Contracts.Plugins.ConnectionId ConnectionId
+  Property MoDi.App.Contracts.Plugins.ExecutionGeneration ConnectionGeneration
+  Property MoDi.App.Contracts.Plugins.TransportProviderId ProviderId
 MoDi.App.Contracts.Sessions.ConnectionOwnerPhase
   Field Int32 value__
   Field MoDi.App.Contracts.Sessions.ConnectionOwnerPhase Active

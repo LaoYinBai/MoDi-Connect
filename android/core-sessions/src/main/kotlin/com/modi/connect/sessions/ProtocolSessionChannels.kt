@@ -13,14 +13,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal data class ChannelAuthority(val binding: ProtocolSessionBinding, val lease: IProtocolSessionLease)
 
 /** Native broker of validated business leases, never a wire codec or a physical-close API. */
-internal class ProtocolSessionChannels(private val session: SessionRegistry.SessionHandle, private val connection: ConnectionLeasePool.ConnectionOwner,
+internal class ProtocolSessionChannels(private val session: SessionRegistry.SessionHandle, private val activeConnection: () -> ConnectionLeasePool.ConnectionOwner,
     private val authority: () -> ChannelAuthority, private val quarantine: (String) -> Unit, private val lifetime: Job, private val gate: Any) {
     val isIdle get() = synchronized(gate) { channels.isEmpty() && pending.isEmpty() }
     private var closing = false
     private val channels = mutableMapOf<Pair<BusinessInstanceId, ChannelId>, BoundChannel>()
     private val pending = mutableMapOf<Pair<BusinessInstanceId, ChannelId>, CompletableDeferred<Unit>>()
     suspend fun open(owner: PluginInstanceId, request: BusinessInstanceRequest, channel: ChannelId, purpose: CapabilityId,
-        direction: ChannelFlowDirection, resources: IResourceScope): IChannelLease {
+        direction: ChannelFlowDirection, resources: IResourceScope): IChannelLease =
+        openCore(owner, request, channel, purpose, direction, allowedProviders = null, resources)
+    suspend fun open(owner: PluginInstanceId, request: BusinessInstanceRequest, channel: ChannelId, purpose: CapabilityId,
+        direction: ChannelFlowDirection, allowedProviders: List<TransportProviderId>, resources: IResourceScope): IChannelLease =
+        openCore(owner, request, channel, purpose, direction, allowedProviders, resources)
+    private suspend fun openCore(owner: PluginInstanceId, request: BusinessInstanceRequest, channel: ChannelId, purpose: CapabilityId,
+        direction: ChannelFlowDirection, allowedProviders: List<TransportProviderId>?, resources: IResourceScope): IChannelLease {
         val authenticated = authority()
         require(owner.value != UUID(0, 0) && request.id.value != UUID(0, 0) && request.generation.value > 0 &&
             (request.scope as? BusinessScope.PeerScope)?.peerId == authenticated.binding.expectedPeer)
@@ -32,9 +38,10 @@ internal class ProtocolSessionChannels(private val session: SessionRegistry.Sess
         var use: IConnectionUsageLease? = null; var underlying: IChannelLease? = null; var bound: BoundChannel? = null; var attached = false
         try {
             return owned(lifetime) {
-                use = connection.acquire(resources, session, owner, request, purpose)
+                use = activeConnection().acquire(resources, session, owner, request, purpose)
                 session.attachBusiness(owner, request, channel); attached = true // Topology reservation, not business Ready.
-                val opened = authenticated.lease.openChannel(owner, request, channel, purpose, direction, resources); underlying = opened
+                val opened = if (allowedProviders == null) authenticated.lease.openChannel(owner, request, channel, purpose, direction, resources)
+                    else authenticated.lease.openChannel(owner, request, channel, purpose, direction, allowedProviders, resources); underlying = opened
                 if (opened.ownerId != request.id || opened.generation != request.generation || opened.channelId != channel || opened.sessionId != authenticated.binding.sessionId) {
                     underlying = null // Identity mismatch grants NO authority to release that foreign handle.
                     quarantine("Protocol returned a foreign Channel binding"); error("Protocol returned a foreign business Channel")

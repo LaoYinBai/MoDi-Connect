@@ -54,9 +54,10 @@ internal sealed class ProtocolHostDriver(
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            bool skipMaintenance = false;
             for (int step = 0; step < budget; step++)
             {
-                if (_pending is null && !_stopping)
+                if (_pending is null && !_stopping && !skipMaintenance)
                 {
                     _pending = beforePoll?.Invoke();
                     _pendingMaintenance = _pending is not null;
@@ -100,7 +101,16 @@ internal sealed class ProtocolHostDriver(
                     ClearPending();
                     throw;
                 }
-                if (status == 5) return true;
+                if (status == 5)
+                {
+                    if (_pendingMaintenance)
+                    {
+                        ClearPending();
+                        skipMaintenance = true;
+                        continue;
+                    }
+                    return true;
+                }
                 ClearPending();
                 if (status != 0) throw new IOException($"Native host receipt rejected: status {status}");
                 receipt.Accepted?.Invoke();

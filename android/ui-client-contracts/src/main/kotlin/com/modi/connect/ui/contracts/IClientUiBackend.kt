@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
  * native capture authorization, concrete link manager or protocol implementation is granted to a UI. */
 interface IClientUiBackend {
     val connections: com.modi.connect.core.peers.IPeerConnectionCommands? get() = null
+    val pairingAdmission: com.modi.connect.core.peers.IPairingAdmissionCommands? get() = null
     val businessInstances: com.modi.connect.core.plugins.IBusinessInstanceCommands? get() = null
     val pluginImports: com.modi.connect.core.plugins.IPluginImportCommands? get() = null
     val pluginCommands: com.modi.connect.core.plugins.IPluginManagementCommands? get() = null

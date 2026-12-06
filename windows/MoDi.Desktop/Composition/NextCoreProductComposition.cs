@@ -37,8 +37,10 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
     internal MoDi.Sessions.BusinessChannelServicesPlugin BusinessChannels { get; }
     internal MoDi.Plugins.Audio.Windows.WindowsAudioServicesPlugin AudioPlatform { get; }
     internal ProductBusinessPlugin AudioClient { get; }
+    internal ProductProtocolAdmissionAuthority? AdmissionAuthority { get; }
     internal IBusinessInstanceCommands BusinessInstances { get; }
     internal MoDi.App.Contracts.Peers.IPeerConnectionCommands PeerConnections { get; }
+    internal MoDi.App.Contracts.Peers.IPairingAdmissionCommands PairingAdmission { get; }
     internal TrustDomainService Trust { get; }
     internal TrustCorePlugin TrustControl { get; }
     internal MoDi.App.Contracts.Trust.ITrustDomainDirectory TrustDirectory { get; }
@@ -57,21 +59,32 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
         State = state; LocalPeer = PeerId.Parse(state.GetSnapshot().LocalPeer);
         Peers = new PeerDirectory(memory: new StatePeerMemoryStore(state));
         Sessions = new(LocalPeer); Connections = new(Sessions);
-        var protocol = identity is null ? new ApprovedProtocolPlugin() :
-            new ApprovedProtocolPlugin(LocalPeer, new ProductProtocolAdmissionAuthority(state, identity),
-                () => checked((ulong)Platform.Runtime.WindowsProtocolClock.NowUs()));
+        AdmissionAuthority = identity is null ? null :
+            new ProductProtocolAdmissionAuthority(
+                state,
+                identity,
+                Platform.Runtime.WindowsProtocolClock.NowUs,
+                () => DateTimeOffset.UtcNow,
+                Platform.Storage.WindowsIdentityProtection.Protect,
+                Platform.Storage.WindowsIdentityProtection.Unprotect);
+        var protocol = AdmissionAuthority is null ? new ApprovedProtocolPlugin() :
+            new ApprovedProtocolPlugin(LocalPeer, AdmissionAuthority,
+                () => checked((ulong)Platform.Runtime.WindowsProtocolClock.NowUs()),
+                transportProviders: () => Transports.GetProviders());
         Protocol = protocol;
         Transports = new(IsCurrentPlugin);
         SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync, AttachCompanionSessionAsync);
         ConnectionControl = new(Peers, Transports, Connections, SessionControl, protocol, IsCurrentPlugin, Peers.ConfirmInvitationTarget);
         Discovery = new(Peers, Transports.GetDiscoveryProviders, Transports.DiscoverAsync);
-        BusinessChannels = new(IsCurrentPlugin, AuthorizeBusinessChannel);
+        BusinessChannels = new(IsCurrentPlugin, AuthorizeBusinessChannel, () => Transports.GetProviders());
         AudioRoot = new();
         AudioPlatform = new();
         AudioClient = new(CurrentHost, BusinessChannels, MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id);
         var businessInstances = new BusinessInstancesPlugin(CurrentHost, SessionControl, BusinessChannels, id => id == MoDi.Plugins.Audio.Business.AudioReceiverPlugin.Declaration.Id);
         BusinessInstances = businessInstances;
-        var peerConnections = new PeerConnectionsPlugin(() => this); PeerConnections = peerConnections;
+        var peerConnections = new PeerConnectionsPlugin(() => this);
+        PeerConnections = peerConnections;
+        PairingAdmission = peerConnections.CreateBorrowedPairingAdmission();
         Func<byte[], byte[]>? derivePublicKey = null;
         Func<byte[], ReadOnlyMemory<byte>, byte[]>? signWithSeed = null;
         if (ApprovedProtocolPlugin.IsIntegrationBuild)

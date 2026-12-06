@@ -21,6 +21,16 @@ interface IProtocolAdmissionUsage : IHostControl {
 interface IProtocolInvitationAdmissionUsage : IProtocolAdmissionUsage {
     fun getInvitationPresentation(): String?
 }
+/** Explicit SAS pairing mode selected by the local owner for this provisional attempt only. */
+interface IProtocolSasAdmissionUsage : IProtocolAdmissionUsage {
+    fun getSasAuthorizationMode(): ProtocolAuthorizationMode?
+}
+/** Explicit PAKE prover parameters and borrowed secret for this provisional attempt only. */
+interface IProtocolPakeAdmissionUsage : IProtocolAdmissionUsage {
+    fun getPakeAuthorizationMode(): ProtocolAuthorizationMode?
+    fun getPakeParameters(): ByteArray?
+    fun usePakeSecret(operation: (ByteArray) -> Boolean): Boolean
+}
 /** Optional approved-binary native profile; never resolved as a public plugin service. */
 interface IProtocolAdmissionControl : IHostControl {
     suspend fun admit(binding: ProtocolAdmissionBinding, usage: IProtocolAdmissionUsage): IProtocolAdmissionLease

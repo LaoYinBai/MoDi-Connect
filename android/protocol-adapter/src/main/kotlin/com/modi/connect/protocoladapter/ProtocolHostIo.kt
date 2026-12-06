@@ -42,7 +42,7 @@ internal class ProtocolHostIo(
         }.array()
 
     fun addPath(usage: ByteArray, connection: UUID, descriptor: TransportProviderDescriptor,
-        endpoint: ByteArray, grant: ByteArray, grantVersion: Long): ByteArray {
+        endpoint: ByteArray, grant: ByteArray, grantVersion: Long, probeSeedBytes: Int = 0): ByteArray {
         val provider = descriptor.id.value.encodeToByteArray()
         val recordBytes = minOf(descriptor.maximumSendBytes, 65_575)
         require(usage.size == 16 && usage.any { it != 0.toByte() } && connection != UUID(0, 0) &&
@@ -54,7 +54,7 @@ internal class ProtocolHostIo(
         body.put(usage).putLong(generation).put(connectionBytes).putShort(provider.size.toShort()).put(provider)
             .put(if (descriptor.deliveryMode == TransportDeliveryMode.Message) 0 else 1)
             .putInt(recordBytes).put(3).putShort(endpoint.size.toShort()).put(endpoint)
-            .put(grant).putLong(grantVersion).putInt(0)
+            .put(grant).putLong(grantVersion).putInt(probeSeedBytes)
         return command(2, body.array().copyOf(body.position()))
     }
 

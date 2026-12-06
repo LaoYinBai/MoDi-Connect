@@ -27,19 +27,29 @@ internal class NativeAudioChannel(
         val purpose: String,
         val directions: Byte,
         val initialCredit: Long,
+        val proposedProviders: List<String>,
         val valid: Boolean,
     )
 
-    fun open(business: UUID, service: String, version: String, purpose: String, directions: Byte): ByteArray {
+    fun open(
+        business: UUID,
+        service: String,
+        version: String,
+        purpose: String,
+        directions: Byte,
+        providers: List<String>? = null,
+    ): ByteArray {
         require(business != UUID(0, 0) && directions.toInt() in 1..3) { "Invalid outgoing Channel parameters" }
         val fields = listOf(encodeIdentifier(service), encodeIdentifier(version), encodeIdentifier(purpose))
+        val encodedProviders = encodeProviders(providers ?: listOf(provider))
         val receiveCredit = if ((directions.toInt() and receiveMask.toInt()) != 0) RECEIVE_CREDIT else 0L
-        return command(12, 16 + fields.sumOf { 2 + it.size } + 2 + 4 + 4 + 8 + 1 + 2 +
-            providerId.size + 16 + 8 + 2) {
+        return command(12, 16 + fields.sumOf { 2 + it.size } + 2 + 4 + 4 + 8 + 1 +
+            encodedProviders.sumOf { 2 + it.size } + 16 + 8 + 2) {
             putId(business)
             fields.forEach { putField(it) }
             put(directions).put(1).putInt(MAXIMUM_MESSAGE).putInt(0).putLong(receiveCredit)
-            put(1).putField(providerId)
+            put(encodedProviders.size.toByte())
+            encodedProviders.forEach { putField(it) }
             putId(UUID.randomUUID()).putLong(1).putShort(0)
         }
     }
@@ -50,7 +60,7 @@ internal class NativeAudioChannel(
         return command(4, 28 + payload.size) { putInt(alias).putId(business).putInt(0).putInt(payload.size).put(payload) }
     }
 
-    fun readProposal(output: ByteArray): Proposal {
+    fun readProposal(output: ByteArray, isProviderAllowed: (String) -> Boolean = { it == provider }): Proposal {
         val body = read(5, output)
         if (body.remaining() < 42) throw IOException("Truncated incoming Channel proposal")
         val request = body.long
@@ -71,10 +81,15 @@ internal class NativeAudioChannel(
         val ttl = body.int
         val initialCredit = body.long
         val providersCount = body.get().toInt() and 0xff
-        var matchesProvider = false
+        val proposed = ArrayList<String>(providersCount)
+        val seen = HashSet<String>()
+        var uniqueProviders = providersCount in 1..16
         repeat(providersCount) {
-            if (readIdentifier(body) == provider) matchesProvider = true
+            val entry = readIdentifier(body)
+            proposed.add(entry)
+            if (!seen.add(entry)) uniqueProviders = false
         }
+        val matchesProvider = uniqueProviders && proposed.any(isProviderAllowed)
         if (body.remaining() < 2) throw IOException("Truncated incoming Channel properties")
         val properties = body.short.toInt() and 0xffff
         if (properties != body.remaining()) throw IOException("Invalid incoming Channel properties")
@@ -85,10 +100,15 @@ internal class NativeAudioChannel(
         else initialCredit == 0L
         val valid = dirInt in 1..3 && delivery == 1 && maximum == MAXIMUM_MESSAGE &&
             ttl == 0 && validCredit && matchesProvider && properties == 0
-        return Proposal(request, alias, open, service, version, purpose, directions, initialCredit, valid)
+        return Proposal(request, alias, open, service, version, purpose, directions, initialCredit, proposed, valid)
     }
 
-    fun decide(proposal: Proposal, business: UUID?, acceptedDirections: Byte = 0): ByteArray {
+    fun decide(
+        proposal: Proposal,
+        business: UUID?,
+        acceptedDirections: Byte = 0,
+        acceptedProviders: List<String>? = null,
+    ): ByteArray {
         if (business == null) {
             return command(5, 89) {
                 putLong(proposal.request).putInt(proposal.alias).put(proposal.openId)
@@ -100,6 +120,11 @@ internal class NativeAudioChannel(
             ((proposal.directions.toInt() and dirInt) == dirInt)) {
             "Invalid Channel decision owner or directions"
         }
+        val selected = acceptedProviders ?: if (provider in proposal.proposedProviders) listOf(provider) else emptyList()
+        val encodedAccepted = encodeProviders(selected)
+        check(selected.all { it in proposal.proposedProviders }) {
+            "Accepted Channel providers must be a subset of proposed providers"
+        }
         val acceptsReceive = (dirInt and receiveMask.toInt()) != 0
         val acceptsSend = (dirInt and sendMask.toInt()) != 0
         val localCredit = if (acceptsReceive) RECEIVE_CREDIT else 0L
@@ -107,10 +132,11 @@ internal class NativeAudioChannel(
         val credit0 = if (receiveDirection == 0) localCredit else remoteCredit
         val credit1 = if (receiveDirection == 1) localCredit else remoteCredit
 
-        return command(5, 28 + 16 + 1 + 16 + 8 + 1 + 1 + 2 + providerId.size + 16 + 2) {
+        return command(5, 28 + 16 + 1 + 16 + 8 + 1 + 1 + encodedAccepted.sumOf { 2 + it.size } + 16 + 2) {
             putLong(proposal.request).putInt(proposal.alias).put(proposal.openId)
             putId(business).put(1).putId(UUID.randomUUID()).putLong(1).put(acceptedDirections)
-            put(1).putField(providerId)
+            put(encodedAccepted.size.toByte())
+            encodedAccepted.forEach { putField(it) }
             putLong(credit0).putLong(credit1).putShort(0)
         }
     }
@@ -172,6 +198,15 @@ internal class NativeAudioChannel(
         require(value.isNotEmpty() && value.none(Char::isISOControl)) { "Invalid Channel identifier" }
         return value.encodeToByteArray(throwOnInvalidSequence = true).also {
             require(it.size in 1..128) { "Invalid Channel identifier length" }
+        }
+    }
+
+    private fun encodeProviders(providers: List<String>): List<ByteArray> {
+        require(providers.size in 1..16) { "Channel requires 1 to 16 unique providers" }
+        val seen = HashSet<String>()
+        return providers.map { item ->
+            require(seen.add(item)) { "Duplicate Channel provider" }
+            encodeIdentifier(item)
         }
     }
 

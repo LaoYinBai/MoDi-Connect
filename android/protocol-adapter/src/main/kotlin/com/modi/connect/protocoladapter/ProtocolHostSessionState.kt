@@ -41,6 +41,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
     private var peerCapabilityRevision = 0L
     private var peerCatalog = emptyList<ProvidedService>()
     private val paths = mutableMapOf<Int, ByteArray>()
+    private val knownPathNonces = mutableMapOf<Int, ByteArray>()
     private val states = MutableStateFlow(ProtocolSessionPhase.Authenticating)
     val phases: StateFlow<ProtocolSessionPhase> = states.asStateFlow()
 
@@ -83,6 +84,29 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
 
     @Synchronized
     fun authorizationMode(): ProtocolAuthorizationMode? = mode.takeIf { phase == ProtocolSessionPhase.Authenticated }
+
+    @Synchronized
+    fun temporaryDeadlineMonotonicUs(): Long? =
+        if (phase == ProtocolSessionPhase.Authenticated && mode == ProtocolAuthorizationMode.Temporary) temporaryDeadline?.invoke()
+        else null
+
+    data class ActivePathScope(val alias: Int, val usageId: ByteArray, val generation: Long)
+
+    @Synchronized
+    fun tryGetPathBindingNonce(alias: Int): ByteArray? =
+        paths[alias]?.copyOfRange(0, 16) ?: knownPathNonces[alias]?.copyOf()
+
+    @Synchronized
+    fun getActivePathScopes(): List<ActivePathScope> {
+        if (phase != ProtocolSessionPhase.Authenticated || paths.isEmpty()) return emptyList()
+        return paths.entries.sortedBy { it.key }.map { (alias, scope) ->
+            ActivePathScope(
+                alias = alias,
+                usageId = scope.copyOfRange(16, 32),
+                generation = ByteBuffer.wrap(scope, 32, 8).order(ByteOrder.LITTLE_ENDIAN).long,
+            )
+        }
+    }
 
     @Synchronized
     fun trackAcceptedRecovery(mode: Int, cycle: ByteArray, submittedAt: Long, complete: (Long, Long) -> Unit) {
@@ -202,10 +226,14 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
                 ) throw IOException("Invalid native Session phase")
                 if (value == 7 && nativePhase != 7) {
                     paths.clear()
+                    knownPathNonces.clear()
                     recovering = true
                 }
                 nativePhase = value
-                if (value >= 8) paths.clear()
+                if (value >= 8) {
+                    paths.clear()
+                    knownPathNonces.clear()
+                }
             }
             10 -> {
                 if (output.size != 44) throw IOException("Invalid native failure")
@@ -214,6 +242,7 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
                 ) {
                     nativePhase = 11
                     paths.clear()
+                    knownPathNonces.clear()
                 }
             }
             16 -> {
@@ -226,6 +255,11 @@ internal class ProtocolHostSessionState(instance: ByteArray) {
                     (0 until 16).all { scope[it] == 0.toByte() } ||
                     (16 until 32).all { scope[it] == 0.toByte() }
                 ) throw IOException("Invalid native Path scope")
+                if (state in 1..4 && !withdrawn && nativePhase < 8 && knownPathNonces.size < 256) {
+                    knownPathNonces[alias] = scope.copyOfRange(0, 16)
+                } else if (state == 5) {
+                    knownPathNonces.remove(alias)
+                }
                 val current = paths[alias]
                 if (state == 4 && !withdrawn && nativePhase < 8) {
                     if (current == null) {

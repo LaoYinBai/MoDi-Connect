@@ -15,7 +15,7 @@ dotnet pack windows/MoDi.App.Contracts/MoDi.App.Contracts.csproj -c Release -o .
 ./android/gradlew.bat --project-dir ./android :core-contracts:publishPluginSdkPublicationToCandidateRepository
 ```
 
-SDK API/package 独立于 App Version/Build（当前版本轴：应用 `version.json` 为 `1.0.8` / Build `26`；公开插件 SDK `plugin-api.props` 为 `0.1.28` / ABI `1`；默认发行协议为 `0.1.1`，本地隔离候选协议为 `0.2.0-alpha.1` / wire `2.0` / API `1` / ABI `1`）。Windows 包 `MoDi.Plugin.Sdk` 保持程序集身份 `MoDi.App.Contracts`（`1.0.0.0`），既有 `0.1.26` / `0.1.27` ABI `1` 编译产物无需重编即可装载；
+SDK API/package 独立于 App Version/Build（当前版本轴：应用 `version.json` 为 `1.0.8` / Build `26`；公开插件 SDK `plugin-api.props` 为 `0.1.29` / ABI `1`；默认发行协议为 `0.1.1`，本地隔离候选协议为 `0.2.0-alpha.1` / wire `2.0` / API `1` / ABI `1`）。Windows 包 `MoDi.Plugin.Sdk` 保持程序集身份 `MoDi.App.Contracts`（`1.0.0.0`），既有 `0.1.26` / `0.1.27` / `0.1.28` ABI `1` 编译产物无需重编即可装载；
 Android 包 `com.modi.connect:modi-plugin-sdk`。不要将宿主 SDK DLL/JAR 或 Kotlin/协程运行时重复塞进插件。
 许可证沿用源码仓库 LICENSE，SDK 包内有副本；候选不是对任意框架/原生库/资源包兼容性的承诺。
 
@@ -94,7 +94,7 @@ entry type、API范围和声明的服务依赖；StopFailed 不得继续 Start �
 
 - 本地业务可以不联网、不创建假的 Peer；每个实例通过自己的 `IResourceScope` 管理工作，Stop 等实际完成，只释放自己的资源。
 - 受控服务接口受 lease/owner 检查：Windows 支持同步方法、`Task`/`Task<T>`、`ValueTask`/`ValueTask<T>` 与冷流 `IAsyncEnumerable<T>`；Kotlin 支持同步方法、`suspend` 方法与冷流 `Flow<T>`（详见 `PluginSdk.README.md` §"Scoped asynchronous services"）。宿主拒绝无法受守卫的嵌套异步流、原始 `Job`/`Deferred` 或夹带宿主作用域的签名；插件内部后台工作仍使用自身 `IResourceScope`。
-- `peer` 样例通过 `channel.factory`（`IChannelFactory`）在已认证并完成能力协商的 `0.2.0` Session 上打开 `sample/primary`（`Duplex`）交换有界消息与通道属性并安全停止；在缺少已认证 `0.2.0` Session 或通道绑定时 **Start 必定明确失败**（`peerProtocolBlocked=true`），绝不私自连接、配对或增加应用私有报文封装。
+- `peer` 样例通过 `channel.factory`（`IChannelFactory`，含可选 `allowedProviders` 受限链路策略）在已认证并完成能力协商的 `0.2.0` Session 上打开 `sample/primary`（`Duplex`）交换有界消息与通道属性并安全停止；在缺少已认证 `0.2.0` Session 或通道绑定时 **Start 必定明确失败**（`peerProtocolBlocked=true`），绝不私自连接、配对或增加应用私有报文封装。
 - 第三方开放安装不等于无需准入；所有插件保持独立安装/数据/资源/生命周期。元数据审查不是杀毒完整扫描；ALC/Dex 不是恶意代码安全沙箱。
 - Windows .NET10 托管与 Android API31 ART 是已有候选证据；其他版本/ABI/混淆/原生资源组合未验就不承诺。
 - 稳定公共 API、实际公开获取与零背景使用者验收还需后续正式门禁；本文不会把本地离线演练宣传为社区已可下载。

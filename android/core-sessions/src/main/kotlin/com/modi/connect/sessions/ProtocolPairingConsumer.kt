@@ -50,15 +50,16 @@ internal class ProtocolPairingConsumer(private val protocol: IProtocolControl, p
             work.awaitCompletion(); currentCoroutineContext().ensureActive(); require(caller, preview = true); failure?.let { throw it }
             val target = checkNotNull(result); validateExpiry(target.expiresAt); validateEndpoints(target.endpoints)
             require(PeerId.tryParse(target.expectedPeer.value) != null)
-            return ProtocolInvitationTarget(target.expectedPeer, target.endpoints, target.expiresAt)
+            return ProtocolInvitationTarget(target.expectedPeer, target.endpoints, target.expiresAt, target.authorizationMode)
         } finally { withContext(NonCancellable) { call.release() } }
     }
-    suspend fun create(caller: PluginInstanceId, localPeer: PeerId, endpoints: List<ProtocolInvitationEndpoint>): OwnedInvitation {
+    suspend fun create(caller: PluginInstanceId, localPeer: PeerId, endpoints: List<ProtocolInvitationEndpoint>,
+        mode: ProtocolAuthorizationMode = ProtocolAuthorizationMode.LongTerm): OwnedInvitation {
         val pairing = require(caller); validateEndpoints(endpoints); require(PeerId.tryParse(localPeer.value) != null)
         val call = resources.createChild(); var result: ProtocolInvitationDocument? = null; var failure: Throwable? = null
         try {
             val work = call.resources.launch {
-                try { result = pairing.createInvitation(localPeer, endpoints.toList(), Instant.now().plusSeconds(120), call.resources) }
+                try { result = pairing.createInvitation(localPeer, endpoints.toList(), Instant.now().plusSeconds(120), mode, call.resources) }
                 catch (error: Throwable) { failure = error }
             }
             work.awaitCompletion(); currentCoroutineContext().ensureActive(); require(caller); failure?.let { throw it }

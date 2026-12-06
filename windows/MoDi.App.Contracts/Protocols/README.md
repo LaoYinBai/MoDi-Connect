@@ -56,7 +56,7 @@ authenticated identity or adds an application-private header/envelope to fake mu
 
 Current tests prove rejection, target/generation/owner checks, bootstrap and failure ownership. They
 do not prove a new wire handshake, cryptography, cross-device channels, ART/R8 or real streaming.
-The native pairing/invitation consumer, confirmed-target/listener dispatcher, and session/channel broker now use these profiles inside `NextCoreProductComposition`; SAS/PAKE UI entry commands and default-build `0.2.0` promotion remain behind explicit capability and approval gates.
+The native pairing/invitation consumer, confirmed-target/listener dispatcher, three-entry pairing commands (`IPairingAdmissionCommands` for QR, SAS, PAKE and active `DisconnectSessionAsync`/`disconnectSession` in `LongTerm` and fixed-24h `Temporary` modes), per-Channel `allowedProviders` transport-subset policies (`IChannelFactory`), multi-path candidate attachment (`IProtocolSessionMultiPathControl` and `ProtocolSessionSnapshot.ActivePaths`), and session/channel broker use these profiles inside `NextCoreProductComposition`; default-build `0.2.0` promotion remains behind explicit capability and owner approval gates.
 
 ### Native authentication consumer
 
@@ -202,3 +202,21 @@ Initial publication is cancellable and joined by Session close. Later publicatio
 - `ProtocolSessionPhase.Recovering` distinguishes in-progress Session recovery from `Authenticated`,
   `Closing`, `Closed`, `Revoked` and `Failed` without claiming active channel readiness or revoking
   independent Sessions sharing a physical transport.
+
+## SAS/PAKE admission usages, fixed 24-hour temporary deadline and multi-path session control (candidate SDK 0.1.29)
+
+- `IProtocolSasAdmissionUsage` and `IProtocolPakeAdmissionUsage` (defined in
+  [C#](IProtocolAdmissionControl.cs) and
+  [Kotlin](../../../android/core-contracts/src/main/kotlin/com/modi/connect/core/protocols/IProtocolAdmissionControl.kt))
+  supply provisional SAS mode (`entry = 2`) and redacted PAKE prover parameters/secret (`entry = 3`)
+  only during `IProtocolAdmissionControl.AdmitAsync` / `admit`, clearing secret access before `BindSession`.
+  `ProtocolInvitationTarget.AuthorizationMode` surfaces previewed QR mode (`LongTerm` vs `Temporary`).
+- `IProtocolAuthorizationStatus.GetTemporaryDeadlineMonotonicUs` / `getTemporaryDeadlineMonotonicUs`
+  reports the fixed 24-hour monotonic deadline stamped on the first verified `Temporary` reconnect
+  (`null` on the initial continuous `Temporary` session before any verified reconnect).
+- `IProtocolSessionMultiPathControl` (`AttachPathAsync` / `attachPath`, `DetachPathAsync` / `detachPath`,
+  `RequestRekeyAsync` / `requestRekey`) attaches additional owner-bound, single-reader `IProtocolConnectionUsage`
+  paths (`MaximumSendBytes >= 296`) to an authenticated `0.2.0` Session and projects native-verified
+  schedulable paths onto `ProtocolSessionSnapshot.ActivePaths` (`ProtocolVerifiedPathSnapshot`). Dropping
+  one physical path while another verified path remains active revokes only the lost path (`RevokePath`)
+  and preserves continuous Session and Channel readiness without consuming full-Session recovery budgets.

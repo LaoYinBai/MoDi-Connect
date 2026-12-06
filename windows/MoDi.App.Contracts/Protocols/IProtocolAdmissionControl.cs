@@ -26,6 +26,20 @@ public interface IProtocolInvitationAdmissionUsage : IProtocolAdmissionUsage
     string? GetInvitationPresentation();
 }
 
+/// <summary>Explicit SAS pairing mode selected by the local owner for this provisional attempt only.</summary>
+public interface IProtocolSasAdmissionUsage : IProtocolAdmissionUsage
+{
+    ProtocolAuthorizationMode? GetSasAuthorizationMode();
+}
+
+/// <summary>Explicit PAKE prover parameters and borrowed secret for this provisional attempt only.</summary>
+public interface IProtocolPakeAdmissionUsage : IProtocolAdmissionUsage
+{
+    ProtocolAuthorizationMode? GetPakeAuthorizationMode();
+    ReadOnlyMemory<byte> GetPakeParameters();
+    bool UsePakeSecret(Func<ReadOnlySpan<byte>, bool> operation);
+}
+
 /// <summary>Optional approved-binary native profile, not exposed through plugin service resolution.
 /// Admit returns only authenticated identity evidence for this exact attempt, not a peer claim or discovery result.</summary>
 public interface IProtocolAdmissionControl : IHostControl

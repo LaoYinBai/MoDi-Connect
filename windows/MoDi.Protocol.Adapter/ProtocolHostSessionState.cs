@@ -15,6 +15,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
         throw new ArgumentException("Invalid native owner", nameof(instance));
     private readonly object _gate = new();
     private readonly Dictionary<uint, byte[]> _paths = [];
+    private readonly Dictionary<uint, byte[]> _knownPathNonces = [];
     private byte[]? _authorization;
     private byte[]? _peerKeyPin;
     private ushort _peerKeyAlgorithm;
@@ -89,6 +90,49 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
     internal ProtocolAuthorizationMode? AuthorizationMode
     {
         get { lock (_gate) return Phase == ProtocolSessionPhase.Authenticated ? _mode : null; }
+    }
+
+    internal long? TemporaryDeadlineMonotonicUs
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return Phase == ProtocolSessionPhase.Authenticated &&
+                    _mode == ProtocolAuthorizationMode.Temporary &&
+                    _temporaryDeadline?.Invoke() is ulong deadline
+                        ? checked((long)deadline)
+                        : null;
+            }
+        }
+    }
+
+    internal int ActivePathCount
+    {
+        get { lock (_gate) return _paths.Count; }
+    }
+
+    internal byte[]? TryGetPathBindingNonce(uint alias)
+    {
+        lock (_gate)
+        {
+            if (_paths.TryGetValue(alias, out var scope)) return scope[..16].ToArray();
+            return _knownPathNonces.TryGetValue(alias, out var candidateNonce) ? candidateNonce.ToArray() : null;
+        }
+    }
+
+    internal IReadOnlyList<(uint Alias, byte[] UsageId, ulong Generation)> GetActivePathScopes()
+    {
+        lock (_gate)
+        {
+            if (Phase != ProtocolSessionPhase.Authenticated || _paths.Count == 0) return [];
+            return _paths.OrderBy(item => item.Key)
+                .Select(item => (
+                    Alias: item.Key,
+                    UsageId: item.Value[16..32].ToArray(),
+                    Generation: BinaryPrimitives.ReadUInt64LittleEndian(item.Value.AsSpan(32, 8))))
+                .ToArray();
+        }
     }
 
     internal void TrackAcceptedRecovery(byte mode, ReadOnlySpan<byte> cycle, ulong submittedAt,
@@ -253,10 +297,15 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                     if (value == 7 && _nativePhase != 7)
                     {
                         _paths.Clear();
+                        _knownPathNonces.Clear();
                         _recovering = true;
                     }
                     _nativePhase = value;
-                    if (value >= 8) _paths.Clear();
+                    if (value >= 8)
+                    {
+                        _paths.Clear();
+                        _knownPathNonces.Clear();
+                    }
                     break;
                 case 10 when output.Length == 44:
                     if (output[32] == 0 && BinaryPrimitives.ReadUInt64LittleEndian(output[33..]) == 0 &&
@@ -265,6 +314,7 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                     {
                         _nativePhase = 11;
                         _paths.Clear();
+                        _knownPathNonces.Clear();
                     }
                     break;
                 case 16 when output.Length == 77:
@@ -275,6 +325,10 @@ internal sealed class ProtocolHostSessionState(ReadOnlySpan<byte> instance)
                     if (alias == 0 || generation == 0 || state is < 1 or > 5 ||
                         scope[..16].IndexOfAnyExcept((byte)0) < 0 || scope.Slice(16, 16).IndexOfAnyExcept((byte)0) < 0)
                         throw new InvalidDataException("Invalid native Path scope");
+                    if (state is >= 1 and <= 4 && !_withdrawn && _nativePhase < 8 && _knownPathNonces.Count < 256)
+                        _knownPathNonces[alias] = scope[..16].ToArray();
+                    else if (state == 5)
+                        _knownPathNonces.Remove(alias);
                     _paths.TryGetValue(alias, out var current);
                     if (state == 4 && !_withdrawn && _nativePhase < 8)
                     {

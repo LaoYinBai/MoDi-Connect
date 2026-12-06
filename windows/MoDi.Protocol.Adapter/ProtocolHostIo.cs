@@ -45,7 +45,7 @@ internal sealed class ProtocolHostIo
     }
 
     internal byte[] AddPath(ReadOnlySpan<byte> usage, Guid connection, TransportProviderDescriptor descriptor,
-        ReadOnlySpan<byte> endpoint, ReadOnlySpan<byte> grant, ulong grantVersion)
+        ReadOnlySpan<byte> endpoint, ReadOnlySpan<byte> grant, ulong grantVersion, uint probeSeedBytes = 0)
     {
         var provider = Encoding.UTF8.GetBytes(descriptor.Id.Value);
         int recordBytes = Math.Min(descriptor.MaximumSendBytes, 65_575);
@@ -67,7 +67,7 @@ internal sealed class ProtocolHostIo
         writer.Write(endpoint);
         writer.Write(grant);
         writer.Write(grantVersion);
-        writer.Write(0u);
+        writer.Write(probeSeedBytes);
         return Command(2, buffer.ToArray());
     }
 

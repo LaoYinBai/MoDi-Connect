@@ -12,10 +12,25 @@ import java.util.Collections
 data class ProtocolSessionBinding(val localPeer: PeerId, val expectedPeer: PeerId, val sessionId: SessionId,
     val connectionId: ConnectionId, val connectionGeneration: ExecutionGeneration)
 enum class ProtocolSessionPhase { Authenticating, Authenticated, Closing, Closed, Revoked, Failed, Recovering }
-class ProtocolSessionSnapshot(val binding: ProtocolSessionBinding, val phase: ProtocolSessionPhase,
-    peerCapabilities: List<ProvidedService>, val failure: PluginFailure? = null) {
+
+data class ProtocolVerifiedPathSnapshot(
+    val pathAlias: Int,
+    val connectionId: ConnectionId,
+    val providerId: TransportProviderId,
+    val connectionGeneration: ExecutionGeneration,
+)
+
+class ProtocolSessionSnapshot @JvmOverloads constructor(
+    val binding: ProtocolSessionBinding,
+    val phase: ProtocolSessionPhase,
+    peerCapabilities: List<ProvidedService>,
+    val failure: PluginFailure? = null,
+    activePaths: List<ProtocolVerifiedPathSnapshot> = emptyList(),
+) {
     val peerCapabilities: List<ProvidedService> = Collections.unmodifiableList(ArrayList(peerCapabilities))
+    val activePaths: List<ProtocolVerifiedPathSnapshot> = Collections.unmodifiableList(ArrayList(activePaths))
 }
+
 class ProtocolAvailability(val artifactVersion: String, val sourceCommit: String, val vectorSha256: String,
     supportedFeatures: List<ProvidedService>, val failure: PluginFailure? = null) {
     val supportedFeatures: List<ProvidedService> = Collections.unmodifiableList(ArrayList(supportedFeatures))
@@ -27,6 +42,15 @@ enum class ProtocolAuthorizationMode { LongTerm, Temporary }
 /** Host-only view of the current admission on this exact Session binding. */
 interface IProtocolAuthorizationStatus : IHostControl {
     fun getCurrentAuthorizationMode(binding: ProtocolSessionBinding): ProtocolAuthorizationMode?
+    fun getTemporaryDeadlineMonotonicUs(binding: ProtocolSessionBinding): Long? = null
+}
+
+/** Host-only multi-path control for attaching and revoking verified candidate paths on an authenticated Session. */
+interface IProtocolSessionMultiPathControl : IHostControl {
+    val binding: ProtocolSessionBinding
+    suspend fun attachPath(usage: IProtocolConnectionUsage): ProtocolVerifiedPathSnapshot
+    suspend fun detachPath(connectionId: ConnectionId): Boolean
+    suspend fun requestRekey()
 }
 
 /** Own byte usage only; release cannot close a physical connection still used by others. */
@@ -52,6 +76,15 @@ interface IProtocolSessionLease : IHostControl {
     fun watch(): Flow<ProtocolSessionSnapshot>
     suspend fun openChannel(owner: PluginInstanceId, request: BusinessInstanceRequest, channel: ChannelId,
         purpose: CapabilityId, direction: ChannelFlowDirection, resources: IResourceScope): IChannelLease
+    suspend fun openChannel(
+        owner: PluginInstanceId,
+        request: BusinessInstanceRequest,
+        channel: ChannelId,
+        purpose: CapabilityId,
+        direction: ChannelFlowDirection,
+        allowedProviders: List<TransportProviderId>,
+        resources: IResourceScope,
+    ): IChannelLease = throw ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_CHANNEL_PROVIDER_POLICY")
     suspend fun close()
 }
 class ProtocolCapabilityUnavailableException(val code: String) : IllegalStateException("Protocol capability unavailable: $code")

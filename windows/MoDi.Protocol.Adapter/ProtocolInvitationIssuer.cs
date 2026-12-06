@@ -10,20 +10,21 @@ namespace MoDi.Protocol.Adapter;
 internal sealed class ProtocolInvitationIssuer(
     PeerId peer, Func<byte[]> readPublicKey, Func<DateTimeOffset> clock)
 {
-    private sealed record Entry(byte[] Carrier, long Expiry);
+    private sealed record Entry(byte[] Carrier, long Expiry, byte Mode);
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
     internal ProtocolInvitationDocument Issue(IReadOnlyList<ProtocolInvitationEndpoint> endpoints,
-        DateTimeOffset expires, IResourceScope scope)
+        DateTimeOffset expires, IResourceScope scope, ProtocolAuthorizationMode mode = ProtocolAuthorizationMode.LongTerm)
     {
         long now = clock().ToUnixTimeSeconds(), expiry = expires.ToUnixTimeSeconds();
         if (expiry <= now || expiry - now > 600) throw new ArgumentOutOfRangeException(nameof(expires));
+        byte modeByte = mode == ProtocolAuthorizationMode.Temporary ? (byte)2 : (byte)1;
         byte[] id = Guid.NewGuid().ToByteArray(bigEndian: true);
         byte[] secret = RandomNumberGenerator.GetBytes(32);
         string key = Convert.ToHexStringLower(id);
         byte[] carrier;
-        try { carrier = ProtocolInvitationCarrier.Encode(peer, readPublicKey(), id, secret, expiry, endpoints); }
+        try { carrier = ProtocolInvitationCarrier.Encode(peer, readPublicKey(), id, secret, expiry, endpoints, modeByte); }
         finally { CryptographicOperations.ZeroMemory(secret); }
 
         lock (_gate)
@@ -39,7 +40,7 @@ internal sealed class ProtocolInvitationIssuer(
                     finally { Revoke(key); }
                 });
                 var presentation = ProtocolInvitationCarrier.Present(carrier);
-                _entries.Add(key, new(carrier, expiry));
+                _entries.Add(key, new(carrier, expiry, modeByte));
                 return new(presentation, DateTimeOffset.FromUnixTimeSeconds(expiry));
             }
             catch
@@ -50,13 +51,14 @@ internal sealed class ProtocolInvitationIssuer(
         }
     }
 
-    internal byte[]? BorrowMaterial(string registration)
+    internal byte[]? BorrowMaterial(string registration, byte? expectedMode = null)
     {
         lock (_gate)
         {
             long now = clock().ToUnixTimeSeconds();
             Prune(now);
-            if (!_entries.TryGetValue(registration, out var entry)) return null;
+            if (!_entries.TryGetValue(registration, out var entry) ||
+                (expectedMode is { } mode && entry.Mode != mode)) return null;
             byte[] material = new byte[sizeof(long) + entry.Carrier.Length];
             BinaryPrimitives.WriteInt64LittleEndian(material, now);
             entry.Carrier.CopyTo(material, sizeof(long));

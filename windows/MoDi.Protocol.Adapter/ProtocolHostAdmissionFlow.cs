@@ -5,7 +5,8 @@ internal sealed class ProtocolHostAdmissionFlow(
     ProtocolHostAdmission admission,
     ProtocolHostSessionState state,
     Func<ProtocolHostAdmission.Request, ProtocolHostGrant?> evaluate,
-    Func<ProtocolHostAdmission.Request, Action?> stage)
+    Func<ProtocolHostAdmission.Request, Action?> stage,
+    Func<ProtocolHostAdmission.Request, Action?>? stageTemporary = null)
 {
     private (ProtocolHostAdmission.Request Request, ProtocolHostGrant Grant)? _evaluated;
 
@@ -30,6 +31,11 @@ internal sealed class ProtocolHostAdmissionFlow(
         if (request.Mode == 1)
         {
             confirm = stage(request);
+            if (confirm is null) return new(admission.Decline(request, 4));
+        }
+        else if (request.Mode == 2 && stageTemporary is not null)
+        {
+            confirm = stageTemporary(request);
             if (confirm is null) return new(admission.Decline(request, 4));
         }
         return new(admission.Approve(request, prepared, now), () => state.AcceptHostCommit(request, confirm));

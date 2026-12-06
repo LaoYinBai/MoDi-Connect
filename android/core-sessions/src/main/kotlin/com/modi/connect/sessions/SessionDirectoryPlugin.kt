@@ -31,14 +31,29 @@ class SessionDirectoryPlugin(private val sessions: SessionRegistry, private val 
     suspend fun admitConnection(wire: com.modi.connect.core.transports.ITransportConnection, expectedPeer: PeerId?, generation: ExecutionGeneration, incoming: Boolean): ProtocolSessionOwner =
         admitConnection(localPeer, protocol, connections, lifecycle, wire, expectedPeer, generation, incoming)
 
-    internal suspend fun admitConnection(wire: com.modi.connect.core.transports.ITransportConnection, expectedPeer: PeerId?,
-        generation: ExecutionGeneration, incoming: Boolean, invitationPresentation: String?): ProtocolSessionOwner =
-        admitConnection(localPeer, protocol, connections, lifecycle, wire, expectedPeer, generation, incoming, invitationPresentation)
+    internal suspend fun admitConnection(
+        wire: com.modi.connect.core.transports.ITransportConnection,
+        expectedPeer: PeerId?,
+        generation: ExecutionGeneration,
+        incoming: Boolean,
+        invitationPresentation: String?,
+        sasMode: ProtocolAuthorizationMode? = null,
+        pakeMode: ProtocolAuthorizationMode? = null,
+        pakeParameters: ByteArray? = null,
+        pakeSecret: com.modi.connect.core.peers.PakeSecretCode? = null,
+    ): ProtocolSessionOwner =
+        admitConnection(
+            localPeer, protocol, connections, lifecycle, wire, expectedPeer, generation, incoming,
+            invitationPresentation, sasMode, pakeMode, pakeParameters, pakeSecret,
+        )
     /** Native admitted-business broker only. IDs by themselves never grant authentication. */
     fun findAuthenticatedSession(id: com.modi.connect.core.connectivity.SessionId): ProtocolSessionOwner =
         (lifecycle ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).findAuthenticated(id)
+    fun getActiveSessionOwners(): List<ProtocolSessionOwner> = lifecycle?.getSessionOwners().orEmpty()
     suspend fun closeIdleSession(id: com.modi.connect.core.connectivity.SessionId): Boolean =
         (lifecycle ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).closeIdle(id)
+    suspend fun closeSession(id: com.modi.connect.core.connectivity.SessionId): Boolean =
+        (lifecycle ?: throw ServiceAccessException(PluginFailureCode.Unavailable)).closeSession(id)
     fun getProtocolSessions(): List<ProtocolSessionSnapshot> = lifecycle?.getSnapshots().orEmpty()
     suspend fun reapClosedSessions() { lifecycle?.reap() }
     override fun registerServices(publisher: IServicePublisher) {

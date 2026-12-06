@@ -9,8 +9,27 @@ namespace MoDi.App.Contracts.Protocols;
 public sealed record ProtocolSessionBinding(PeerId LocalPeer, PeerId ExpectedPeer, SessionId SessionId,
     ConnectionId ConnectionId, ExecutionGeneration ConnectionGeneration);
 public enum ProtocolSessionPhase { Authenticating, Authenticated, Closing, Closed, Revoked, Failed, Recovering }
+
+public sealed record ProtocolVerifiedPathSnapshot(
+    int PathAlias,
+    ConnectionId ConnectionId,
+    TransportProviderId ProviderId,
+    ExecutionGeneration ConnectionGeneration);
+
 public sealed record ProtocolSessionSnapshot(ProtocolSessionBinding Binding, ProtocolSessionPhase Phase,
-    IReadOnlyList<ProvidedService> PeerCapabilities, PluginFailure? Failure = null);
+    IReadOnlyList<ProvidedService> PeerCapabilities, PluginFailure? Failure = null)
+{
+    public IReadOnlyList<ProtocolVerifiedPathSnapshot> ActivePaths { get; init; } = [];
+
+    public ProtocolSessionSnapshot(ProtocolSessionBinding binding, ProtocolSessionPhase phase,
+        IReadOnlyList<ProvidedService> peerCapabilities, PluginFailure? failure,
+        IReadOnlyList<ProtocolVerifiedPathSnapshot> activePaths)
+        : this(binding, phase, peerCapabilities, failure)
+    {
+        ActivePaths = activePaths ?? [];
+    }
+}
+
 public sealed record ProtocolAvailability(string ArtifactVersion, string SourceCommit, string VectorSha256,
     IReadOnlyList<ProvidedService> SupportedFeatures, PluginFailure? Failure = null);
 public interface IProtocolStatus { ProtocolAvailability GetSnapshot(); }
@@ -21,6 +40,16 @@ public enum ProtocolAuthorizationMode { LongTerm, Temporary }
 public interface IProtocolAuthorizationStatus : IHostControl
 {
     ProtocolAuthorizationMode? GetCurrentAuthorizationMode(ProtocolSessionBinding binding);
+    long? GetTemporaryDeadlineMonotonicUs(ProtocolSessionBinding binding) => null;
+}
+
+/// <summary>Host-only multi-path control for attaching and revoking verified candidate paths on an authenticated Session.</summary>
+public interface IProtocolSessionMultiPathControl : IHostControl
+{
+    ProtocolSessionBinding Binding { get; }
+    Task<ProtocolVerifiedPathSnapshot> AttachPathAsync(IProtocolConnectionUsage usage, CancellationToken cancellationToken);
+    Task<bool> DetachPathAsync(ConnectionId connectionId, CancellationToken cancellationToken);
+    Task RequestRekeyAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>A caller-owned byte usage, not a physical connection. Release must affect only this usage;
@@ -52,6 +81,10 @@ public interface IProtocolSessionLease : IHostControl
     IAsyncEnumerable<ProtocolSessionSnapshot> WatchAsync(CancellationToken cancellationToken);
     Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
         CapabilityId purpose, ChannelFlowDirection direction, IResourceScope resources, CancellationToken cancellationToken);
+    Task<IChannelLease> OpenChannelAsync(PluginInstanceId owner, BusinessInstanceRequest request, ChannelId channel,
+        CapabilityId purpose, ChannelFlowDirection direction, IReadOnlyList<TransportProviderId> allowedProviders,
+        IResourceScope resources, CancellationToken cancellationToken = default) =>
+        Task.FromException<IChannelLease>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_CHANNEL_PROVIDER_POLICY"));
     Task CloseAsync(CancellationToken cancellationToken);
 }
 

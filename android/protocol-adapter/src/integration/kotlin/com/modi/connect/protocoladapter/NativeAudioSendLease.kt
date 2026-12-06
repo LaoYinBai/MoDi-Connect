@@ -33,6 +33,7 @@ internal class NativeAudioSendLease(
     val wireVersion: String,
     val wirePurpose: String,
     val wireDirections: Byte,
+    val allowedProviders: List<String>,
     val isCompanion: Boolean,
 ) : IChannelMessageLease {
     override val sessionId get() = session.binding.sessionId

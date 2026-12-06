@@ -61,11 +61,26 @@ internal class CoreSessionLifecycle(private val sessions: SessionRegistry, priva
         }
         return owner?.tryCloseIdle() ?: true
     }
+    suspend fun closeSession(id: com.modi.connect.core.connectivity.SessionId): Boolean {
+        currentCoroutineContext().ensureActive()
+        val entry = synchronized(gate) {
+            if (closing) throw ServiceAccessException(PluginFailureCode.Unavailable)
+            entries.values.singleOrNull { it.session?.getSnapshot()?.binding?.sessionId == id }
+        } ?: return false
+        closeEntry(entry).await()
+        return true
+    }
+    fun getSessionOwners(): List<ProtocolSessionOwner> = synchronized(gate) {
+        Collections.unmodifiableList(
+            entries.values.filter { it.session != null && it.failure == null && it.opened.isCompleted && !it.opened.isCancelled }
+                .map { it.session!! }
+        )
+    }
     fun getSnapshots(): List<ProtocolSessionSnapshot> {
         val snapshot = synchronized(gate) { entries.values.filter { it.session != null } }
         return Collections.unmodifiableList(snapshot.map { entry ->
             val state = entry.session!!.getSnapshot()
-            entry.failure?.let { ProtocolSessionSnapshot(state.binding, ProtocolSessionPhase.Failed, state.peerCapabilities, it) } ?: state
+            entry.failure?.let { ProtocolSessionSnapshot(state.binding, ProtocolSessionPhase.Failed, state.peerCapabilities, it, emptyList()) } ?: state
         })
     }
     suspend fun reap() {

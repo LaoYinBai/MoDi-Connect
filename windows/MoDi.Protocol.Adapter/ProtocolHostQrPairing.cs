@@ -7,7 +7,8 @@ namespace MoDi.Protocol.Adapter;
 internal sealed class ProtocolHostQrPairing(
     ProtocolHostIo io, string registration, PeerId? expectedPeer,
     Func<ProtocolHostPairingRequest, byte[]?> fetch,
-    Func<ProtocolHostPairingRequest, bool>? consume)
+    Func<ProtocolHostPairingRequest, bool>? consume,
+    byte expectedMode = 1)
 {
     private ProtocolHostPairingRequest? _fetched;
     private bool _consumed;
@@ -45,7 +46,7 @@ internal sealed class ProtocolHostQrPairing(
     }
 
     internal bool MatchesAdmission(ProtocolHostAdmission.Request request) =>
-        _fetched is { } prior && (consume is null || _consumed) && request.Entry == 1 && request.Mode == 1 &&
+        _fetched is { } prior && (consume is null || _consumed) && request.Entry == 1 && request.Mode == expectedMode &&
         prior.Peer.Value == Convert.ToHexStringLower(request.RemotePeer.Span) &&
         prior.BindingDigest == Convert.ToHexStringLower(request.BindingDigest.Span);
 }

@@ -19,22 +19,29 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
     private readonly PeerId? _localPeer;
     private readonly ProtocolInvitationIssuer? _invitationIssuer;
 
+    private readonly Func<DateTimeOffset> _wallClock = () => DateTimeOffset.UtcNow;
+
     public ApprovedProtocolPlugin() { }
 
-    public ApprovedProtocolPlugin(PeerId localPeer, Func<byte[]> readPublicKey)
+    public ApprovedProtocolPlugin(PeerId localPeer, Func<byte[]> readPublicKey, Func<DateTimeOffset>? wallClock = null)
     {
         ArgumentNullException.ThrowIfNull(readPublicKey);
         _localPeer = localPeer;
-        _invitationIssuer = new(localPeer, readPublicKey, () => DateTimeOffset.UtcNow);
+        _wallClock = wallClock ?? (() => DateTimeOffset.UtcNow);
+        _invitationIssuer = new(localPeer, readPublicKey, _wallClock);
     }
     private readonly IProtocolAdmissionAuthority? _admissionAuthority;
     private readonly Func<ulong>? _monotonicClock;
+    private readonly Func<IReadOnlyList<MoDi.App.Contracts.Transports.TransportProviderDescriptor>>? _transportProviders;
 
-    public ApprovedProtocolPlugin(PeerId localPeer, IProtocolAdmissionAuthority admissionAuthority, Func<ulong> monotonicClock)
-        : this(localPeer, admissionAuthority.ReadPublicKey)
+    public ApprovedProtocolPlugin(PeerId localPeer, IProtocolAdmissionAuthority admissionAuthority, Func<ulong> monotonicClock,
+        Func<DateTimeOffset>? wallClock = null,
+        Func<IReadOnlyList<MoDi.App.Contracts.Transports.TransportProviderDescriptor>>? transportProviders = null)
+        : this(localPeer, admissionAuthority.ReadPublicKey, wallClock)
     {
         _admissionAuthority = admissionAuthority;
         _monotonicClock = monotonicClock ?? throw new ArgumentNullException(nameof(monotonicClock));
+        _transportProviders = transportProviders;
     }
 
     public sealed record IdentityCrypto(
@@ -183,7 +190,12 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
         }
     }
     public Task<ProtocolInvitationDocument> CreateInvitationAsync(PeerId localPeer,
-        IReadOnlyList<ProtocolInvitationEndpoint> endpoints, DateTimeOffset expiresAt, IResourceScope resources, CancellationToken token)
+        IReadOnlyList<ProtocolInvitationEndpoint> endpoints, DateTimeOffset expiresAt, IResourceScope resources, CancellationToken token) =>
+        CreateInvitationAsync(localPeer, endpoints, expiresAt, ProtocolAuthorizationMode.LongTerm, resources, token);
+
+    public Task<ProtocolInvitationDocument> CreateInvitationAsync(PeerId localPeer,
+        IReadOnlyList<ProtocolInvitationEndpoint> endpoints, DateTimeOffset expiresAt, ProtocolAuthorizationMode mode,
+        IResourceScope resources, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         lock (_gate)
@@ -193,7 +205,7 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
                 return Task.FromException<ProtocolInvitationDocument>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS"));
             if (_localPeer != localPeer) return Task.FromException<ProtocolInvitationDocument>(
                 new ArgumentException("Invitation requires the owned local identity", nameof(localPeer)));
-            return Task.FromResult(_invitationIssuer.Issue(endpoints, expiresAt, resources));
+            return Task.FromResult(_invitationIssuer.Issue(endpoints, expiresAt, resources, mode));
         }
     }
     public Task<IProtocolAdmissionLease> AdmitAsync(ProtocolAdmissionBinding binding, IProtocolAdmissionUsage usage, CancellationToken token)
@@ -211,7 +223,7 @@ public sealed partial class ApprovedProtocolPlugin : IPlugin, IServicePlugin, IP
         lock (_gate)
         {
             if (_active && _artifact.SupportedFeatures.Any(feature => feature.CapabilityId.Value == "protocol.invitation-preview"))
-                return Task.FromResult(PreviewIntegrationInvitation(presentation, DateTimeOffset.UtcNow));
+                return Task.FromResult(PreviewIntegrationInvitation(presentation, _wallClock()));
         }
 #endif
         return Task.FromException<ProtocolInvitationTarget>(new ProtocolCapabilityUnavailableException("APPROVED_PROTOCOL_MISSING_INVITATIONS"));

@@ -1,16 +1,23 @@
 # MoDi experimental plugin SDK
 
 This is a local NextCore candidate, not a stable public SDK or a production plugin loader announcement.
-Package/API identity comes from `plugin-api.props` (`0.1.28` / ABI epoch `1`), independently of the
+Package/API identity comes from `plugin-api.props` (`0.1.29` / ABI epoch `1`), independently of the
 application version (`1.0.8` / Build `26` in `version.json`), capability contract versions (such as
 `channel.factory` `0.1.0`, `trust.directory` `0.1.0`, `trust.updates` `0.1.0` or `plugin.install-coordination` `0.1.0`), and protocol profile versions
 (shipped default `0.1.1` vs local candidate `0.2.0-alpha.1`, wire `2.0`, API `1`, ABI `1`).
 Assembly name (`MoDi.App.Contracts`, `1.0.0.0`) and ABI epoch `1` are retained so compatible binary
-packages (including pre-compiled `0.1.26` and `0.1.27` packages) load without recompilation; ordinary application
+packages (including pre-compiled `0.1.26`, `0.1.27` and `0.1.28` packages) load without recompilation; ordinary application
 updates do not invalidate compatible NextCore plugins, and legacy Core 1.0 has no plugin compatibility contract.
 
 Supported candidate contracts are the reviewed Plugins, Channels, Transports, Peers, Sessions, Trust and
-protocol-consumer API baseline. Candidate 0.1.28 adds `MoDi.App.Contracts.Trust` / `com.modi.connect.core.trust`
+protocol-consumer API baseline. Candidate 0.1.29 adds `IPairingAdmissionCommands` (`PairingEntryKind`,
+redacted `PakeSecretCode` and `PakeVerifierSecret`, `SasConfirmationPromptSnapshot`,
+`PakeVerificationWindowSnapshot`, `TemporaryPeerAuthorizationSnapshot`,
+`SessionAuthorizationProjectionSnapshot`, `PairingAdmissionSnapshot`), `ProtocolVerifiedPathSnapshot`
+(`ProtocolSessionSnapshot.ActivePaths`), `IProtocolSessionMultiPathControl`,
+`IProtocolSasAdmissionUsage`, `IProtocolPakeAdmissionUsage` and `ProtocolInvitationTarget.AuthorizationMode`,
+with borrowed `PairingAdmission` / `pairingAdmission` handles on `IAvaloniaUiBackend` and
+`IClientUiBackend`. Candidate 0.1.28 adds `MoDi.App.Contracts.Trust` / `com.modi.connect.core.trust`
 (`ITrustDomainDirectory`, `ITrustUpdates`, `ITrustRecoveryCommands`, `TrustSecretPassphrase` and read-only
 Active/Observed/Trusted projections). Candidate 0.1.27 documents `ProtocolAuthorizationMode`,
 `IProtocolAuthorizationStatus`, `IProtocolInvitationAdmissionUsage` and `ProtocolSessionPhase.Recovering`
@@ -405,7 +412,7 @@ cleanup complete; the core retains the close operation and exposes failures.
   as `Authenticated` readiness or silently tear down unrelated Sessions.
 - Independent version axes:
   - Application: `1.0.8` / Build `26` (`version.json` single source of truth).
-  - Plugin SDK / Runtime API: `0.1.28` / ABI epoch `1` (`plugin-api.props`).
+  - Plugin SDK / Runtime API: `0.1.29` / ABI epoch `1` (`plugin-api.props`).
   - Capability contracts: explicit per-service SemVer (`channel.factory` `0.1.0`, `plugin.data` `0.1.0`,
     `trust.directory` `0.1.0`, `trust.updates` `0.1.0`, `plugin.install-coordination` `0.1.0`, `protocol.status` `0.1.0`, `business.audio.*` `0.1.0`).
   - Protocol profile: shipped default `0.1.1` (`protocol.legacy-codec` only) vs candidate
@@ -426,3 +433,37 @@ cleanup complete; the core retains the close operation and exposes failures.
   passphrase-hardened `ExportedIdentityRecoveryBundle` (`MTKP` bounded PBKDF2-HMAC-SHA256 + HKDF + `MTCB`/`MTRB`),
   first-admin backup reminders, stage/diff/conflict inspection, non-exportable replacement-key recovery, explicit
   `LeaveOldDomainAndInitializeNewDomain` reset, and consented `IChannelFactory` transfer (`trust.backup-transfer`).
+
+## Three-entry pairing, fixed 24-hour temporary authorization and multi-path session projection (candidate 0.1.29)
+
+- `IPairingAdmissionCommands` (`IHostControl`, exposed via borrowed `IAvaloniaUiBackend.PairingAdmission` and
+  `IClientUiBackend.pairingAdmission` handles) lets the selected UI drive explicit three-entry pairing
+  (`QrInvitation`, `SasConfirmation`, `PakeCode`) and `ProtocolAuthorizationMode` (`LongTerm` vs `Temporary`)
+  without private backend shortcuts or coupling to official presentation types:
+  - SAS (`ConnectSasObservationAsync` / `connectSasObservation`) surfaces `SasConfirmationPromptSnapshot`
+    and requires explicit mutual `ConfirmSasAsync` / `confirmSas`; `RejectSasAsync` / `rejectSas` aborts
+    immediately without persisting trust.
+  - PAKE (`ProvisionPakeVerifier`, `OpenPakeWindow`, `ConnectPakeObservationAsync` / `connectPakeObservation`)
+    uses redacted `PakeSecretCode` and `PakeVerifierSecret` containers (`ToString() == "[REDACTED]"`, explicit
+    zeroing on `Dispose`/`close`). Fixed PAKE codes on an already domain-owned (`TrustDomain != null`) device
+    never open `LongTerm` domain enrollment or grant `LocalIsDomainAdmin`; `LongTerm` and `Temporary` never
+    silently mix; ordinary bilateral trust never grants transitive referral or recovery rights.
+  - Fixed 24-hour `Temporary` window (`TemporaryPeerAuthorizationSnapshot`, `SessionAuthorizationProjectionSnapshot`):
+    initial continuous `Temporary` sessions do not start or extend a 24-hour timer, failed reconnect attempts
+    do not start the window, the **first verified reconnect** atomically stamps the fixed 24-hour monotonic
+    deadline, subsequent reconnects / heartbeats / key epochs never extend it, crossing the deadline revokes
+    even active Sessions and Channels, and host restart never revives temporary grants. Calling explicit user
+    disconnect (`DisconnectSessionAsync` / `disconnectSession`) immediately closes the Session and revokes
+    any in-memory `Temporary` reconnect authorization without marking `RememberedPeerPolicy.Revoked` (so fresh
+    pairing still works and `LongTerm` trust stays intact).
+- Per-Channel allowed-provider policy (`IChannelFactory.OpenAsync` / `OpenMessagesAsync` and Kotlin `open` /
+  `openMessages` overloads accepting `allowedProviders`, backed by `IProtocolSessionLease.OpenChannelAsync` /
+  `openChannel` `allowedProviders` overloads): callers may restrict a Channel to a host-authorized `1..=16`
+  unique subset of protocol-capable (`MaximumSendBytes >= 296`) providers; undersized or unregistered
+  providers are rejected with `ServiceAccessException(Unauthorized)`.
+- Multi-path candidate attachment (`AttachSessionPathAsync` / `AcceptSessionPathAsync` / `DetachSessionPathAsync`
+  and host-only `IProtocolSessionMultiPathControl`) feeds additional single-reader `IProtocolConnectionUsage`
+  paths (`MaximumSendBytes >= 296`) to an authenticated `0.2.0` Session and projects verified schedulable paths
+  onto `ProtocolSessionSnapshot.ActivePaths` (`IReadOnlyList<ProtocolVerifiedPathSnapshot>`), correlated with
+  `ISessionDirectory` connection topology without treating single-path drop over a surviving verified path as
+  a full Session reconnect.

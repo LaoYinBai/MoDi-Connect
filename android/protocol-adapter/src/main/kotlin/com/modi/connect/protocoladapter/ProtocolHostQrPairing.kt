@@ -9,7 +9,15 @@ internal class ProtocolHostQrPairing(
     private val expectedPeer: PeerId?,
     private val fetch: (ProtocolHostPairingRequest) -> ByteArray?,
     private val consume: ((ProtocolHostPairingRequest) -> Boolean)?,
+    private val expectedMode: Int,
 ) {
+    constructor(
+        io: ProtocolHostIo,
+        registration: String,
+        expectedPeer: PeerId?,
+        fetch: (ProtocolHostPairingRequest) -> ByteArray?,
+        consume: ((ProtocolHostPairingRequest) -> Boolean)?,
+    ) : this(io, registration, expectedPeer, fetch, consume, 1)
     private var fetched: ProtocolHostPairingRequest? = null
     private var consumed = false
 
@@ -40,7 +48,7 @@ internal class ProtocolHostQrPairing(
 
     fun matchesAdmission(request: ProtocolHostAdmission.Request): Boolean {
         val prior = fetched ?: return false
-        return (consume == null || consumed) && request.entry == 1 && request.mode == 1 &&
+        return (consume == null || consumed) && request.entry == 1 && request.mode == expectedMode &&
             prior.peer == request.remotePeer.toProtocolPeerId() &&
             prior.bindingDigest == ProtocolHostPairingMaterial.hex(request.bindingDigest)
     }

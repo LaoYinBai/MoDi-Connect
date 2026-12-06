@@ -35,7 +35,7 @@ public sealed partial class CandidateRecordReaderTests
         TransportDeliveryMode delivery)
     {
         Assert.True(Verified.Value);
-        Assert.Equal("0.1.28", PluginApiMetadata.Version);
+        Assert.Equal("0.1.29", PluginApiMetadata.Version);
         Assert.Equal(1, PluginApiMetadata.AbiEpoch);
 
         var root = Directory.CreateTempSubdirectory("modi-candidate-sdk-consumer-");

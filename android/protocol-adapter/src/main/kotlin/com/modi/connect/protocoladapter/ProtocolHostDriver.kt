@@ -51,8 +51,9 @@ internal class ProtocolHostDriver(
     suspend fun drain(budget: Int): Boolean = reader.withLock {
         require(budget > 0)
         check(!closed) { "Protocol host driver is closed" }
+        var skipMaintenance = false
         for (step in 0 until budget) {
-            if (pending == null && !stopping) {
+            if (pending == null && !stopping && !skipMaintenance) {
                 pending = beforePoll()
                 pendingMaintenance = pending != null
             }
@@ -89,7 +90,14 @@ internal class ProtocolHostDriver(
                 if (requiresActiveAttempt) clearPending()
                 throw error
             }
-            if (status == 5) return@withLock true
+            if (status == 5) {
+                if (pendingMaintenance) {
+                    clearPending()
+                    skipMaintenance = true
+                    continue
+                }
+                return@withLock true
+            }
             clearPending()
             if (status != 0) throw IOException("Native host receipt rejected: status $status")
             receipt.accepted?.invoke()
