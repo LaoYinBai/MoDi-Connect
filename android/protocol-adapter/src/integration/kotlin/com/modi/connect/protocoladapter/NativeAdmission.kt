@@ -179,8 +179,8 @@ internal class NativeAdmission(
                     expected = binding.expectedPeer?.let(::decodePeer)
                     sessionGrant = newId()
                     grantVersion = 1
-                } else if (pakeMode != null && usage is IProtocolPakeAdmissionUsage) {
-                    val rawParams = usage.getPakeParameters()
+                } else if (pakeMode != null) {
+                    val rawParams = (usage as IProtocolPakeAdmissionUsage).getPakeParameters()
                     require(rawParams != null && rawParams.size in 46..301 && rawParams.copyOfRange(0, 16).any { it != 0.toByte() }) {
                         "Invalid PAKE prover parameters"
                     }

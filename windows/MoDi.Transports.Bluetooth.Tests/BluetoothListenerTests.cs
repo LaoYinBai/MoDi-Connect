@@ -72,7 +72,7 @@ public sealed class BluetoothListenerTests
     {
         var server = new Server(); var plugin = new BluetoothTransportPlugin(() => server); var host = new PluginRuntimeHost([]);
         host.RegisterExternal(new(BluetoothTransportPlugin.Declaration, () => plugin)); await host.InitializeAsync();
-        Assert.Equal(0, server.Accepts); Assert.False(plugin is ITransportConnector);
+        Assert.Equal(0, server.Accepts); Assert.False((object)plugin is ITransportConnector);
         await Assert.ThrowsAsync<InvalidOperationException>(() => host.DeactivateExternalAsync(BluetoothTransportPlugin.Declaration.Id, default));
         await using var reader = plugin.AcceptAsync(default).GetAsyncEnumerator(); var pending = reader.MoveNextAsync().AsTask();
         await server.Accepting.Task.WaitAsync(TimeSpan.FromSeconds(3)); await host.ShutdownAsync(default).WaitAsync(TimeSpan.FromSeconds(3));

@@ -70,7 +70,7 @@ internal sealed partial class NextCoreProductComposition : IAsyncDisposable
         var protocol = AdmissionAuthority is null ? new ApprovedProtocolPlugin() :
             new ApprovedProtocolPlugin(LocalPeer, AdmissionAuthority,
                 () => checked((ulong)Platform.Runtime.WindowsProtocolClock.NowUs()),
-                transportProviders: () => Transports.GetProviders());
+                transportProviders: () => Transports!.GetProviders());
         Protocol = protocol;
         Transports = new(IsCurrentPlugin);
         SessionControl = new(Sessions, Connections, protocol, CurrentProtocolOwner, RevokeCompanionBindingAsync, AttachCompanionSessionAsync);

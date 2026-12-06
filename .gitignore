@@ -62,3 +62,6 @@ artifacts/
 # Android signing (never commit)
 *.jks
 keystore.properties
+
+# Test outputs
+[Tt]est[Rr]esults/

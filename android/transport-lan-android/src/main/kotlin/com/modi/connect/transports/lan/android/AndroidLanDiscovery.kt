@@ -155,6 +155,7 @@ class AndroidLanDiscovery(
             resolving = null
             if (currentState == LanDiscoveryState.Active && !operation.lost && info != null) {
                 try {
+                    @Suppress("DEPRECATION")
                     val host = info.host
                     if (host is Inet4Address && info.port in 1..65535 && key(info) == operation.key) {
                         if (operation.lookup.resolve(TransportEndpoint.parse("udp://${host.hostAddress}:${info.port}"), info.serviceName, Duration.ofSeconds(120))) {
