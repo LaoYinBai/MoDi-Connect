@@ -315,6 +315,27 @@ class NextCoreStateStoreTest {
         NextCoreStateStore.open(root).use { assertFalse(it.getSnapshot().admissions!!.single().confirmed) }
     }
 
+    @Test fun `abandoned half initialized and unbonded legacy uuid roots are quarantined safely`() = withRoot { root ->
+        val debrisDir = File(root, "debris").apply { mkdirs() }
+        val debrisNextCore = File(debrisDir, "nextcore2").apply { mkdirs() }
+        File(debrisNextCore, "identity.bin.created").writeBytes("MDI1".encodeToByteArray())
+        fun digest(alg: String, bytes: ByteArray) = java.security.MessageDigest.getInstance(alg).digest(bytes)
+        fun idFor(p: File) = ProtectedLocalIdentity(p, ByteArray::copyOf, ByteArray::copyOf,
+            { digest("SHA-256", it) }, { _, m -> digest("SHA-512", m) })
+        NextCoreStateStore.openBound(debrisDir, idFor(debrisDir), { digest("SHA-256", it) }).use { store ->
+            assertEquals(64, store.getSnapshot().localPeer.length)
+        }
+        assertEquals(1, debrisDir.listFiles { _, name -> name.startsWith("nextcore2.abandoned-") }!!.size)
+
+        val legacyDir = File(root, "legacy").apply { mkdirs() }
+        val legacyUuid = NextCoreStateStore.open(legacyDir).use { it.getSnapshot().localPeer }
+        NextCoreStateStore.openBound(legacyDir, idFor(legacyDir), { digest("SHA-256", it) }).use { store ->
+            assertNotEquals(legacyUuid, store.getSnapshot().localPeer)
+            assertEquals(64, store.getSnapshot().localPeer.length)
+        }
+        assertEquals(1, legacyDir.listFiles { _, name -> name.startsWith("nextcore2.abandoned-") }!!.size)
+    }
+
     private fun hex(value: Char, count: Int = 64) = value.toString().repeat(count)
     private fun sampleAdmission() = StoredAdmission(hex('1', 32), hex('2', 32), hex('3'), hex('4'), 1,
         hex('5'), hex('6'), hex('7'), hex('8', 32), 1, hex('f', 16), hex('9'), false)

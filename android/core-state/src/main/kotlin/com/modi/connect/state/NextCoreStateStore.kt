@@ -74,7 +74,9 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
     }
     init {
         require(profileRoot.isAbsolute) { "Absolute owned profile root required" }
-        val root = profileRoot.toPath().normalize().resolve("nextcore2").toFile(); checkNoLinks(root)
+        val fullProfile = profileRoot.toPath().normalize()
+        val root = fullProfile.resolve("nextcore2").toFile(); checkNoLinks(root)
+        if (shouldQuarantineAbandonedRoot(root, identity != null)) quarantineAbandonedRoot(fullProfile.toFile(), root)
         val existed = root.exists(); Files.createDirectories(root.toPath()); checkNoLinks(root)
         path = File(root, "state.json"); val lockPath = File(root, "state.json.lock"); checkNoLinks(lockPath)
         writer = FileChannel.open(lockPath.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
@@ -91,6 +93,44 @@ class NextCoreStateStore private constructor(profileRoot: File, private val iden
                 if (it.phase == RecoveryPhase.Attempting) it.copy(phase = if (it.attempts >= 5) RecoveryPhase.Exhausted else RecoveryPhase.Allowed) else it
             }))
         } catch (error: Throwable) { writer.close(); throw error }
+    }
+
+    private fun shouldQuarantineAbandonedRoot(root: File, openingBoundIdentity: Boolean): Boolean {
+        if (!root.isDirectory) return false
+        val stateFile = File(root, "state.json")
+        val stagingFile = File(root, "state.json.new")
+        val lockFile = File(root, "state.json.lock")
+        val identityFile = File(root, "identity.bin")
+        val identityStaging = File(root, "identity.bin.new")
+        val identityMarker = File(root, "identity.bin.created")
+        if (!stateFile.isFile && !stagingFile.isFile && !identityFile.isFile &&
+            (identityMarker.isFile || identityStaging.isFile || !lockFile.isFile))
+            return true
+        if (openingBoundIdentity && !identityFile.isFile && !identityStaging.isFile && stateFile.isFile) {
+            return runCatching {
+                val snapshot = NextCoreStateCodec.read(stateFile)
+                val parsed = UUID.fromString(snapshot.localPeer)
+                snapshot.admissions == null && snapshot.trustDomain == null &&
+                    parsed.toString().equals(snapshot.localPeer, ignoreCase = true)
+            }.getOrDefault(false)
+        }
+        return false
+    }
+
+    private fun quarantineAbandonedRoot(profileDir: File, root: File) {
+        val lockFile = File(root, "state.json.lock")
+        checkNoLinks(lockFile)
+        if (lockFile.isFile) {
+            FileChannel.open(lockFile.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE).use { ch ->
+                val acquired = ch.tryLock() ?: throw IOException("Another owner holds the state store")
+                acquired.close()
+            }
+        }
+        val stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+            .withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now())
+        val abandoned = File(profileDir, "nextcore2.abandoned-$stamp-${UUID.randomUUID().toString().take(8)}")
+        checkNoLinks(abandoned)
+        Files.move(root.toPath(), abandoned.toPath(), StandardCopyOption.ATOMIC_MOVE)
     }
 
     private fun readOwnedDocument(path: File): NextCoreStateSnapshot {

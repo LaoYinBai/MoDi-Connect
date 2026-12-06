@@ -310,6 +310,37 @@ public sealed class NextCoreStateStoreTests
         Directory.Delete(Path.Combine(root.Path, "nextcore2", "state.json.new"));
         using var reopened = NextCoreStateStore.Open(root.Path); Assert.Equal(revision, reopened.GetSnapshot().Revision); Assert.Empty(reopened.GetSnapshot().Peers);
     }
+
+    [Fact]
+    public void Abandoned_half_initialized_and_unbonded_legacy_uuid_roots_are_quarantined_and_reset_safely()
+    {
+        using var debrisRoot = new TestRoot();
+        string debrisNextCore = Path.Combine(debrisRoot.Path, "nextcore2");
+        Directory.CreateDirectory(debrisNextCore);
+        File.WriteAllBytes(Path.Combine(debrisNextCore, "identity.bin.created"), "MDI1"u8.ToArray());
+        ProtectedLocalIdentity OpenId(string p) =>
+            new(p, b => b.ToArray(), b => b.ToArray(), SHA256.HashData, (_, m) => SHA512.HashData(m.Span));
+        using (var recovered = NextCoreStateStore.OpenBound(debrisRoot.Path, OpenId(debrisRoot.Path), SHA256.HashData))
+        {
+            Assert.Equal(64, recovered.GetSnapshot().LocalPeer.Length);
+        }
+        Assert.Single(Directory.GetDirectories(debrisRoot.Path, "nextcore2.abandoned-*"));
+
+        using var legacyRoot = new TestRoot();
+        string legacyUuid;
+        using (var unbound = NextCoreStateStore.Open(legacyRoot.Path))
+        {
+            legacyUuid = unbound.GetSnapshot().LocalPeer;
+            Assert.True(Guid.TryParseExact(legacyUuid, "D", out _));
+        }
+        using (var bound = NextCoreStateStore.OpenBound(legacyRoot.Path, OpenId(legacyRoot.Path), SHA256.HashData))
+        {
+            Assert.NotEqual(legacyUuid, bound.GetSnapshot().LocalPeer);
+            Assert.Equal(64, bound.GetSnapshot().LocalPeer.Length);
+        }
+        Assert.Single(Directory.GetDirectories(legacyRoot.Path, "nextcore2.abandoned-*"));
+    }
+
     private sealed class TestRoot : IDisposable
     {
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "modi-nc2-state-" + Guid.NewGuid().ToString("N"));

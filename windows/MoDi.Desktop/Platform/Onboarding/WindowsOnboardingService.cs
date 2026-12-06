@@ -51,7 +51,15 @@ public sealed class WindowsOnboardingService : IOnboardingService
             paths.OnboardingSettingsFile,
             timeProvider,
             new JsonSerializerOptions { WriteIndented = true });
-        var state = await store.ReadAsync(cancellationToken).ConfigureAwait(false);
+        OnboardingStateV1? state;
+        try
+        {
+            state = await store.ReadAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            state = null;
+        }
         var snapshot = state is { SchemaVersion: 1 }
             ? new OnboardingSnapshot(state.IsCompleted, 0, [])
             : OnboardingSnapshot.Default;

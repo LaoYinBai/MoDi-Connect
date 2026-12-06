@@ -57,7 +57,10 @@ public sealed class NextCoreStateStore : IDisposable
     private NextCoreStateStore(string profileRoot, BoundIdentity? identity = null)
     {
         if (!Path.IsPathFullyQualified(profileRoot)) throw new ArgumentException("An absolute owned profile root is required");
-        var root = Path.Combine(Path.GetFullPath(profileRoot), "nextcore2"); CheckNoLinks(root);
+        var fullProfile = Path.GetFullPath(profileRoot);
+        var root = Path.Combine(fullProfile, "nextcore2"); CheckNoLinks(root);
+        if (TryShouldQuarantineAbandonedRoot(root, identity is not null))
+            QuarantineAbandonedRoot(fullProfile, root);
         var existed = Directory.Exists(root); Directory.CreateDirectory(root); CheckNoLinks(root);
         _path = Path.Combine(root, "state.json"); CheckNoLinks(_path + ".lock");
         _identity = identity;
@@ -85,6 +88,43 @@ public sealed class NextCoreStateStore : IDisposable
                     ? item with { Phase = item.Attempts >= 5 ? RecoveryPhase.Exhausted : RecoveryPhase.Allowed } : item).ToArray() });
         }
         catch { _writer.Dispose(); throw; }
+    }
+
+    private static bool TryShouldQuarantineAbandonedRoot(string root, bool openingBoundIdentity)
+    {
+        if (!Directory.Exists(root)) return false;
+        string statePath = Path.Combine(root, "state.json");
+        string stagingPath = statePath + ".new";
+        string lockPath = statePath + ".lock";
+        string identityPath = Path.Combine(root, "identity.bin");
+        string identityStaging = identityPath + ".new";
+        string identityMarker = identityPath + ".created";
+        if (!File.Exists(statePath) && !File.Exists(stagingPath) && !File.Exists(identityPath) &&
+            (File.Exists(identityMarker) || File.Exists(identityStaging) || !File.Exists(lockPath)))
+            return true;
+        if (openingBoundIdentity && !File.Exists(identityPath) && !File.Exists(identityStaging) && File.Exists(statePath))
+        {
+            try
+            {
+                var snapshot = ReadDocument(statePath);
+                return snapshot.Admissions is null && snapshot.TrustDomain is null &&
+                    Guid.TryParseExact(snapshot.LocalPeer, "D", out _);
+            }
+            catch (Exception) { return false; }
+        }
+        return false;
+    }
+
+    private static void QuarantineAbandonedRoot(string fullProfile, string root)
+    {
+        string lockPath = Path.Combine(root, "state.json.lock");
+        CheckNoLinks(lockPath);
+        if (File.Exists(lockPath))
+            using (new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        string suffix = $"{DateTimeOffset.UtcNow:yyyyMMddTHHmmssZ}-{Guid.NewGuid().ToString("N")[..8]}";
+        string abandoned = Path.Combine(fullProfile, $"nextcore2.abandoned-{suffix}");
+        CheckNoLinks(abandoned);
+        Directory.Move(root, abandoned);
     }
 
     private static NextCoreStateSnapshot ReadOwnedDocument(string path, BoundIdentity? identity)

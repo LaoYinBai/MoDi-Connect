@@ -72,4 +72,22 @@ public sealed class WindowsOnboardingServiceTests
 
         Assert.Equal(expectedMessage, result.Message);
     }
+
+    [Fact]
+    public async Task Corrupt_or_unreadable_onboarding_file_falls_back_to_default_without_crashing()
+    {
+        using var temp = TempDirectory.Create();
+        var paths = new ApplicationDataPaths(temp.Path);
+        Directory.CreateDirectory(Path.GetDirectoryName(paths.OnboardingSettingsFile)!);
+        await File.WriteAllTextAsync(paths.OnboardingSettingsFile, "{not valid json");
+        var corrupt = await WindowsOnboardingService.CreateAsync(paths, TimeProvider.System, [], CancellationToken.None);
+        Assert.False(corrupt.Snapshot.IsCompleted);
+
+        await File.WriteAllTextAsync(paths.OnboardingSettingsFile, "{\"schemaVersion\":1,\"isCompleted\":true}");
+        using (var lockStream = new FileStream(paths.OnboardingSettingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var locked = await WindowsOnboardingService.CreateAsync(paths, TimeProvider.System, [], CancellationToken.None);
+            Assert.False(locked.Snapshot.IsCompleted);
+        }
+    }
 }
