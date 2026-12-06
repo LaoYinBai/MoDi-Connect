@@ -21,5 +21,9 @@ public sealed class ApplicationDataPaths
 
     public static ApplicationDataPaths CreateDefault() => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        MoDi.Protocol.Adapter.ApprovedProtocolPlugin.IsIntegrationBuild ? "MoDi.ProtocolIntegration" : "MoDi"));
+#if MODI_PROTOCOL_INTEGRATION
+        "MoDi.ProtocolIntegration"));
+#else
+        "MoDi"));
+#endif
 }

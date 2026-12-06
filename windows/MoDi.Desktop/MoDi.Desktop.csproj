@@ -22,6 +22,9 @@
     <Exec WorkingDirectory="$(ApplicationRepositoryRoot)" Command="pwsh -NoProfile -File &quot;$(ApplicationRepositoryRoot)\scripts\version\Generate-VersionAssemblyInfo.ps1&quot; -RepositoryRoot &quot;$(ApplicationRepositoryRoot)&quot; -OutputPath &quot;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(GeneratedVersionAssemblyInfo)'))&quot;" />
     <ItemGroup><Compile Include="$(GeneratedVersionAssemblyInfo)" Visible="false" /></ItemGroup>
   </Target>
+  <PropertyGroup Condition="'$(MoDiProtocolIntegrationRoot)' != ''">
+    <DefineConstants>$(DefineConstants);MODI_PROTOCOL_INTEGRATION</DefineConstants>
+  </PropertyGroup>
   <Target Name="RejectIntegrationProtocolPublication" BeforeTargets="PrepareForPublish" Condition="'$(MoDiProtocolIntegrationRoot)' != ''">
     <Error Text="The local protocol integration profile cannot be published." />
   </Target>

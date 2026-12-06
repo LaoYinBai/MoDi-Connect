@@ -52,25 +52,38 @@ $markers = @(
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-
-function Find-Markers([byte[]]$bytes) {
-    $hits = [Collections.Generic.List[string]]::new()
-    foreach ($m in $markers) {
-        foreach ($enc in @([Text.Encoding]::ASCII, [Text.Encoding]::Unicode)) {
-            $pat = $enc.GetBytes($m)
-            if ($pat.Length -eq 0 -or $bytes.Length -lt $pat.Length) { continue }
-            $idx = [Array]::IndexOf($bytes, $pat[0])
-            while ($idx -ge 0 -and $idx + $pat.Length -le $bytes.Length) {
-                $match = $true
-                for ($i = 1; $i -lt $pat.Length; $i++) {
-                    if ($bytes[$idx + $i] -ne $pat[$i]) { $match = $false; break }
-                }
-                if ($match) { $hits.Add("$m [$($enc.EncodingName)]"); break }
-                $idx = [Array]::IndexOf($bytes, $pat[0], $idx + 1)
+if (-not ('NegativeTraceByteScanner' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+public static class NegativeTraceByteScanner {
+    public static string[] Scan(byte[] data, string[] names, byte[][] asciiPatterns, byte[][] utf16Patterns) {
+        var hits = new List<string>();
+        ReadOnlySpan<byte> span = data;
+        for (int i = 0; i < names.Length; i++) {
+            if (asciiPatterns[i].Length > 0 && span.IndexOf(asciiPatterns[i]) >= 0) {
+                hits.Add(names[i] + " [US-ASCII]");
+            }
+            if (utf16Patterns[i].Length > 0 && span.IndexOf(utf16Patterns[i]) >= 0) {
+                hits.Add(names[i] + " [Unicode]");
             }
         }
+        return hits.ToArray();
     }
-    return $hits.ToArray()
+}
+'@
+}
+
+$asciiPatterns = [byte[][]]::new($markers.Count)
+$utf16Patterns = [byte[][]]::new($markers.Count)
+for ($i = 0; $i -lt $markers.Count; $i++) {
+    $asciiPatterns[$i] = [Text.Encoding]::ASCII.GetBytes($markers[$i])
+    $utf16Patterns[$i] = [Text.Encoding]::Unicode.GetBytes($markers[$i])
+}
+
+function Find-Markers([byte[]]$bytes) {
+    if ($null -eq $bytes -or $bytes.Length -eq 0) { return @() }
+    return [NegativeTraceByteScanner]::Scan($bytes, $markers, $asciiPatterns, $utf16Patterns)
 }
 
 function Scan-JarArchive([string]$jarPath, [string]$displayName, [ref]$violations) {
