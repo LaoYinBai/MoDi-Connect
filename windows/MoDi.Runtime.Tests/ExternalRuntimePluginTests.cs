@@ -181,6 +181,17 @@ public sealed class ExternalRuntimePluginTests
         return code!.CodeContext;
     }
 
+    [Theory]
+    [InlineData(PluginRole.DataPipeline)]
+    [InlineData(PluginRole.Policy)]
+    [InlineData(PluginRole.ExternalBridge)]
+    public void Reserved_role_slots_are_rejected_fail_closed_at_runtime_registration(PluginRole role)
+    {
+        var manifest = PluginDependencyGraphTests.Manifest("test.reserved") with { Roles = [role] };
+        var host = new PluginRuntimeHost([]);
+        Assert.Throws<InvalidDataException>(() => host.RegisterExternal(new(manifest, () => new EventCore())));
+    }
+
     private static string FindRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)

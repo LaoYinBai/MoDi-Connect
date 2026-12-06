@@ -2,7 +2,7 @@ package com.modi.connect.core.plugins
 
 import java.util.Collections
 
-enum class PluginRole { Business, Transport, CoreService, Ui }
+enum class PluginRole { Business, Transport, CoreService, Ui, DataPipeline, Policy, ExternalBridge }
 enum class PluginDeployment { SingleEnd, Coordinated }
 
 data class PackageDependency(val pluginId: PluginId, val versionRange: String, val optional: Boolean = false)

@@ -43,7 +43,7 @@ import kotlin.math.sin
 class CandidateSdkConsumerAndMultiSessionTest {
     @Test fun publicUiCommandsRunSamplePeerPluginAndEnforceIdleCloseGuards() = runBlocking {
         assumeTrue(ApprovedProtocolMetadata.version == "0.2.0-alpha.1")
-        assertEquals("0.1.29", PluginApiMetadata.version)
+        assertEquals("0.1.30", PluginApiMetadata.version)
         assertEquals(1, PluginApiMetadata.abiEpoch)
 
         val packagesEnv = System.getenv("MODI_ANDROID_SAMPLE_PACKAGES")

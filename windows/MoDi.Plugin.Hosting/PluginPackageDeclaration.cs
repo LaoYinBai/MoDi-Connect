@@ -46,6 +46,8 @@ public sealed class PluginPackageDeclaration
                 {
                     "business" => PluginRole.Business, "transport" => PluginRole.Transport,
                     "core-service" => PluginRole.CoreService, "ui" => PluginRole.Ui,
+                    "data-pipeline" => PluginRole.DataPipeline, "policy" => PluginRole.Policy,
+                    "external-bridge" => PluginRole.ExternalBridge,
                     _ => throw new InvalidDataException("Unknown plugin role"),
                 }).ToArray(),
                 Deployment = Text(root, "deployment") switch

@@ -128,4 +128,17 @@ public sealed class PackageAdmissionTests
     [InlineData("1.00.0")]
     public void Noncanonical_package_version_cannot_be_used_as_inventory_path(string version) =>
         Assert.ThrowsAny<Exception>(() => PluginPackageDeclaration.Parse(Manifest(version: version.Replace("\n", "\\n"))));
+
+    [Theory]
+    [InlineData("data-pipeline", PluginRole.DataPipeline)]
+    [InlineData("policy", PluginRole.Policy)]
+    [InlineData("external-bridge", PluginRole.ExternalBridge)]
+    public void Reserved_role_slots_parse_statically_while_remaining_fail_closed_in_admission_and_runtime(string roleText, PluginRole expected)
+    {
+        var json = Encoding.UTF8.GetString(Manifest()).Replace("\"roles\":[\"business\"]", $"\"roles\":[\"{roleText}\"]");
+        var parsed = PluginPackageDeclaration.Parse(Encoding.UTF8.GetBytes(json));
+        Assert.Equal([expected], parsed.Manifest.Roles);
+        var admission = new PluginAdmissionPolicy("0.1.30", [], [], [], []);
+        Assert.Contains(PluginAdmissionIssue.UnsupportedRole, admission.Check(parsed.Manifest));
+    }
 }

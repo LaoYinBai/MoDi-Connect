@@ -49,6 +49,8 @@ class PluginPackageDeclaration private constructor(val manifest: PluginManifest,
                     roles = root.items("roles", true).map { when (it) {
                         "business" -> PluginRole.Business; "transport" -> PluginRole.Transport
                         "core-service" -> PluginRole.CoreService; "ui" -> PluginRole.Ui
+                        "data-pipeline" -> PluginRole.DataPipeline; "policy" -> PluginRole.Policy
+                        "external-bridge" -> PluginRole.ExternalBridge
                         else -> throw IllegalArgumentException("Unknown plugin role")
                     } },
                     deployment = when (root.text("deployment")) {

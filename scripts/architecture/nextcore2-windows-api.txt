@@ -844,6 +844,9 @@ MoDi.App.Contracts.Plugins.PluginRole
   Field Int32 value__
   Field MoDi.App.Contracts.Plugins.PluginRole Business
   Field MoDi.App.Contracts.Plugins.PluginRole CoreService
+  Field MoDi.App.Contracts.Plugins.PluginRole DataPipeline
+  Field MoDi.App.Contracts.Plugins.PluginRole ExternalBridge
+  Field MoDi.App.Contracts.Plugins.PluginRole Policy
   Field MoDi.App.Contracts.Plugins.PluginRole Transport
   Field MoDi.App.Contracts.Plugins.PluginRole Ui
 MoDi.App.Contracts.Plugins.ProvidedService

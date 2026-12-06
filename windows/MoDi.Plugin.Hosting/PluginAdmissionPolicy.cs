@@ -3,7 +3,7 @@ using MoDi.App.Contracts.Plugins;
 namespace MoDi.Plugin.Hosting;
 
 public enum PluginAdmissionIssue { InvalidManifest, ApiIncompatible, UnsupportedRange, ProtectedIdentity, ProtectedService,
-    PermissionUnavailable, DependencyMissing, DependencyIncompatible, AmbiguousService }
+    PermissionUnavailable, DependencyMissing, DependencyIncompatible, AmbiguousService, UnsupportedRole }
 
 /// <summary>Host-supplied environment, independent of App Version/Build. Shared NPM range contract via a mature solver.
 /// Invalid expressions fail closed. No role/source whitelist.</summary>
@@ -34,6 +34,8 @@ public sealed class PluginAdmissionPolicy
         foreach (var issue in PluginVersionCompatibility.Check(manifest, _available, _api, _rangeMatches))
             issues.Add(Enum.Parse<PluginAdmissionIssue>(issue.ToString()));
         if (manifest.RequestedPermissions.Any(permission => !_permissions.Contains(permission))) issues.Add(PluginAdmissionIssue.PermissionUnavailable);
+        if (manifest.Roles.Any(role => role is PluginRole.DataPipeline or PluginRole.Policy or PluginRole.ExternalBridge))
+            issues.Add(PluginAdmissionIssue.UnsupportedRole);
         var reservedServices = _available.Where(item => _protected.Contains(item.Id)).SelectMany(item => item.ProvidedServices).Select(item => item.CapabilityId).ToHashSet();
         if (manifest.ProvidedServices.Any(service => reservedServices.Contains(service.CapabilityId))) issues.Add(PluginAdmissionIssue.ProtectedService);
         // Remote requirements are validated structurally, never interpreted as consent or a ready peer here.

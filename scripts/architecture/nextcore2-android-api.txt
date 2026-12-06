@@ -680,6 +680,9 @@ com.modi.connect.core.plugins.PluginRole
   public static com.modi.connect.core.plugins.PluginRole[] com.modi.connect.core.plugins.PluginRole.values()
   public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.Business
   public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.CoreService
+  public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.DataPipeline
+  public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.ExternalBridge
+  public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.Policy
   public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.Transport
   public static final com.modi.connect.core.plugins.PluginRole com.modi.connect.core.plugins.PluginRole.Ui
   public static kotlin.enums.EnumEntries<com.modi.connect.core.plugins.PluginRole> com.modi.connect.core.plugins.PluginRole.getEntries()

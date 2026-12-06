@@ -15,7 +15,7 @@ dotnet pack windows/MoDi.App.Contracts/MoDi.App.Contracts.csproj -c Release -o .
 ./android/gradlew.bat --project-dir ./android :core-contracts:publishPluginSdkPublicationToCandidateRepository
 ```
 
-SDK API/package 独立于 App Version/Build（当前版本轴：应用 `version.json` 为 `1.0.8` / Build `26`；公开插件 SDK `plugin-api.props` 为 `0.1.29` / ABI `1`；默认发行协议为 `0.1.1`，本地隔离候选协议为 `0.2.0-alpha.1` / wire `2.0` / API `1` / ABI `1`）。Windows 包 `MoDi.Plugin.Sdk` 保持程序集身份 `MoDi.App.Contracts`（`1.0.0.0`），既有 `0.1.26` / `0.1.27` / `0.1.28` ABI `1` 编译产物无需重编即可装载；
+SDK API/package 独立于 App Version/Build（当前版本轴：应用 `version.json` 为 `1.0.8` / Build `26`；公开插件 SDK `plugin-api.props` 为 `0.1.30` / ABI `1`；默认发行协议为 `0.1.1`，本地隔离候选协议为 `0.2.0-alpha.1` / wire `2.0` / API `1` / ABI `1`）。Windows 包 `MoDi.Plugin.Sdk` 保持程序集身份 `MoDi.App.Contracts`（`1.0.0.0`），既有 `0.1.26` / `0.1.27` / `0.1.28` ABI `1` 编译产物无需重编即可装载；
 Android 包 `com.modi.connect:modi-plugin-sdk`。不要将宿主 SDK DLL/JAR 或 Kotlin/协程运行时重复塞进插件。
 许可证沿用源码仓库 LICENSE，SDK 包内有副本；候选不是对任意框架/原生库/资源包兼容性的承诺。
 

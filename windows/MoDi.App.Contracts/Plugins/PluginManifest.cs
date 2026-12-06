@@ -1,6 +1,6 @@
 namespace MoDi.App.Contracts.Plugins;
 
-public enum PluginRole { Business, Transport, CoreService, Ui }
+public enum PluginRole { Business, Transport, CoreService, Ui, DataPipeline, Policy, ExternalBridge }
 public enum PluginDeployment { SingleEnd, Coordinated }
 
 /// <summary>

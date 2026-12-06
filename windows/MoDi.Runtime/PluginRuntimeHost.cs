@@ -375,6 +375,8 @@ public sealed class PluginRuntimeHost
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(definition.Create);
         if (PluginManifestValidator.CheckShape(definition.Manifest).Count > 0) throw new InvalidDataException("Invalid static plugin declaration");
+        if (definition.Manifest.Roles.Any(role => role is PluginRole.DataPipeline or PluginRole.Policy or PluginRole.ExternalBridge))
+            throw new InvalidDataException("Reserved plugin role is not enabled in this runtime");
     }
     private sealed record PluginContext(PluginId PluginId, PluginInstanceId InstanceId,
         IServiceResolver Services, IResourceScope Resources) : IPluginContext;

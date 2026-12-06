@@ -301,6 +301,9 @@ class PluginRuntimeHost(trustedCore: List<HostPluginDefinition>) {
 
     private fun validate(definition: HostPluginDefinition) {
         require(PluginManifestValidator.checkShape(definition.manifest).isEmpty()) { "Invalid static plugin declaration" }
+        require(definition.manifest.roles.none { it == PluginRole.DataPipeline || it == PluginRole.Policy || it == PluginRole.ExternalBridge }) {
+            "Reserved plugin role is not enabled in this runtime"
+        }
     }
     private fun operation(body: suspend () -> Unit): Deferred<Unit> {
         val root = SupervisorJob()

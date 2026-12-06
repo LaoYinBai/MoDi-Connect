@@ -1,7 +1,7 @@
 # MoDi experimental plugin SDK
 
 This is a local NextCore candidate, not a stable public SDK or a production plugin loader announcement.
-Package/API identity comes from `plugin-api.props` (`0.1.29` / ABI epoch `1`), independently of the
+Package/API identity comes from `plugin-api.props` (`0.1.30` / ABI epoch `1`), independently of the
 application version (`1.0.8` / Build `26` in `version.json`), capability contract versions (such as
 `channel.factory` `0.1.0`, `trust.directory` `0.1.0`, `trust.updates` `0.1.0` or `plugin.install-coordination` `0.1.0`), and protocol profile versions
 (shipped default `0.1.1` vs local candidate `0.2.0-alpha.1`, wire `2.0`, API `1`, ABI `1`).
@@ -412,7 +412,7 @@ cleanup complete; the core retains the close operation and exposes failures.
   as `Authenticated` readiness or silently tear down unrelated Sessions.
 - Independent version axes:
   - Application: `1.0.8` / Build `26` (`version.json` single source of truth).
-  - Plugin SDK / Runtime API: `0.1.29` / ABI epoch `1` (`plugin-api.props`).
+  - Plugin SDK / Runtime API: `0.1.30` / ABI epoch `1` (`plugin-api.props`).
   - Capability contracts: explicit per-service SemVer (`channel.factory` `0.1.0`, `plugin.data` `0.1.0`,
     `trust.directory` `0.1.0`, `trust.updates` `0.1.0`, `plugin.install-coordination` `0.1.0`, `protocol.status` `0.1.0`, `business.audio.*` `0.1.0`).
   - Protocol profile: shipped default `0.1.1` (`protocol.legacy-codec` only) vs candidate
