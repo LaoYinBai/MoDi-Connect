@@ -57,10 +57,24 @@ val modiCommit = runCatching {
 val protocolArtifactVerifier = applicationRepositoryRoot.resolve("scripts/protocol/Verify-ProtocolArtifacts.ps1")
 val repositoryBinaryHygieneVerifier = applicationRepositoryRoot.resolve("scripts/repository/Test-RepositoryBinaryHygiene.ps1")
 val fontArtifactVerifier = applicationRepositoryRoot.resolve("scripts/fonts/verify_fonts.py")
+val pythonExecutable = providers.environmentVariable("PYTHON").orElse("python").get()
+fun ensureToolAvailable(toolName: String, args: List<String>, hint: String) {
+    val ok = runCatching {
+        val process = ProcessBuilder(listOf(toolName) + args).redirectErrorStream(true).start()
+        process.waitFor() == 0
+    }.getOrDefault(false)
+    if (!ok) {
+        throw GradleException("Missing required build tool '$toolName'. $hint")
+    }
+}
+
 val generatedThirdPartyLegalResources = layout.buildDirectory.dir("generated/third-party-legal-resources")
 val verifyRepositoryBinaryHygiene = tasks.register<Exec>("verifyRepositoryBinaryHygiene") {
     group = "verification"
     description = "Rejects tracked release packages, build outputs, and oversized files."
+    doFirst {
+        ensureToolAvailable("pwsh", listOf("-NoProfile", "-Command", "exit 0"), "Install PowerShell 7 (pwsh) and ensure it is on PATH.")
+    }
     workingDir(applicationRepositoryRoot)
     commandLine(
         "pwsh",
@@ -76,6 +90,9 @@ val verifyRepositoryBinaryHygiene = tasks.register<Exec>("verifyRepositoryBinary
 val verifyProtocolArtifacts = tasks.register<Exec>("verifyProtocolArtifacts") {
     group = "verification"
     description = "Verifies the pinned Package B protocol binaries before any Android build."
+    doFirst {
+        ensureToolAvailable("pwsh", listOf("-NoProfile", "-Command", "exit 0"), "Install PowerShell 7 (pwsh) and ensure it is on PATH.")
+    }
     workingDir(applicationRepositoryRoot)
     commandLine(
         "pwsh",
@@ -111,9 +128,12 @@ val verifyProtocolArtifacts = tasks.register<Exec>("verifyProtocolArtifacts") {
 val verifyFontArtifacts = tasks.register<Exec>("verifyFontArtifacts") {
     group = "verification"
     description = "Verifies the five locked cross-platform UI fonts before any Android build."
+    doFirst {
+        ensureToolAvailable(pythonExecutable, listOf("--version"), "Install Python 3 and ensure '$pythonExecutable' is on PATH or set PYTHON.")
+    }
     workingDir(applicationRepositoryRoot)
     commandLine(
-        providers.environmentVariable("PYTHON").orElse("python").get(),
+        pythonExecutable,
         fontArtifactVerifier.absolutePath,
         "--repo-root",
         applicationRepositoryRoot.absolutePath,
