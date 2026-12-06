@@ -212,7 +212,21 @@ internal sealed partial class ProtocolIntegrationSession
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            await SubmitAsync(() => [], token).ConfigureAwait(false);
+            bool drained = true;
+            if (provisional)
+            {
+                await SubmitAsync(() => [], token).ConfigureAwait(false);
+            }
+            else
+            {
+                await _commands.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    if (_closing) throw new OperationCanceledException("Native session is closing");
+                    drained = await DriveAsync([], token, yieldOnBackpressure: true).ConfigureAwait(false);
+                }
+                finally { _commands.Release(); }
+            }
             var phase = _state.Phase;
             if (provisional && phase == ProtocolSessionPhase.Authenticated) return;
             if (phase != (provisional ? ProtocolSessionPhase.Authenticating : ProtocolSessionPhase.Authenticated))
@@ -223,7 +237,8 @@ internal sealed partial class ProtocolIntegrationSession
                 ulong now = _now();
                 ulong due = _native.GetSnapshot().NextDeadlineUs ?? ulong.MaxValue;
                 int delay = due > now ? (int)Math.Clamp((due - now) / 1000, 1UL, 250UL) : 1;
-                if (_hasPendingClosingDeliveries && delay > 10) delay = 10;
+                if (!drained && delay > 5) delay = 5;
+                else if (_hasPendingClosingDeliveries && delay > 10) delay = 10;
                 using var wake = CancellationTokenSource.CreateLinkedTokenSource(token);
                 var timer = Task.Delay(delay, wake.Token);
                 if (await Task.WhenAny(read, timer).ConfigureAwait(false) == timer)
@@ -248,12 +263,12 @@ internal sealed partial class ProtocolIntegrationSession
                 var result = await _native.DriveAsync(cmd, _now(), 32, ioToken).ConfigureAwait(false);
                 if (result.Status == NativeStatus.WrongState && !provisional && _state.Phase == ProtocolSessionPhase.Authenticated)
                 {
-                    await DriveAsync([], ioToken).ConfigureAwait(false);
+                    await DriveAsync([], ioToken, yieldOnBackpressure: true).ConfigureAwait(false);
                     return;
                 }
                 if (result.Status == NativeStatus.Backpressure)
                 {
-                    await DriveAsync([], ioToken).ConfigureAwait(false);
+                    await DriveAsync([], ioToken, yieldOnBackpressure: !provisional).ConfigureAwait(false);
                 }
                 else if (result.Status != NativeStatus.Ok)
                 {
@@ -265,7 +280,7 @@ internal sealed partial class ProtocolIntegrationSession
                     bool more = await _driver.DrainAsync(64, ioToken).ConfigureAwait(false);
                     CompleteClosingChannelsIfNoActivePaths();
                     if (more || _releasedClosingDelivery || _native.GetSnapshot().WorkRemaining)
-                        await DriveAsync([], ioToken).ConfigureAwait(false);
+                        await DriveAsync([], ioToken, yieldOnBackpressure: !provisional).ConfigureAwait(false);
                     CompleteClosingChannelsIfNoActivePaths();
                     return;
                 }
@@ -594,6 +609,11 @@ internal sealed partial class ProtocolIntegrationSession
                 if (yieldOnBackpressure) return false;
             }
             if (result.Status == NativeStatus.Ok) command = [];
+            if (command.Length == 0 && more && !_releasedClosingDelivery && !_native.GetSnapshot().WorkRemaining)
+            {
+                if (yieldOnBackpressure && attempt >= 1) return input.Length > 0;
+                if (attempt >= 1) await Task.Delay(5, ioToken).ConfigureAwait(false);
+            }
         }
         throw new IOException("Native protocol work could not be drained");
     }

@@ -34,9 +34,8 @@ internal class ProtocolHostDriver(
 ) {
     private val reader = Mutex()
     private val entropy = ProtocolHostEntropy(io)
-    private var pending: ProtocolHostReceipt? = null
-    private var authorizationAttempt: Job? = null
-    private var pendingMaintenance = false
+    private val deferred = ArrayDeque<PendingReceipt>()
+    private var pending: PendingReceipt? = null
     private var stopping = false
     private var closed = false
 
@@ -44,7 +43,7 @@ internal class ProtocolHostDriver(
         check(!closed) { "Protocol host driver is closed" }
         stopping = true
         // Native never accepted a maintenance command that returned backpressure.
-        if (pendingMaintenance) clearPending()
+        if (pending?.maintenance == true) advancePending()
         stopNative()
     }
 
@@ -52,33 +51,26 @@ internal class ProtocolHostDriver(
         require(budget > 0)
         check(!closed) { "Protocol host driver is closed" }
         var skipMaintenance = false
-        for (step in 0 until budget) {
+        var step = 0
+        while (step < budget) {
+            if (pending == null && deferred.isNotEmpty()) {
+                pending = deferred.removeFirst()
+            }
             if (pending == null && !stopping && !skipMaintenance) {
-                pending = beforePoll()
-                pendingMaintenance = pending != null
+                beforePoll()?.let { pending = PendingReceipt(it, authorizationAttempt = null, maintenance = true) }
             }
             if (pending == null) {
-                val output = poll() ?: return@withLock false
-                if (output.size < 32) throw IOException("Truncated native output")
-                val opcode = (output[2].toInt() and 255) or ((output[3].toInt() and 255) shl 8)
-                pending = when (opcode) {
-                    1, 9 -> ProtocolHostReceipt(completeIo(output))
-                    2 -> ProtocolHostReceipt(signer.complete(output, now))
-                    13 -> ProtocolHostReceipt(entropy.complete(output, now()), sensitive = true)
-                    14 -> when {
-                        qrPairing != null && ProtocolHostQrPairing.isQr(output) -> qrPairing.complete(output, now())
-                        pakeVerifier != null && ProtocolHostPakeVerifier.isSetup(output) -> pakeVerifier.complete(output, now())
-                        else -> host(opcode, output, now())
-                    }
-                    else -> host(opcode, output, now())
+                val polled = pollNextReceipt() ?: return@withLock false
+                val next = polled.receipt
+                if (next == null) {
+                    step++
+                    continue
                 }
-                // Capture the attempt providing admission policy, SAS consent or pairing material.
-                if (pending != null && (opcode == 3 || opcode == 4 || opcode == 14)) {
-                    authorizationAttempt = currentCoroutineContext()[Job]
-                }
+                pending = next
             }
-            val receipt = pending ?: continue
-            val origin = authorizationAttempt
+            val current = pending ?: continue
+            val receipt = current.receipt
+            val origin = current.authorizationAttempt
             val requiresActiveAttempt = receipt.sensitive || origin != null
             val status = try {
                 if (requiresActiveAttempt) {
@@ -87,37 +79,89 @@ internal class ProtocolHostDriver(
                 }
                 submit(receipt.command, now())
             } catch (error: Throwable) {
-                if (requiresActiveAttempt) clearPending()
+                if (requiresActiveAttempt) advancePending()
                 throw error
             }
             if (status == 5) {
-                if (pendingMaintenance) {
-                    clearPending()
+                if (current.maintenance) {
+                    advancePending()
                     skipMaintenance = true
+                    step++
                     continue
                 }
+                // A pending authorization/control receipt can stall behind an unread IO/sign output.
+                var unblocked = false
+                while (step + 1 < budget) {
+                    step++
+                    val polled = pollNextReceipt() ?: return@withLock true
+                    val next = polled.receipt ?: continue
+                    deferred.addLast(current)
+                    pending = next
+                    unblocked = true
+                    break
+                }
+                if (unblocked) continue
                 return@withLock true
             }
-            clearPending()
+            advancePending()
             if (status != 0) throw IOException("Native host receipt rejected: status $status")
             receipt.accepted?.invoke()
+            step++
         }
         true
+    }
+
+    private suspend fun pollNextReceipt(): PollOutcome? {
+        val output = poll() ?: return null
+        if (output.size < 32) throw IOException("Truncated native output")
+        val opcode = (output[2].toInt() and 255) or ((output[3].toInt() and 255) shl 8)
+        val receipt = when (opcode) {
+            1, 9 -> ProtocolHostReceipt(completeIo(output))
+            2 -> ProtocolHostReceipt(signer.complete(output, now))
+            13 -> ProtocolHostReceipt(entropy.complete(output, now()), sensitive = true)
+            14 -> when {
+                qrPairing != null && ProtocolHostQrPairing.isQr(output) -> qrPairing.complete(output, now())
+                pakeVerifier != null && ProtocolHostPakeVerifier.isSetup(output) -> pakeVerifier.complete(output, now())
+                else -> host(opcode, output, now())
+            }
+            else -> host(opcode, output, now())
+        } ?: return PollOutcome(null)
+        // Capture the attempt providing admission policy, SAS consent or pairing material.
+        val origin = if (opcode == 3 || opcode == 4 || opcode == 14) {
+            currentCoroutineContext()[Job]
+        } else {
+            null
+        }
+        return PollOutcome(PendingReceipt(receipt, origin, maintenance = false))
     }
 
     suspend fun close() = withContext(NonCancellable) {
         reader.withLock {
             closed = true
-            clearPending()
+            clearAllPending()
         }
     }
 
-    private fun clearPending() {
-        pending?.clearSensitiveCommand()
-        pending = null
-        pendingMaintenance = false
-        authorizationAttempt = null
+    private fun advancePending() {
+        pending?.receipt?.clearSensitiveCommand()
+        pending = if (deferred.isEmpty()) null else deferred.removeFirst()
     }
+
+    private fun clearAllPending() {
+        pending?.receipt?.clearSensitiveCommand()
+        pending = null
+        while (deferred.isNotEmpty()) {
+            deferred.removeFirst().receipt.clearSensitiveCommand()
+        }
+    }
+
+    private class PollOutcome(val receipt: PendingReceipt?)
+
+    private data class PendingReceipt(
+        val receipt: ProtocolHostReceipt,
+        val authorizationAttempt: Job?,
+        val maintenance: Boolean,
+    )
 
     private suspend fun completeIo(output: ByteArray): ByteArray {
         if (output.size < 52 || !io.owns(output.copyOfRange(12, 28)))

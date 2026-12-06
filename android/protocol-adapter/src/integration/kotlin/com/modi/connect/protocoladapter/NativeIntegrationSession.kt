@@ -185,13 +185,25 @@ internal class NativeIntegrationSession(
         val expected = if (provisional) ProtocolSessionPhase.Authenticating else ProtocolSessionPhase.Authenticated
         while (true) {
             currentCoroutineContext().ensureActive()
-            submit { byteArrayOf() }
+            val drained = if (provisional) {
+                submit { byteArrayOf() }
+                true
+            } else {
+                commands.withLock {
+                    check(!closing) { "Native session is closing" }
+                    drive(byteArrayOf(), yieldOnBackpressure = true)
+                }
+            }
             val phase = state.phase
             if (provisional && phase == ProtocolSessionPhase.Authenticated) return
             if (phase != expected) throw IOException("Native session ended")
             val snapshot = native.snapshot
             val delayMs = if (snapshot.deadlineUs != -1L) ((snapshot.deadlineUs - now()) / 1000).coerceIn(1, 250) else 250
-            val effectiveDelayMs = if (hasPendingClosingDeliveries) minOf(delayMs, 10L) else delayMs
+            val effectiveDelayMs = when {
+                !drained -> minOf(delayMs, 5L)
+                hasPendingClosingDeliveries -> minOf(delayMs, 10L)
+                else -> delayMs
+            }
             val record = cursor.takeBefore(effectiveDelayMs) ?: continue
             receiveRecord(record, pathIo, provisional)
         }
@@ -205,11 +217,11 @@ internal class NativeIntegrationSession(
                 val result = native.drive(cmd, now(), 32)
                 when {
                     result.status == 4 && !provisional && state.phase == ProtocolSessionPhase.Authenticated -> {
-                        drive(byteArrayOf())
+                        drive(byteArrayOf(), yieldOnBackpressure = true)
                         true
                     }
                     result.status == 5 -> {
-                        drive(byteArrayOf())
+                        drive(byteArrayOf(), yieldOnBackpressure = !provisional)
                         false
                     }
                     result.status != ProtocolSession.OK -> throw IOException("Native protocol status ${result.status}")
@@ -218,7 +230,7 @@ internal class NativeIntegrationSession(
                         val more = driver.drain(64)
                         completeClosingChannelsIfNoActivePaths()
                         if (more || releasedClosingDelivery || native.snapshot.workRemaining) {
-                            drive(byteArrayOf())
+                            drive(byteArrayOf(), yieldOnBackpressure = !provisional)
                         }
                         completeClosingChannelsIfNoActivePaths()
                         true
@@ -252,6 +264,12 @@ internal class NativeIntegrationSession(
 
         val entry: AttachedPath
         val addCommand: ByteArray
+        val createRelease: (Int) -> (suspend () -> Unit) = { alias ->
+            {
+                stopPathCursor(alias)
+                usage.release()
+            }
+        }
         synchronized(pathGate) {
             check(pathsByAlias.values.none { !it.detaching && it.connectionId == usage.binding.connectionId }) {
                 "Connection is already attached to this Session"
@@ -261,10 +279,7 @@ internal class NativeIntegrationSession(
             val ioGen = usage.binding.connectionGeneration.value
             val usageNonce = ByteArray(16).also(random::nextBytes)
             val pathGrant = ByteArray(16).also(random::nextBytes)
-            val releaseAttachedUsage: suspend () -> Unit = {
-                stopPathCursor(alias)
-                usage.release()
-            }
+            val releaseAttachedUsage = createRelease(alias)
             val pathIo = ProtocolHostIo(nativeInstanceBytes, alias, ioGen, usage::send, releaseAttachedUsage)
             val endpoint = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(alias).array()
             addCommand = pathIo.addPath(usageNonce, usage.binding.connectionId.value, usage.descriptor, endpoint, pathGrant, 1, probeSeedBytes = 256)
@@ -398,7 +413,7 @@ internal class NativeIntegrationSession(
     private suspend fun drive(input: ByteArray, yieldOnBackpressure: Boolean = false): Boolean {
         var command = input
         var flushedBackpressure = false
-        repeat(64) {
+        for (attempt in 0 until 64) {
             currentCoroutineContext().ensureActive()
             val result = native.drive(command, now(), 32)
             if (result.status != ProtocolSession.OK && result.status != 5) throw IOException("Native protocol status ${result.status}")
@@ -414,11 +429,15 @@ internal class NativeIntegrationSession(
                         throw IOException("Native protocol status ${flush.status}")
                     driver.drain(64)
                     completeClosingChannelsIfNoActivePaths()
-                    return@repeat
+                    continue
                 }
                 if (yieldOnBackpressure) return false
             }
             if (result.status == ProtocolSession.OK) command = byteArrayOf()
+            if (command.isEmpty() && more && !releasedClosingDelivery && !native.snapshot.workRemaining) {
+                if (yieldOnBackpressure && attempt >= 1) return input.isNotEmpty()
+                if (attempt >= 1) delay(5)
+            }
         }
         throw IOException("Native protocol work could not be drained")
     }

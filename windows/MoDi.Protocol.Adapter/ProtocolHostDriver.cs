@@ -28,9 +28,9 @@ internal sealed class ProtocolHostDriver(
 {
     private readonly SemaphoreSlim _reader = new(1, 1);
     private readonly ProtocolHostEntropy _entropy = new(io);
-    private ProtocolHostReceipt? _pending;
-    private CancellationToken? _authorizationAttempt;
-    private bool _pendingMaintenance, _stopping;
+    private readonly Queue<PendingReceipt> _deferred = new();
+    private PendingReceipt? _pending;
+    private bool _stopping;
     private bool _disposed;
 
     internal async Task RequestStopAsync(Action stopNative, CancellationToken token)
@@ -41,7 +41,7 @@ internal sealed class ProtocolHostDriver(
             ObjectDisposedException.ThrowIf(_disposed, this);
             _stopping = true;
             // Native never accepted a maintenance command that returned backpressure.
-            if (_pendingMaintenance) ClearPending();
+            if (_pending is { Maintenance: true }) AdvancePending();
             stopNative();
         }
         finally { _reader.Release(); }
@@ -55,69 +55,103 @@ internal sealed class ProtocolHostDriver(
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             bool skipMaintenance = false;
-            for (int step = 0; step < budget; step++)
+            for (int step = 0; step < budget; )
             {
+                if (_pending is null && _deferred.Count > 0) _pending = _deferred.Dequeue();
                 if (_pending is null && !_stopping && !skipMaintenance)
                 {
-                    _pending = beforePoll?.Invoke();
-                    _pendingMaintenance = _pending is not null;
+                    if (beforePoll?.Invoke() is { } maintenance)
+                    {
+                        _pending = new(maintenance, null, Maintenance: true);
+                    }
                 }
                 if (_pending is null)
                 {
-                    var output = poll();
-                    if (output is null) return false;
-                    if (output.Length < 32) throw new InvalidDataException("Truncated native output");
-                    ushort opcode = BinaryPrimitives.ReadUInt16LittleEndian(output.AsSpan(2));
-                    _pending = opcode switch
+                    var (hasOutput, polled) = await PollNextReceiptAsync(token).ConfigureAwait(false);
+                    if (!hasOutput) return false;
+                    if (polled is null)
                     {
-                        1 or 9 => new(await CompleteIoAsync(output, token).ConfigureAwait(false)),
-                        2 => new(await signer.CompleteAsync(output, now, token).ConfigureAwait(false)),
-                        13 => new(_entropy.Complete(output, now()), Sensitive: true),
-                        14 when qrPairing is not null && ProtocolHostQrPairing.IsQr(output) =>
-                            qrPairing.Complete(output, now()),
-                        14 when pakeVerifier is not null && ProtocolHostPakeVerifier.IsSetup(output) =>
-                            pakeVerifier.Complete(output, now(), token),
-                        _ => await host(opcode, output, now(), token).ConfigureAwait(false)
-                    };
-                    // Admission decision, local SAS confirmation and pairing material belong
-                    // to the original attempt even when another drain retries backpressure.
-                    if (_pending is not null && opcode is 3 or 4 or 14) _authorizationAttempt = token;
+                        step++;
+                        continue;
+                    }
+                    _pending = polled;
                 }
 
-                if (_pending is not { } receipt) continue;
-                bool requiresActiveAttempt = receipt.Sensitive || _authorizationAttempt.HasValue;
+                var pending = _pending.Value;
+                var receipt = pending.Receipt;
+                bool requiresActiveAttempt = receipt.Sensitive || pending.AuthorizationAttempt.HasValue;
                 int status;
                 try
                 {
                     if (requiresActiveAttempt)
                     {
-                        _authorizationAttempt?.ThrowIfCancellationRequested();
+                        pending.AuthorizationAttempt?.ThrowIfCancellationRequested();
                         token.ThrowIfCancellationRequested();
                     }
                     status = submit(receipt.Command, now());
                 }
                 catch when (requiresActiveAttempt)
                 {
-                    ClearPending();
+                    AdvancePending();
                     throw;
                 }
                 if (status == 5)
                 {
-                    if (_pendingMaintenance)
+                    if (pending.Maintenance)
                     {
-                        ClearPending();
+                        AdvancePending();
                         skipMaintenance = true;
+                        step++;
                         continue;
                     }
+                    // A pending authorization/control receipt can stall behind an unread IO/sign output.
+                    bool unblocked = false;
+                    while (step + 1 < budget)
+                    {
+                        step++;
+                        var (hasOutput, next) = await PollNextReceiptAsync(token).ConfigureAwait(false);
+                        if (!hasOutput) return true;
+                        if (next is null) continue;
+                        _deferred.Enqueue(pending);
+                        _pending = next;
+                        unblocked = true;
+                        break;
+                    }
+                    if (unblocked) continue;
                     return true;
                 }
-                ClearPending();
+                AdvancePending();
                 if (status != 0) throw new IOException($"Native host receipt rejected: status {status}");
                 receipt.Accepted?.Invoke();
+                step++;
             }
             return true;
         }
         finally { _reader.Release(); }
+    }
+
+    private async ValueTask<(bool HasOutput, PendingReceipt? Receipt)> PollNextReceiptAsync(CancellationToken token)
+    {
+        var output = poll();
+        if (output is null) return (false, null);
+        if (output.Length < 32) throw new InvalidDataException("Truncated native output");
+        ushort opcode = BinaryPrimitives.ReadUInt16LittleEndian(output.AsSpan(2));
+        var receipt = opcode switch
+        {
+            1 or 9 => new(await CompleteIoAsync(output, token).ConfigureAwait(false)),
+            2 => new(await signer.CompleteAsync(output, now, token).ConfigureAwait(false)),
+            13 => new(_entropy.Complete(output, now()), Sensitive: true),
+            14 when qrPairing is not null && ProtocolHostQrPairing.IsQr(output) =>
+                qrPairing.Complete(output, now()),
+            14 when pakeVerifier is not null && ProtocolHostPakeVerifier.IsSetup(output) =>
+                pakeVerifier.Complete(output, now(), token),
+            _ => await host(opcode, output, now(), token).ConfigureAwait(false)
+        };
+        if (receipt is null) return (true, null);
+        // Admission decision, local SAS confirmation and pairing material belong
+        // to the original attempt even when another drain retries backpressure.
+        CancellationToken? authorizationAttempt = opcode is 3 or 4 or 14 ? token : null;
+        return (true, new PendingReceipt(receipt, authorizationAttempt, Maintenance: false));
     }
 
     public async ValueTask DisposeAsync()
@@ -126,18 +160,31 @@ internal sealed class ProtocolHostDriver(
         try
         {
             _disposed = true;
-            ClearPending();
+            ClearAllPending();
         }
         finally { _reader.Release(); }
     }
 
-    private void ClearPending()
+    private void AdvancePending()
     {
-        _pending?.ClearSensitiveCommand();
-        _pending = null;
-        _pendingMaintenance = false;
-        _authorizationAttempt = null;
+        _pending?.Receipt.ClearSensitiveCommand();
+        _pending = _deferred.Count > 0 ? _deferred.Dequeue() : null;
     }
+
+    private void ClearAllPending()
+    {
+        _pending?.Receipt.ClearSensitiveCommand();
+        _pending = null;
+        while (_deferred.Count > 0)
+        {
+            _deferred.Dequeue().Receipt.ClearSensitiveCommand();
+        }
+    }
+
+    private readonly record struct PendingReceipt(
+        ProtocolHostReceipt Receipt,
+        CancellationToken? AuthorizationAttempt,
+        bool Maintenance);
 
     private Task<byte[]> CompleteIoAsync(byte[] output, CancellationToken token)
     {
