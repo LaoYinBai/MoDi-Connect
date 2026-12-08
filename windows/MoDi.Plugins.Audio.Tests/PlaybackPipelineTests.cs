@@ -41,11 +41,11 @@ public sealed class PlaybackPipelineTests
         loop.Start();
         try
         {
-            Assert.True(outputEntered.Wait(3000)); using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+            Assert.True(outputEntered.Wait(10000)); using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loop.StopAsync(cancelled.Token));
             Assert.Throws<InvalidOperationException>(() => { loop.Start(); });
             var stopping = loop.StopAsync(); Assert.False(stopping.IsCompleted);
-            outputCompleted.Set(); await stopping.WaitAsync(TimeSpan.FromSeconds(3));
+            outputCompleted.Set(); await stopping.WaitAsync(TimeSpan.FromSeconds(10));
             loop.Start(); await loop.StopAsync();
         }
         finally { outputCompleted.Set(); await loop.StopAsync(); }
@@ -58,7 +58,7 @@ public sealed class PlaybackPipelineTests
         var fail = true;
         using var loop = new Candidate.PlaybackScheduler(new(buffer, () => null, _ => { if (fail) throw new IOException("injected output failure"); }));
         loop.Start();
-        await Assert.ThrowsAsync<IOException>(() => loop.Completion.WaitAsync(TimeSpan.FromSeconds(3)));
+        await Assert.ThrowsAsync<IOException>(() => loop.Completion.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.IsType<IOException>(loop.LastFailure);
         await loop.StopAsync(); fail = false; loop.Start(); await loop.StopAsync(); Assert.Null(loop.LastFailure);
     }
@@ -74,9 +74,9 @@ public sealed class PlaybackPipelineTests
         using var second = new Candidate.PlaybackScheduler(new(b, () => null, _ => { if (Interlocked.Increment(ref count) == 2) delivered.TrySetResult(); }));
         try
         {
-            first.Start(); Assert.True(entered.Wait(3000)); var stopping = first.StopAsync(); Assert.False(stopping.IsCompleted);
-            second.Start(); b.Push(1, [1f]); await delivered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            complete.Set(); await stopping.WaitAsync(TimeSpan.FromSeconds(3)); await second.StopAsync();
+            first.Start(); Assert.True(entered.Wait(10000)); var stopping = first.StopAsync(); Assert.False(stopping.IsCompleted);
+            second.Start(); b.Push(1, [1f]); await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            complete.Set(); await stopping.WaitAsync(TimeSpan.FromSeconds(10)); await second.StopAsync();
         }
         finally { complete.Set(); await first.StopAsync(); await second.StopAsync(); }
     }

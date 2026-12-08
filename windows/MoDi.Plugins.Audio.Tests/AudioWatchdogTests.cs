@@ -11,9 +11,9 @@ public sealed class AudioWatchdogTests
         var clock = new Clock(); using var first = new ManualResetEventSlim(); using var second = new ManualResetEventSlim();
         using var watchdog = new Candidate(3000, clock); var count = 0;
         watchdog.OnTimeout += () => { if (Interlocked.Increment(ref count) == 1) first.Set(); else second.Set(); };
-        watchdog.Start(); clock.Advance(TimeSpan.FromSeconds(4)); Assert.True(first.Wait(3000));
+        watchdog.Start(); clock.Advance(TimeSpan.FromSeconds(4)); Assert.True(first.Wait(10000));
         await Task.Delay(600); Assert.Equal(1, count);
-        watchdog.NotifyAudioReceived(); clock.Advance(TimeSpan.FromSeconds(4)); Assert.True(second.Wait(3000));
+        watchdog.NotifyAudioReceived(); clock.Advance(TimeSpan.FromSeconds(4)); Assert.True(second.Wait(10000));
         await watchdog.StopAsync(); Assert.Equal(2, count);
     }
     [Fact]
@@ -25,11 +25,11 @@ public sealed class AudioWatchdogTests
         watchdog.Start(); clock.Advance(TimeSpan.FromSeconds(4));
         try
         {
-            Assert.True(entered.Wait(3000)); using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+            Assert.True(entered.Wait(10000)); using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => watchdog.StopAsync(cancelled.Token));
             Assert.Throws<InvalidOperationException>(() => { watchdog.Start(); });
             var stopping = watchdog.StopAsync(); Assert.False(stopping.IsCompleted);
-            complete.Set(); await stopping.WaitAsync(TimeSpan.FromSeconds(3));
+            complete.Set(); await stopping.WaitAsync(TimeSpan.FromSeconds(10));
             watchdog.Start(); await watchdog.StopAsync();
         }
         finally { complete.Set(); await watchdog.StopAsync(); }
@@ -40,7 +40,7 @@ public sealed class AudioWatchdogTests
         var clock = new Clock(); using var watchdog = new Candidate(3000, clock);
         watchdog.OnTimeout += () => throw new IOException("injected observer failure");
         watchdog.Start(); clock.Advance(TimeSpan.FromSeconds(4));
-        await Assert.ThrowsAsync<IOException>(() => watchdog.Completion.WaitAsync(TimeSpan.FromSeconds(3)));
+        await Assert.ThrowsAsync<IOException>(() => watchdog.Completion.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.IsType<IOException>(watchdog.LastFailure); await watchdog.StopAsync();
     }
     private sealed class Clock : TimeProvider

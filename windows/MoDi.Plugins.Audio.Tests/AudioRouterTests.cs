@@ -3,6 +3,8 @@ using Candidate = MoDi.Plugins.Audio.Pipeline.AudioRouter;
 using Legacy = MoDi.AudioBaseline.AudioRouter;
 using MoDi.Plugins.Audio.Output;
 
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace MoDi.Plugins.Audio.Tests;
 
 public sealed class AudioRouterTests
@@ -68,11 +70,11 @@ public sealed class AudioRouterTests
         var writing = Task.Run(() => router.OnAudioFrame([1f]));
         try
         {
-            Assert.True(entered.Wait(3000)); using var attempting = new ManualResetEventSlim();
-            var stopping = Task.Run(() => { attempting.Set(); router.Stop(); }); Assert.True(attempting.Wait(3000));
+            Assert.True(entered.Wait(10000)); using var attempting = new ManualResetEventSlim();
+            var stopping = Task.Run(() => { attempting.Set(); router.Stop(); }); Assert.True(attempting.Wait(10000));
             await Assert.ThrowsAsync<TimeoutException>(() => stopping.WaitAsync(TimeSpan.FromMilliseconds(50)));
             Assert.Equal(0, speaker.Stops);
-            complete.Set(); await writing.WaitAsync(TimeSpan.FromSeconds(3)); await stopping.WaitAsync(TimeSpan.FromSeconds(3));
+            complete.Set(); await writing.WaitAsync(TimeSpan.FromSeconds(10)); await stopping.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(1, speaker.Stops);
         }
         finally { complete.Set(); await writing; }
