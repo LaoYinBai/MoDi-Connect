@@ -19,7 +19,7 @@ public sealed class ShellGeometryTests
             new NavigationViewModel(),
             new RecordingAppearanceService());
         var topBar = new TopBarView { DataContext = topBarViewModel };
-        var window = new Window { Width = 1280, Height = 720, Content = topBar };
+        var window = new Window { Width = 960, Height = 640, Content = topBar };
 
         try
         {
@@ -36,7 +36,8 @@ public sealed class ShellGeometryTests
                 .ToArray();
 
             Assert.Equal(["主界面", "设置", "关于"], labels);
-            Assert.InRange(center.X, 639.5, 640.5);
+            Assert.True(topBar.Bounds.Width >= 900);
+            Assert.InRange(center.X, (topBar.Bounds.Width / 2) - 0.5, (topBar.Bounds.Width / 2) + 0.5);
         }
         finally
         {

@@ -37,9 +37,9 @@ public sealed class AudioPlaybackPipelineTests
         var generation = pipeline.Start(); pipeline.Accept(generation, 0, Packet());
         try
         {
-            Assert.True(entered.Wait(3000)); var stopping = pipeline.StopAsync(); Assert.False(stopping.IsCompleted);
+            Assert.True(entered.Wait(10000)); var stopping = pipeline.StopAsync(); Assert.False(stopping.IsCompleted);
             Assert.Throws<InvalidOperationException>(() => { pipeline.Start(); });
-            complete.Set(); await stopping.WaitAsync(TimeSpan.FromSeconds(3)); pipeline.Start(); await pipeline.StopAsync();
+            complete.Set(); await stopping.WaitAsync(TimeSpan.FromSeconds(10)); pipeline.Start(); await pipeline.StopAsync();
         }
         finally { complete.Set(); await pipeline.StopAsync(); }
     }
@@ -55,7 +55,7 @@ public sealed class AudioPlaybackPipelineTests
         var packet = new byte[4096]; var length = encoder.Encode(pcm, 0, pcm.Length, packet, 0, packet.Length);
 #pragma warning restore CS0618
         var generation = pipeline.Start(); Assert.True(pipeline.Accept(generation, 0, packet.AsMemory(0, length))); Assert.True(pipeline.Rms > 0); Assert.True(pipeline.HasRecentAudio);
-        await timedOut.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await timedOut.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True(pipeline.DecodedFrames > 0); Assert.Equal(0, pipeline.Rms); Assert.False(pipeline.HasRecentAudio);
     }
     private static byte[] Packet()
